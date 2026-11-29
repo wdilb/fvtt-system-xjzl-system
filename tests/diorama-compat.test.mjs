@@ -1,6 +1,6 @@
 /**
  * Rutz's Tactics View (rutz-diorama) 兼容层回归测试。
- * 覆盖：零侵入基线、2.5D 左键空地框选补丁、1-2-2-2 预览成本同步、高差地形倍率、
+ * 覆盖：零侵入基线、左键适配生命周期、1-2-2-2 预览成本同步、高差地形倍率、
  * 屏幕包围框与拾取、颜色规范化及飘字转发。
  */
 import assert from "node:assert/strict";
@@ -16,8 +16,6 @@ import {
     getDioramaTokenScreenBounds,
     getDioramaTokenScreenPoint,
     initDioramaCompat,
-    installDioramaBoxSelectPatch,
-    installDioramaCellClickPatch,
     installDioramaFootprintPickPatch,
     installDioramaRendererFxPatch,
     installMovementPreviewPatch,
@@ -32,6 +30,7 @@ import {
     syncMovementPathPreviewResult
 } from "../module/utils/diorama-compat.mjs";
 import { TargetManager } from "../module/managers/target-manager.mjs";
+import { DIORAMA_TILE_POINTER } from "../module/utils/diorama-left-pointer.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -79,78 +78,6 @@ test("未激活 rutz-diorama 时 initDioramaCompat 零侵入且状态为关闭",
         assert.equal(registeredHooks.length, 0, "未激活模块不应注册任何 Hook");
         assert.equal(tokenProto.measureMovementPath, origMethod, "未激活模块不应包装 Token 原型");
     });
-});
-
-test("2.5D 左键空地框选补丁：条件矩阵与幂等性", () => {
-    class FakeDioramaView {
-        constructor(cfg = {}) {
-            this.cfg = cfg;
-            this.editing = false;
-            this.stamping = false;
-            this.regionMode = false;
-            this.wallMode = false;
-            this.wallPaint = false;
-            this._pickOn = false;
-            this._tplOn = false;
-            this._inkOn = false;
-            this._tileOn = false;
-            this._lightOn = false;
-            this._drag = null;
-        }
-        _down(e) {
-            this._drag = {
-                button: e.button,
-                pointerType: e.pointerType,
-                hit: e.mockHit ?? { type: "cell", col: 0, row: 0 },
-                tokenId: e.mockTokenId ?? null,
-                ruler: e.mockRuler ?? null,
-                box: Boolean(e.shiftKey && e.mockHit?.type !== "door" && this.cfg.onBoxSelect)
-            };
-        }
-    }
-
-    const view = new FakeDioramaView({ onBoxSelect: () => {} });
-    assert.equal(installDioramaBoxSelectPatch(view), true);
-    const wrapped = FakeDioramaView.prototype._down;
-    // 重复调用保持幂等，不叠包
-    assert.equal(installDioramaBoxSelectPatch(view), true);
-    assert.equal(FakeDioramaView.prototype._down, wrapped);
-
-    const run = (eventPatch = {}, viewPatch = {}) => {
-        const inst = new FakeDioramaView({ onBoxSelect: () => {}, ...viewPatch.cfg });
-        Object.assign(inst, viewPatch);
-        inst._down({
-            button: 0,
-            pointerType: "mouse",
-            ctrlKey: false,
-            metaKey: false,
-            altKey: false,
-            shiftKey: false,
-            ...eventPatch
-        });
-        return inst._drag;
-    };
-
-    // 1. 普通战术视图左键空地 -> 开启框选
-    assert.equal(run().box, true);
-    // 2. 左键点击不可拖拽的敌方 Token -> 开启框选
-    assert.equal(run({ mockHit: { type: "token", id: "enemy" }, mockTokenId: null }).box, true);
-
-    // 3. 下列情况全部保留原行为，不转为框选
-    assert.equal(run({ mockHit: { type: "token", id: "mine" }, mockTokenId: "mine" }).box, false, "可拖拽己方 Token 不改框选");
-    assert.equal(run({ mockHit: { type: "door", id: "d1" } }).box, false, "点击门不触发框选");
-    assert.equal(run({ pointerType: "touch" }).box, false, "触屏不触发框选");
-    assert.equal(run({ button: 2 }).box, false, "右键不触发框选");
-    assert.equal(run({ button: 1 }).box, false, "中键不触发框选");
-    assert.equal(run({ ctrlKey: true, mockRuler: [0, 0] }).box, false, "Ctrl 标尺不触发框选");
-    assert.equal(run({ metaKey: true }).box, false, "Meta 键不触发框选");
-    assert.equal(run({ altKey: true }).box, false, "Alt 键不触发框选");
-    assert.equal(run({}, { cfg: { onBoxSelect: null } }).box, false, "缺少 onBoxSelect 回调不触发框选");
-
-    for (const flag of ["editing", "stamping", "regionMode", "_pickOn", "_tplOn", "_inkOn", "_tileOn", "_lightOn"]) {
-        assert.equal(run({}, { [flag]: true }).box, false, `${flag} 模式下不触发框选`);
-    }
-    assert.equal(run({}, { wallMode: true, wallPaint: true }).box, false, "涂墙模式下不触发框选");
 });
 
 test("syncMovementPathPreviewResult 与 measureMovementPath 2.5D 预览同步", () => {
@@ -578,43 +505,6 @@ function createFakeDocument() {
         }
     };
 }
-
-test("2.5D 左键空地点击补丁：尊重 core.leftClickRelease 与 clickMove", () => {
-    let origCalls = 0;
-    const origClick = () => { origCalls++; };
-    const view = { cfg: { onCellClick: origClick } };
-
-    assert.equal(installDioramaCellClickPatch(view), true);
-    const wrapped = view.cfg.onCellClick;
-    assert.equal(installDioramaCellClickPatch(view), true);
-    assert.equal(view.cfg.onCellClick, wrapped, "重复安装应保持幂等，不叠包");
-
-    const settings = { clickMove: "off", leftClickRelease: false };
-    withGlobals({
-        game: {
-            settings: {
-                get: (ns, key) => (ns === "rutz-diorama" && key === "clickMove" ? settings.clickMove
-                    : ns === "core" && key === "leftClickRelease" ? settings.leftClickRelease
-                        : undefined)
-            }
-        }
-    }, () => {
-        // 1. 默认关闭 leftClickRelease 且非左键移动 -> 拦截取消选中
-        view.cfg.onCellClick(3, 4);
-        assert.equal(origCalls, 0);
-
-        // 2. 开启 leftClickRelease -> 放行透传
-        settings.leftClickRelease = true;
-        view.cfg.onCellClick(3, 4);
-        assert.equal(origCalls, 1);
-
-        // 3. clickMove === "left" -> 无论 leftClickRelease 是否开启均透传
-        settings.leftClickRelease = false;
-        settings.clickMove = "left";
-        view.cfg.onCellClick(5, 6);
-        assert.equal(origCalls, 2);
-    });
-});
 
 test("2.5D 脚底格子拾取补丁：点击立牌下方占位格回退命中真实 Token 与矩阵边界", () => {
     class FakeRenderer {
@@ -1231,6 +1121,8 @@ test("默认进入 2.5D 时序兼容：先注册钩子并延后到本轮 ready �
         globalThis.CONFIG = {};
         globalThis.canvas = { scene: { regions: [] }, dimensions: { size: 100, sceneX: 0, sceneY: 0 } };
     `, context);
+    context.AbortController = AbortController;
+    view.cfg.onTokenClick = () => {};
     context.Hooks = {
         on(name, fn) {
             if (!hooks.has(name)) hooks.set(name, []);
@@ -1271,10 +1163,58 @@ test("默认进入 2.5D 时序兼容：先注册钩子并延后到本轮 ready �
     dioramaMod.api = { isOpen: true, view };
     await new Promise(resolve => queueMicrotask(resolve));
 
-    assert.notEqual(FakeDioramaView.prototype._down, origDown, "延迟探测后应自动安装左键框选补丁");
+    assert.notEqual(view._down, origDown, "延迟探测后应自动安装左键框选补丁");
     assert.notEqual(view.cfg.onCellClick, origCellClick, "延迟探测后应自动安装左键空地补丁");
     assert.notEqual(view.renderer.pick, origPick, "延迟探测后应自动安装脚底拾取补丁");
     assert.notEqual(view.renderer.setEffects, origSetEffects, "延迟探测后应自动安装渲染器补丁");
+    assert.equal(FakeDioramaView.prototype._down, origDown, "左键适配仅修改当前视图实例");
+
+    dioramaMod.api.isOpen = false;
+    for (const fn of hooks.get("rutzTurnMarkerPause")) fn("rutz-diorama", false);
+    assert.equal(view._down, origDown);
+    assert.equal(view.cfg.onCellClick, origCellClick);
+});
+
+test("Alt 左键在 2.5D 使用立牌命中，在 2D 沿用原生悬停 Token", () => {
+    const scene = {};
+    const calls = [];
+    const makeToken = id => ({
+        id, actor: { type: "character" }, document: { id, parent: scene },
+        setTarget: (value, options) => calls.push([id, value, options])
+    });
+    const hit = makeToken("hit");
+    const hovered = makeToken("hovered");
+    const tokens = { placeables: [hit, hovered], hover: hovered };
+    const element = {};
+    const view = {
+        canvas: element, cfg: {}, pickAt: () => ({ type: "token", id: "hit" })
+    };
+    const api = { isOpen: true, view };
+    const event = {
+        button: 0, altKey: true, target: element, clientX: 10, clientY: 10,
+        preventDefault() {}, stopPropagation() {}
+    };
+    withGlobals({
+        game: { settings: { get: () => true }, modules: { get: () => ({ active: true, api }) } },
+        canvas: { ready: true, scene, tokens, activeLayer: tokens }
+    }, () => {
+        TargetManager._onPointerDown(event);
+        view.editing = true;
+        TargetManager._onPointerDown(event);
+        view.editing = false;
+        const forwardedEvent = {
+            ...event, target: {}, [DIORAMA_TILE_POINTER]: true
+        };
+        canvas.activeLayer = {};
+        TargetManager._onPointerDown(forwardedEvent);
+        canvas.activeLayer = tokens;
+        api.isOpen = false;
+        TargetManager._onPointerDown(event);
+        assert.deepEqual(calls, [
+            ["hit", true, { releaseOthers: false }],
+            ["hovered", true, { releaseOthers: false }]
+        ]);
+    });
 });
 
 test("TargetManager 目标选择中右键单击空地立即拦截 pointerup，保留右键拖拽平移视角", async () => {

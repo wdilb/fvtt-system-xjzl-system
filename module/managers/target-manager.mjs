@@ -6,11 +6,13 @@ import {
     cancelDioramaRightClickDrag,
     getDioramaCanvasRect,
     getDioramaTokenScreenBounds,
+    getDioramaView,
     isDioramaCanvasTarget,
     isDioramaOpen,
     panDioramaBy,
     pickDioramaToken
 } from "../utils/diorama-compat.mjs";
+import { DIORAMA_TILE_POINTER } from "../utils/diorama-left-pointer.mjs";
 
 /**
  * 判断一次调用应走哪种目标来源。`skipTargetSelection` 的源数据值优先；
@@ -334,10 +336,18 @@ export class TargetManager {
             return;
         }
 
+        // 放置图块的原生事件转发继续交给 Foundry，不再命中残留的 Token 悬停目标。
+        if (event[DIORAMA_TILE_POINTER]) return;
         if (!game.settings.get("xjzl-system", "enableAltTargeting")) return;
         if (!event.altKey || event.button !== 0) return;
         if (!canvas?.ready || !canvas.tokens) return;
-        const hoveredToken = canvas.tokens.hover;
+        let hoveredToken = canvas.tokens.hover;
+        if (isDioramaCanvasTarget(event.target)) {
+            const view = getDioramaView();
+            if (canvas.activeLayer !== canvas.tokens || view.editing || view.stamping || view.regionMode
+                || view.wallMode || view._pickOn || view.cfg?.pick?.active?.()) return;
+            hoveredToken = pickDioramaToken(event.clientX, event.clientY, canvas.tokens.placeables);
+        }
         if (!isSelectableTarget(hoveredToken, canvas.scene)) return;
 
         event.preventDefault();

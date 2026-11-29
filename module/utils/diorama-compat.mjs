@@ -7,10 +7,9 @@
  * - 所有对第三方模块内部 API 的调用均做判空与异常隔离，外部模块升级变动时自动降级。
  */
 import { isParticlesEnabled, mixColor, readAuraVisual } from "../region/xjzl-aura-fx.mjs";
+import { installDioramaLeftPointer } from "./diorama-left-pointer.mjs";
 
 const MOD_ID = "rutz-diorama";
-const PATCHED_BOX_SELECT = Symbol("xjzlDioramaBoxSelectPatched");
-const PATCHED_CELL_CLICK = Symbol("xjzlDioramaCellClickPatched");
 const PATCHED_FOOTPRINT_PICK = Symbol("xjzlDioramaFootprintPickPatched");
 const PATCHED_RENDERER_FX = Symbol("xjzlDioramaRendererFxPatched");
 const PATCHED_MEASURE_MOVEMENT = Symbol("xjzlDioramaMeasureMovementPatched");
@@ -27,6 +26,8 @@ const CROWN_LAT_SEGS = 14;
 const TAU = Math.PI * 2;
 
 let initialized = false;
+let leftPointerView = null;
+let removeLeftPointer = null;
 let overlayCanvas = null;
 let overlayCtx = null;
 let overlayResizeObserver = null;
@@ -34,6 +35,7 @@ let overlayHostView = null;
 let rafId = 0;
 let lastFrameAt = 0;
 let placementPreview = null;
+let tilePlacementPreview = null;
 let hitEffectSeq = 0;
 let warnedAuraRenderFailure = false;
 let warnedFlameProgramFailure = false;
@@ -166,8 +168,11 @@ function clearAuraCaches(regionId = null) {
 function onDioramaOpen() {
     const view = getDioramaView();
     if (!view) return;
-    installDioramaBoxSelectPatch(view);
-    installDioramaCellClickPatch(view);
+    if (leftPointerView !== view) {
+        removeLeftPointer?.();
+        removeLeftPointer = installDioramaLeftPointer(view, () => getDioramaView() === view, setTilePlacementPreview);
+        leftPointerView = view;
+    }
     if (view.renderer) {
         installDioramaFootprintPickPatch(view.renderer);
         installDioramaRendererFxPatch(view.renderer);
@@ -177,6 +182,8 @@ function onDioramaOpen() {
 }
 
 function onDioramaClose() {
+    removeLeftPointer?.();
+    removeLeftPointer = leftPointerView = null;
     stopOverlayLoop();
     stopDioramaHitEffects();
     placementPreview = null;
@@ -614,85 +621,8 @@ export function installMovementPreviewPatch(targetProto = null, { isDocFallback 
 }
 
 /* -------------------------------------------- */
-/*  2.5D 左键交互与拾取语义对齐 (2D 一致性)         */
+/*  2.5D 拾取语义对齐                              */
 /* -------------------------------------------- */
-
-/**
- * 临时兼容补丁：rutz-diorama 当前将普通视图下的左键空地拖拽与右键拖拽都映射为平移，
- * 导致 2.5D 视角下无法直接框选多个己方 Token。
- * 已有社区反馈给上游作者；待 rutz-diorama 后续更新原生支持左键空地框选后，可直接移除本补丁及调用。
- *
- * @param {object} view - DioramaView 实例
- * @returns {boolean} 是否成功安装或已安装
- */
-export function installDioramaBoxSelectPatch(view) {
-    const proto = view ? Object.getPrototypeOf(view) : null;
-    if (!proto || typeof proto._down !== "function") return false;
-    if (proto[PATCHED_BOX_SELECT]) return true;
-
-    const origDown = proto._down;
-    proto[PATCHED_BOX_SELECT] = true;
-    proto._down = function xjzlBoxSelectDown(e, ...rest) {
-        const result = origDown.call(this, e, ...rest);
-        try {
-            const d = this._drag;
-            const inNormalView = !this.editing && !this.stamping && !this.regionMode
-                && !(this.wallMode && this.wallPaint)
-                && !this._pickOn && !this._tplOn && !this._inkOn && !this._tileOn && !this._lightOn;
-            if (
-                d && !d.box && !d.tokenId && !d.ruler
-                && inNormalView
-                && e?.button === 0 && e.pointerType !== "touch"
-                && !e.ctrlKey && !e.metaKey && !e.altKey
-                && d.hit?.type !== "door"
-                && typeof this.cfg?.onBoxSelect === "function"
-            ) {
-                d.box = true;
-            }
-        } catch (err) {
-            console.warn("XJZL | 2.5D 左键框选补丁执行异常，已保持默认拖拽行为：", err);
-        }
-        return result;
-    };
-    return true;
-}
-
-/**
- * 使 2.5D 视图下左键点击空白地面尊重 Foundry 核心设置 `core.leftClickRelease`：
- * 默认未开启“左键点空地取消选中”且未使用 mod 自身的左键点击移动时，不再强行清空当前选中 Token。
- *
- * @param {object} view - DioramaView 实例
- * @returns {boolean} 是否成功安装或已安装
- */
-export function installDioramaCellClickPatch(view) {
-    const cfg = view?.cfg;
-    const origOnCellClick = cfg?.onCellClick;
-    if (!cfg || typeof origOnCellClick !== "function") return false;
-    if (origOnCellClick[PATCHED_CELL_CLICK]) return true;
-
-    const wrapped = function xjzlDioramaOnCellClick(col, row, ...rest) {
-        let clickMove = "off";
-        try {
-            clickMove = String(globalThis.game?.settings?.get?.(MOD_ID, "clickMove") ?? "off");
-        } catch {
-            clickMove = "off";
-        }
-        if (clickMove === "left") {
-            return origOnCellClick.call(this, col, row, ...rest);
-        }
-        let releaseOnLeftClick = false;
-        try {
-            releaseOnLeftClick = Boolean(globalThis.game?.settings?.get?.("core", "leftClickRelease"));
-        } catch {
-            releaseOnLeftClick = false;
-        }
-        if (!releaseOnLeftClick) return undefined;
-        return origOnCellClick.call(this, col, row, ...rest);
-    };
-    wrapped[PATCHED_CELL_CLICK] = true;
-    cfg.onCellClick = wrapped;
-    return true;
-}
 
 /**
  * 扩展 `DioramaRenderer.prototype.pick`：在斜视 2.5D 视角下点击 Token 脚底所占格子时，
@@ -1087,7 +1017,7 @@ function syncOverlayLoop() {
         return;
     }
     const auras = getVisibleAuras();
-    const needLoop = auras.length > 0 || placementPreview !== null;
+    const needLoop = auras.length > 0 || placementPreview !== null || tilePlacementPreview !== null;
     if (!needLoop) {
         stopOverlayLoop();
         return;
@@ -1110,7 +1040,7 @@ function tickOverlay(now) {
     lastFrameAt = now;
 
     const auras = getVisibleAuras();
-    if (auras.length === 0 && placementPreview === null) {
+    if (auras.length === 0 && placementPreview === null && tilePlacementPreview === null) {
         stopOverlayLoop();
         return;
     }
@@ -1127,12 +1057,41 @@ function tickOverlay(now) {
         if (renderer && metrics) {
             renderAuras25DOverlay(overlayCtx, renderer, metrics, auras, dt, dpr);
             renderPlacementPreview25D(overlayCtx, renderer, metrics, dpr);
+            renderTilePlacementPreview(overlayCtx, renderer);
         }
     }
 
-    if (auras.length > 0 || placementPreview !== null) {
+    if (auras.length > 0 || placementPreview !== null || tilePlacementPreview !== null) {
         rafId = requestAnimationFrame(tickOverlay);
     }
+}
+
+function setTilePlacementPreview(points) {
+    const visibilityChanged = Boolean(tilePlacementPreview) !== Boolean(points);
+    tilePlacementPreview = points;
+    if (visibilityChanged) syncOverlayLoop();
+}
+
+/** 在现有 2.5D 叠加层投影 Foundry 的图块预览轮廓。 */
+function renderTilePlacementPreview(ctx, renderer) {
+    if (!tilePlacementPreview || typeof renderer.project !== "function") return;
+    const points = tilePlacementPreview.map(([x, z]) => {
+        const top = renderer.topAt?.(x, z);
+        return renderer.project([x, (Number.isFinite(top) ? top : 0) + 0.02, z]);
+    });
+    if (points.some(point => !Number.isFinite(point?.x) || !Number.isFinite(point?.y))) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (const { x, y } of points.slice(1)) ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
 }
 
 /* -------------------------------------------- */
