@@ -3,7 +3,7 @@
  * 拥有自己的 Canvas/DOM/RAF 与可取消的屏幕反冲，不修改 Foundry 相机、Token 或业务文档。
  */
 import { getUltimateMaterials } from "./ultimate-materials.mjs";
-import { getDioramaRecoilElement, getDioramaTokenScreenPoint, isDioramaOpen } from "../utils/diorama-compat.mjs";
+import { getDioramaRecoilElements, getDioramaTokenScreenPoint, isDioramaOpen } from "../utils/diorama-compat.mjs";
 
 export const ULTIMATE_PRESETS = Object.freeze([
   Object.freeze({id: "stars", color: "159,194,247", accent: "#e7d5aa", duration: 6800}),
@@ -228,9 +228,11 @@ export class UltimatePresentation {
       keyframes.push({offset: time / this.preset.duration, translate: x.toFixed(3) + "px " + y.toFixed(3) + "px"});
     }
     this.recoil = [];
-    const stageElement = (isDioramaOpen() ? getDioramaRecoilElement() : null) ?? this.board;
+    const stageElements = isDioramaOpen() ? getDioramaRecoilElements() : [];
+    const recoilTargets = stageElements.length ? [...stageElements, this.surface] : [this.board, this.surface];
     // 独立 translate 可与核心定位及其他动画合成；cancel 会自动撤销，不需要回写旧样式。
-    for (const element of [stageElement, this.surface]) {
+    for (const element of recoilTargets) {
+      if (typeof element?.animate !== "function") continue;
       const motion = element.animate(keyframes, {duration: this.preset.duration, composite: "add", fill: "none", id: "xjzl-ultimate-recoil"});
       this.recoil.push(motion);motion.pause();motion.currentTime = 0;
     }

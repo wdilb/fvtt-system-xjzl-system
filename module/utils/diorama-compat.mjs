@@ -8,6 +8,12 @@
  */
 import { isParticlesEnabled, mixColor, readAuraVisual } from "../region/xjzl-aura-fx.mjs";
 import { installDioramaLeftPointer } from "./diorama-left-pointer.mjs";
+import {
+    getDioramaFxMasterOverlayElement,
+    installDioramaFxMasterBridge,
+    isDioramaFxMasterBridgeEnabled,
+    registerDioramaFxMasterSetting
+} from "./diorama-fxmaster-compat.mjs";
 
 const MOD_ID = "rutz-diorama";
 const PATCHED_FOOTPRINT_PICK = Symbol("xjzlDioramaFootprintPickPatched");
@@ -28,6 +34,8 @@ const TAU = Math.PI * 2;
 let initialized = false;
 let leftPointerView = null;
 let removeLeftPointer = null;
+let fxMasterBridgeView = null;
+let removeFxMasterBridge = null;
 let overlayCanvas = null;
 let overlayCtx = null;
 let overlayResizeObserver = null;
@@ -103,6 +111,10 @@ export function initDioramaCompat() {
     initialized = true;
 
     installMovementPreviewPatch();
+    registerDioramaFxMasterSetting(enabled => {
+        if (enabled && isDioramaOpen()) syncDioramaFxMasterBridge(getDioramaView());
+        else tearDownDioramaFxMasterBridge();
+    });
 
     const probeOpen = () => {
         if (initialized && isDioramaOpen()) onDioramaOpen();
@@ -165,6 +177,22 @@ function clearAuraCaches(regionId = null) {
     aura3DParticleStates.clear();
 }
 
+function syncDioramaFxMasterBridge(view) {
+    if (!view || !isDioramaFxMasterBridgeEnabled()) {
+        tearDownDioramaFxMasterBridge();
+        return;
+    }
+    if (fxMasterBridgeView === view) return;
+    tearDownDioramaFxMasterBridge();
+    removeFxMasterBridge = installDioramaFxMasterBridge(view, () => getDioramaView() === view);
+    fxMasterBridgeView = view;
+}
+
+function tearDownDioramaFxMasterBridge() {
+    removeFxMasterBridge?.();
+    removeFxMasterBridge = fxMasterBridgeView = null;
+}
+
 function onDioramaOpen() {
     const view = getDioramaView();
     if (!view) return;
@@ -173,6 +201,7 @@ function onDioramaOpen() {
         removeLeftPointer = installDioramaLeftPointer(view, () => getDioramaView() === view, setTilePlacementPreview);
         leftPointerView = view;
     }
+    syncDioramaFxMasterBridge(view);
     if (view.renderer) {
         installDioramaFootprintPickPatch(view.renderer);
         installDioramaRendererFxPatch(view.renderer);
@@ -182,6 +211,7 @@ function onDioramaOpen() {
 }
 
 function onDioramaClose() {
+    tearDownDioramaFxMasterBridge();
     removeLeftPointer?.();
     removeLeftPointer = leftPointerView = null;
     stopOverlayLoop();
@@ -318,6 +348,19 @@ export function getDioramaTokenScreenPoint(token) {
 /** 获取绝招反冲动画应震动的 2.5D 画布元素。 */
 export function getDioramaRecoilElement() {
     return getDioramaView()?.canvas ?? null;
+}
+
+/** 获取绝招反冲使用的 2.5D 主画布与可见的 FXMaster 覆盖层。 */
+export function getDioramaRecoilElements() {
+    const view = getDioramaView();
+    const mainCanvas = view?.canvas ?? null;
+    if (!mainCanvas) return [];
+    const elements = [mainCanvas];
+    const fxmOverlay = getDioramaFxMasterOverlayElement(view);
+    if (fxmOverlay && fxmOverlay !== mainCanvas && !elements.includes(fxmOverlay)) {
+        elements.push(fxmOverlay);
+    }
+    return elements;
 }
 
 /** 按屏幕滚屏向量推动 2.5D 相机；正值向右/向下滚动，并同步手动平移时间戳避免跟随开关拉回镜头。 */
