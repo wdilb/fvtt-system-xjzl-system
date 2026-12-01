@@ -38,6 +38,9 @@ export function registerUltimateFxSetting() {
     }
   });
   Hooks.on("canvasTearDown", stopAllUltimateEffects);
+  Hooks.on("xjzl.viewAdapterVisualSettingChanged", (feature, enabled) => {
+    if (feature === "ultimateRecoil" && enabled === false) active?.cancelClientViewRecoil();
+  });
   Hooks.on("destroyToken", token => {
     if (active?.token === token) stopAllUltimateEffects();
   });

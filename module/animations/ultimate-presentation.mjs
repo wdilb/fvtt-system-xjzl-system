@@ -3,7 +3,7 @@
  * 拥有自己的 Canvas/DOM/RAF 与可取消的屏幕反冲，不修改 Foundry 相机、Token 或业务文档。
  */
 import { getUltimateMaterials } from "./ultimate-materials.mjs";
-import { getDioramaRecoilElements, getDioramaTokenScreenPoint, isDioramaOpen } from "../utils/diorama-compat.mjs";
+import { invokeClientView, isClientViewActive } from "../utils/client-view-adapter.mjs";
 
 export const ULTIMATE_PRESETS = Object.freeze([
   Object.freeze({id: "stars", color: "159,194,247", accent: "#e7d5aa", duration: 6800}),
@@ -23,6 +23,13 @@ const pulse = (time, a, b, c, d) => smooth(phase(time, a, b)) * (1 - smooth(phas
 const INK_CUTS = [1100, 1690, 2310, 2860, 3420];
 const THUNDER_FALLS = [540, 1110, 1770, 2380, 2990];
 const sakuraBlackout = time => pulse(time, 3780, 4020, IMPACT + 530, IMPACT + 1390);
+
+/** 区分无客户端视图接管时的 2D 回退与已接管视图主动关闭反冲。 */
+export function resolveUltimateRecoilTargets({viewActive, stageElements, board, surface}) {
+  if (!viewActive) return [board, surface];
+  if (!Array.isArray(stageElements) || stageElements.length === 0) return [];
+  return [...stageElements, surface];
+}
 
 /** 每个视觉动作只有一次有方向的反冲；小幅预击与主爆发分开，避免全程均匀抖动。 */
 function recoilBeats(preset) {
@@ -84,6 +91,7 @@ export class UltimatePresentation {
       skeleton: Math.floor(random() * 7)
     })));
     this.beats = recoilBeats(preset.id);
+    this.recoilSource = null;
     this.root = document.createElement("div");this.root.className = "xjzl-ultimate-effects";
     this.root.dataset.preset = preset.id;this.root.style.setProperty("--ultimate-accent", preset.accent);
     this.surface = document.createElement("canvas");this.surface.className = "xjzl-ultimate-field";
@@ -137,6 +145,20 @@ export class UltimatePresentation {
     this.root.remove();this.onFinish?.();
   }
 
+  /** 仅取消当前演出的屏幕反冲，保留特效画面与时间线。 */
+  cancelRecoil() {
+    for (const motion of this.recoil || []) motion.cancel();
+    this.recoil = [];
+    this.recoilSource = null;
+  }
+
+  /** 仅取消演出开始时由客户端视图接管的反冲。 */
+  cancelClientViewRecoil() {
+    if (this.recoilSource !== "client-view") return false;
+    this.cancelRecoil();
+    return true;
+  }
+
   /** 保持最多约两百万像素；身份画幅随侧栏宽度变化，不修改核心定位。 */
   resize() {
     if (this.stopped) return;
@@ -183,11 +205,11 @@ export class UltimatePresentation {
 
   /** 前段居中展示，收束前移向实时 Token 投影；释放原点不钳制到屏幕内或侧栏边缘。 */
   draw(time) {
-    const dioramaPoint = isDioramaOpen() ? getDioramaTokenScreenPoint(this.token) : null;
-    if (dioramaPoint) {
+    const viewPoint = isClientViewActive() ? invokeClientView("getTokenScreenPoint", this.token) : null;
+    if (viewPoint) {
       const rootRect = this.root.getBoundingClientRect();
-      this.targetX = dioramaPoint.x - rootRect.left;
-      this.targetY = dioramaPoint.y - rootRect.top;
+      this.targetX = viewPoint.x - rootRect.left;
+      this.targetY = viewPoint.y - rootRect.top;
     } else {
       const point = canvas.stage.worldTransform.apply(this.token.center), screen = canvas.app.renderer.screen;
       this.targetX = point.x * this.width / screen.width;this.targetY = point.y * this.height / screen.height;
@@ -228,8 +250,15 @@ export class UltimatePresentation {
       keyframes.push({offset: time / this.preset.duration, translate: x.toFixed(3) + "px " + y.toFixed(3) + "px"});
     }
     this.recoil = [];
-    const stageElements = isDioramaOpen() ? getDioramaRecoilElements() : [];
-    const recoilTargets = stageElements.length ? [...stageElements, this.surface] : [this.board, this.surface];
+    const viewActive = isClientViewActive();
+    this.recoilSource = viewActive ? "client-view" : "2d";
+    const stageElements = viewActive ? invokeClientView("getUltimateRecoilElements") : undefined;
+    const recoilTargets = resolveUltimateRecoilTargets({
+      viewActive,
+      stageElements,
+      board: this.board,
+      surface: this.surface
+    });
     // 独立 translate 可与核心定位及其他动画合成；cancel 会自动撤销，不需要回写旧样式。
     for (const element of recoilTargets) {
       if (typeof element?.animate !== "function") continue;

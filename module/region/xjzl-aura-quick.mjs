@@ -11,7 +11,7 @@
  */
 
 import {drawAuraCircle, isParticlesEnabled, refreshAuraFx, startAuraParticles, stopAuraParticles} from "./xjzl-aura-fx.mjs";
-import {isDioramaOpen, setDioramaPlacementPreview} from "../utils/diorama-compat.mjs";
+import { invokeClientView, invokeRegisteredClientView } from "../utils/client-view-adapter.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -154,14 +154,12 @@ function beginPlacement(params) {
             preview.lineTo(center.x + 8, center.y);
             preview.moveTo(center.x, center.y - 8);
             preview.lineTo(center.x, center.y + 8);
-            if (isDioramaOpen()) {
-                setDioramaPlacementPreview({x: center.x, y: center.y, radiusPx: r, color: params.color ?? DEFAULT_COLOR});
-            }
+            invokeClientView("setAuraPlacementPreview", {x: center.x, y: center.y, radiusPx: r, color: params.color ?? DEFAULT_COLOR});
             return center;
         };
 
         const cleanup = () => {
-            setDioramaPlacementPreview(null);
+            invokeRegisteredClientView("setAuraPlacementPreview", null);
             canvas.stage.off("pointermove", onMove);
             canvas.stage.off("pointerdown", onDown);
             canvas.stage.off("pointerdown", onDownCapture);
@@ -397,6 +395,8 @@ export function registerAuraQuick() {
     if (CONFIG.Region.objectClass !== XJZLAuraRegionObject) {
         CONFIG.Region.objectClass = XJZLAuraRegionObject;
     }
+    // 卸载画布时沿用 Esc/右键取消流程，确保等待中的选点 Promise 收敛。
+    Hooks.on("canvasTearDown", cancelPlacement);
     Hooks.on("getSceneControlButtons", controls => {
         // 挂区域控件组：光环本质是 Region，编辑入口（双击区域 → 行为页）在
         // 同一控件组下，使用者的操作动线一致。

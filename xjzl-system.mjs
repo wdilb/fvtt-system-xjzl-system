@@ -79,7 +79,8 @@ import { EncounterRuntimeApp } from "./module/applications/encounter-runtime.mjs
 import { runResourceSync, isResourceSyncRunning } from "./module/managers/resource-sync-manager.mjs";
 import { XJZLResourceSyncReport } from "./module/applications/resource-sync-report.mjs";
 import { registerAEMigrationSetting, runAEMigrationsIfNeeded } from "./module/migration/ae-migration.mjs";
-import { initDioramaCompat } from "./module/utils/diorama-compat.mjs";
+import { createClientViewAdapterApi } from "./module/utils/client-view-adapter.mjs";
+import { readAuraVisual } from "./module/region/xjzl-aura-fx.mjs";
 
 // 导入配置
 import { XJZL } from "./module/config.mjs";
@@ -733,9 +734,6 @@ Hooks.once("ready", async function () {
   //目标选择管理器，修改为按下ALT后左键点击选择目标
   TargetManager.init();
 
-  // 初始化 2.5D 视图（rutz-diorama）隔离兼容层；未启用该模块时零侵入直接返回
-  initDioramaCompat();
-
   //战斗追踪器先攻拖拽重排：GM 拖拽条目直接调整先攻顺序（整数取值，挤开级联）
   CombatReorderManager.init();
 
@@ -753,9 +751,11 @@ Hooks.once("ready", async function () {
   game.xjzl = {
     api: {
       // 将来可能有其他 API，所以这里放 effects 子命名空间
-      effects: ActiveEffectManager //这样就可以调用 game.xjzl.api.effects.addEffect
+      effects: ActiveEffectManager, //这样就可以调用 game.xjzl.api.effects.addEffect
+      viewAdapter: createClientViewAdapterApi({ getAuraVisual: readAuraVisual })
     }
   };
+  globalThis.Hooks?.callAll?.("xjzl.viewAdapterReady", game.xjzl.api.viewAdapter);
 
   // 合集浏览器实例供目录入口和宏复用。
   game.xjzl.compendiumBrowser = compendiumBrowser;

@@ -2,7 +2,7 @@
  * 受击视觉管理器：在结算结果已经确定后播放 Token 动作、变色与命中粒子。
  * 特效只改变客户端画布，不参与伤害事务；事件由伤害结算端广播给所有客户端。
  */
-import { isDioramaOpen, playDioramaHitEffect, stopDioramaHitEffects } from "../utils/diorama-compat.mjs";
+import { invokeClientView, invokeRegisteredClientView, isClientViewActive } from "../utils/client-view-adapter.mjs";
 
 const TEXTURE_SIZE = 256;
 const MAX_ACTIVE_GENERATORS = 72;
@@ -99,7 +99,7 @@ export function registerCombatFxSetting() {
 
 /** 停止本客户端所有受击动作与粒子，并恢复未被核心或其他模块改写的外观。 */
 export function stopAllHitEffects() {
-  stopDioramaHitEffects();
+  invokeRegisteredClientView("stopHitEffects");
   for (const reaction of activeReactions.values()) stopTokenReaction(reaction);
   for (const generator of activeGenerators) {
     try {
@@ -137,15 +137,19 @@ export async function renderHitEffect(payload = {}) {
   if (!isEnabled() || !globalThis.canvas?.ready || canvas.scene !== scene || !token.renderable || token.destroyed
     || (!token.visible && !globalThis.game?.user?.isGM)) return;
 
+  const viewActive = isClientViewActive();
+  const hitEffectMode = viewActive ? invokeClientView("getHitEffectMode") : undefined;
+  if (hitEffectMode === "skip") return;
+
   const style = effectStyle(kind, payload.damageType);
   const accentColor = style === "slash" ? COLORS.blade : color;
   const attackAngle = attackerToken && attackerToken !== token
     ? Math.atan2(token.center.y - attackerToken.center.y, token.center.x - attackerToken.center.x)
     : -0.18;
 
-  if (isDioramaOpen()) {
+  if (viewActive) {
     try {
-      playDioramaHitEffect({
+      const handled = invokeClientView("playHitEffect", {
         token,
         attackerToken,
         kind,
@@ -161,9 +165,11 @@ export async function renderHitEffect(payload = {}) {
         photosafe: canvas.photosensitiveMode === true,
         surfaces: getSurfacesFor(kind, payload.damageType, style, critical)
       });
+      if (handled) return;
     } catch (error) {
-      console.error("XJZL | 2.5D 受击特效播放失败，已跳过视觉反馈。", error);
+      console.error("XJZL | 客户端视图受击表现分派失败，已跳过本次视觉反馈。", error);
     }
+    // 视图已经接管时，即使绘制失败也不能让隐藏的 2D 画布重复播放。
     return;
   }
 

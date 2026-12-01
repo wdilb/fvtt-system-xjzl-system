@@ -98,7 +98,7 @@ function starTexture() {
 }
 
 /** 在 RGB 空间混合颜色；ratio 为 0~1，用于保持自定义光环色相。 */
-export function mixColor(from, to, ratio) {
+function mixColor(from, to, ratio) {
     const mix = shift => Math.round(((from >> shift) & 255) * (1 - ratio) + ((to >> shift) & 255) * ratio);
     return (mix(16) << 16) | (mix(8) << 8) | mix(0);
 }

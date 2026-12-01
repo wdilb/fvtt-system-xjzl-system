@@ -996,7 +996,7 @@ if (!region) ui.notifications.warn("光环未创建，请检查场景和光环�
 | 入口 | 用法 |
 |---|---|
 | 工具栏光环快建按钮 / `game.xjzl.auraQuick.open()` | 选择固定/跟随及同名手动光环的处理方式：允许多个（默认）、同源替换、全场替换。同源替换须选择来源 Token。默认仅标记范围，自动结算需配置区域行为。 |
-| `await game.xjzl.auraQuick.place(params)` | 使用创建参数，由玩家点击落点，`follow` 固定为 `false`。返回 RegionDocument；取消、无网格或创建失败返回 `null`。用 `params.source` 声明施展者可按阵营和自身过滤。 |
+| `await game.xjzl.auraQuick.place(params)` | 使用创建参数，由玩家点击落点，`follow` 固定为 `false`。成功时返回 `RegionDocument`。按 Esc 或单击右键可以取消选点。取消选点或选点期间画布卸载时返回 `null`。无网格或创建失败也返回 `null`。用 `params.source` 声明施展者可按阵营和自身过滤。 |
 
 规则要求“自身周围生成、留在原地”时，用角色作为 `source` 创建并设 `follow: false`。规则允许自选落点时才用 `place`；选点不校验施展距离或格子占用，由玩家按规则选择。进出/回合效果仍由 Region 行为结算。
 
