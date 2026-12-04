@@ -1069,21 +1069,18 @@ async function openResourceSync() {
   }
 }
 
-/** 向 Token 控制组添加系统工具；controls 须包含 tokens.tools，原有同名工具优先。 */
+/** 注册 Token 栏高频目标工具，以及左侧「侠界系统工具」场景控件大类；保留先注册的同名工具。 */
 Hooks.on('getSceneControlButtons', (controls) => {
-  const tools = controls.tokens?.tools;
-  if (!tools) {
-    console.warn("XJZL | 无法找到 Token 控制层级，按钮添加失败。");
-    return;
-  }
-
-  // 工具权限分别受各自设置控制；保留先注册的同名工具。
   const isGM = game.user.isGM;
 
-  if (isGM || game.settings.get("xjzl-system", "allowPlayerDamageTool")) {
-    if (!tools["damage-tool"]) {
-      tools["damage-tool"] = {
+  const tokenTools = controls.tokens?.tools;
+  if (!tokenTools) {
+    console.warn("XJZL | 无法找到 Token 控制层级，Token 工具按钮添加失败。");
+  } else {
+    if ((isGM || game.settings.get("xjzl-system", "allowPlayerDamageTool")) && !tokenTools["damage-tool"]) {
+      tokenTools["damage-tool"] = {
         name: "damage-tool",
+        order: 90,
         title: "XJZL.UI.DamageTool.Title",
         icon: "fas fa-meteor",
         visible: true,
@@ -1091,26 +1088,56 @@ Hooks.on('getSceneControlButtons', (controls) => {
         onChange: () => openDamageTool()
       };
     }
-  }
 
-  if (isGM || game.settings.get("xjzl-system", "allowPlayerEffectPicker")) {
-    if (!tools["effect-picker"]) {
-      tools["effect-picker"] = {
+    if ((isGM || game.settings.get("xjzl-system", "allowPlayerEffectPicker")) && !tokenTools["effect-picker"]) {
+      tokenTools["effect-picker"] = {
         name: "effect-picker",
-        title: game.i18n.localize("XJZL.UI.Toolbar.EffectPicker"),
+        order: 91,
+        title: "XJZL.UI.Toolbar.EffectPicker",
         icon: "fas fa-hand-sparkles",
         visible: true,
         button: true,
-        onChange: () => {
-          EffectSelectionDialog.open();
-        }
+        onChange: () => EffectSelectionDialog.open()
       };
     }
+  }
+
+  const systemTools = controls.xjzl ??= {
+    name: "xjzl",
+    title: "XJZL.UI.Toolbar.SystemTools",
+    icon: "fas fa-yin-yang",
+    order: 99,
+    visible: true,
+    tools: {}
+  };
+  systemTools.tools ??= {};
+  const tools = systemTools.tools;
+
+  if (game.settings.get("xjzl-system", "enableCombatStats") && !tools["combat-meter"]) {
+    tools["combat-meter"] = {
+      name: "combat-meter",
+      order: 1,
+      title: "XJZL.UI.Toolbar.CombatMeter",
+      icon: "fas fa-chart-bar",
+      visible: true,
+      button: true,
+      onChange: () => {
+        const app = CombatMeterUI.instance;
+        if (app) {
+          if (app.rendered) {
+            app.close();
+          } else {
+            app.render({ force: true });
+          }
+        }
+      }
+    };
   }
 
   if (isGM && !tools["resource-sync"]) {
     tools["resource-sync"] = {
       name: "resource-sync",
+      order: 2,
       title: "XJZL.Settings.ResourceSync.Toolbar",
       icon: "fas fa-arrows-rotate",
       visible: true,
@@ -1119,26 +1146,36 @@ Hooks.on('getSceneControlButtons', (controls) => {
     };
   }
 
-  if (game.settings.get("xjzl-system", "enableCombatStats")) {
-    if (!tools["combat-meter"]) {
-      tools["combat-meter"] = {
-        name: "combat-meter",
-        title: game.i18n.localize("XJZL.UI.Toolbar.CombatMeter"),
-        icon: "fas fa-chart-bar",
-        visible: true,
-        button: true,
-        onChange: () => {
-          const app = CombatMeterUI.instance;
-          if (app) {
-            if (app.rendered) {
-              app.close();
-            } else {
-              app.render({ force: true });
-            }
-          }
+  if (!tools["compendium-browser"]) {
+    tools["compendium-browser"] = {
+      name: "compendium-browser",
+      order: 3,
+      title: "XJZL.UI.Toolbar.Compendium",
+      icon: "fas fa-book-open",
+      visible: true,
+      button: true,
+      onChange: () => {
+        if (game.xjzl?.compendiumBrowser) {
+          game.xjzl.compendiumBrowser.render(true);
+        } else {
+          ui.notifications.warn(game.i18n.localize("XJZL.UI.Toolbar.CompendiumNotReady"));
         }
-      };
-    }
+      }
+    };
+  }
+
+  if (isGM && !tools["character-generator"]) {
+    tools["character-generator"] = {
+      name: "character-generator",
+      order: 4,
+      title: "XJZL.UI.Toolbar.CharacterGenerator",
+      icon: "fas fa-dice-d20",
+      visible: true,
+      button: true,
+      onChange: () => {
+        game.xjzl?.characterGenerator?.open();
+      }
+    };
   }
 });
 

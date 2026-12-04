@@ -1049,8 +1049,8 @@ pass("六气回复：TokenDocument 阵营读取正确，双区域独立结算");
   delete globalThis.__rollTotal;
   const applied = addedEffects.at(-1);
   assert.deepEqual(applied.data.start, {
-    combat: combat.id, combatant: "duan", initiative: null, round: 2, turn: 3
-  }, "阴冷 AE 的 start 锚定事件战斗/参战者/事件轮次位置");
+    time: game.time.worldTime, combat: combat.id, combatant: "duan", initiative: null, round: 2, turn: 3
+  }, "阴冷 AE 的 start 记录施加时的世界时间并锚定事件战斗位置");
   addedEffects.length = 0;
 }
 pass("断舌诀：限时 AE 显式绑定事件战斗锚点，跨战斗不锚错");
