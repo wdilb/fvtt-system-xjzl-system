@@ -14,7 +14,9 @@ import {
   buildSequentialNextRound,
   buildRedrawDraftFromRound,
   buildRoundRobinRound,
-  computeRobinStandings
+  computeRobinStandings,
+  getRoundRobinParticipants,
+  computeArenaPodium
 } from "../module/utils/arena-engine.mjs";
 
 function makeContestants(specs) {
@@ -374,6 +376,11 @@ test("排位微调：互换席位节点与互换对阵选手，已开打后禁�
   // 判胜后禁止再调整排位，撤销后恢复可调整
   const decided = setMatchWinner(swappedFighters, m0.id, swappedFighters.nodes[0].contestantAId, "三招制敌");
   assert.throws(() => swapRoundNodes(decided, 0, 1), /已有场次决出胜负/);
+  // 未撤销前不允许重复判胜覆盖原结果
+  assert.throws(
+    () => setMatchWinner(decided, m0.id, swappedFighters.nodes[0].contestantBId, "重复覆盖"),
+    /如需改判请先撤销原结果/
+  );
 
   const cleared = clearMatchWinner(decided, m0.id);
   assert.equal(cleared.nodes[0].winnerId, null);
@@ -464,4 +471,203 @@ test("三强循环决胜赛：积分统计与连环套平局识别", () => {
       ["c3", 0, 2, 3]
     ]
   );
+  assert.deepEqual(getRoundRobinParticipants(robin), ["c1", "c2", "c3"]);
+});
+
+test("阶段三全链：22人大会（指定2轮空->按序12->6->3->三强循环->加赛/荣誉榜）", () => {
+  const specs = Array.from({ length: 22 }, (_, i) => ({ id: `f${i + 1}` }));
+  const contestants = makeContestants(specs);
+  const idGen = makeSeqIdGen("t22");
+
+  // 第 1 轮：22 人指定 2 轮空 -> 10 场 + 2 轮空 = 12 席位，轮空分散在 0 与 6 号位
+  let r1 = buildDrawingRound(
+    {
+      roundNumber: 1,
+      transitionType: "initial",
+      entrantIds: specs.map(s => s.id),
+      manualByes: { f21: null, f22: null },
+      drawOptions: { avoidPlayerVsPlayer: false, allowPlayerBye: true }
+    },
+    contestants,
+    { idGen }
+  );
+  r1 = performBatchDrawRemaining(r1, contestants, { rng: makeFixedRng([0.2, 0.6]), idGen }).round;
+  assert.equal(r1.nodes.length, 12);
+  assert.equal(r1.nodes[0].type, "bye");
+  assert.equal(r1.nodes[6].type, "bye");
+
+  for (const node of r1.nodes) {
+    if (node.type === "match") {
+      r1 = setMatchWinner(r1, node.id, node.contestantAId, "首轮告捷");
+    }
+  }
+  assert.equal(r1.status, "finished");
+  assert.equal(computeArenaPodium([r1]), null);
+
+  // 第 2 轮：12 -> 6 场按序晋级，并互换两场中的选手验证 sourceNodeIndices 跟随
+  let r2 = buildSequentialNextRound(r1, { idGen });
+  assert.equal(r2.nodes.length, 6);
+  const origM0Src = [...r2.nodes[0].sourceNodeIndices];
+  const origM1Src = [...r2.nodes[1].sourceNodeIndices];
+  r2 = swapMatchContestants(r2, r2.nodes[0].id, "B", r2.nodes[1].id, "A");
+  assert.equal(r2.nodes[0].sourceNodeIndices[1], origM1Src[0]);
+  assert.equal(r2.nodes[1].sourceNodeIndices[0], origM0Src[1]);
+
+  for (const node of r2.nodes) {
+    r2 = setMatchWinner(r2, node.id, node.contestantAId);
+  }
+  assert.equal(getRoundAdvancers(r2).length, 6);
+
+  // 第 3 轮：6 -> 3 场
+  let r3 = buildSequentialNextRound(r2, { idGen });
+  assert.equal(r3.nodes.length, 3);
+  for (const node of r3.nodes) {
+    r3 = setMatchWinner(r3, node.id, node.contestantAId);
+  }
+  const top3 = getRoundAdvancers(r3);
+  assert.equal(top3.length, 3);
+
+  // 第 4 轮：切三强循环赛 -> 连环套 -> 加赛决出冠亚季军
+  let r4 = buildRoundRobinRound(r3, top3, { idGen });
+  assert.equal(r4.robinMatches.length, 3);
+  r4 = setMatchWinner(r4, r4.robinMatches[0].id, top3[0]);
+  r4 = setMatchWinner(r4, r4.robinMatches[2].id, top3[1]);
+  r4 = setMatchWinner(r4, r4.robinMatches[1].id, top3[2]);
+  assert.equal(computeRobinStandings(r4).hasTopTie, true);
+
+  let r5 = buildRoundRobinRound(r4, top3, { idGen, label: "三强加赛" });
+  r5 = setMatchWinner(r5, r5.robinMatches[0].id, top3[1]); // top3[1] 胜 top3[0]
+  r5 = setMatchWinner(r5, r5.robinMatches[1].id, top3[2]); // top3[2] 胜 top3[0] -> 1胜第二
+  r5 = setMatchWinner(r5, r5.robinMatches[2].id, top3[1]); // top3[1] 胜 top3[2] -> 2胜第一
+
+  const podium = computeArenaPodium([r1, r2, r3, r4, r5]);
+  assert.deepEqual(podium, {
+    championId: top3[1],
+    runnerUpId: top3[2],
+    thirdPlaceIds: [top3[0]]
+  });
+});
+
+test("淘汰赛终局荣誉榜与4人循环加赛名次回溯", () => {
+  const idGen = makeSeqIdGen("pod");
+  const specs4 = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  const c4 = makeContestants(specs4);
+  let r1 = buildDrawingRound(
+    { roundNumber: 1, transitionType: "initial", entrantIds: ["a", "b", "c", "d"], manualByes: {} },
+    c4,
+    { idGen }
+  );
+  r1 = performBatchDrawRemaining(r1, c4, { rng: makeFixedRng([0]), idGen }).round;
+  const semiA = r1.nodes[0].contestantAId;
+  const semiLoserA = r1.nodes[0].contestantBId;
+  const semiB = r1.nodes[1].contestantAId;
+  const semiLoserB = r1.nodes[1].contestantBId;
+  r1 = setMatchWinner(r1, r1.nodes[0].id, semiA);
+  r1 = setMatchWinner(r1, r1.nodes[1].id, semiB);
+
+  let r2 = buildSequentialNextRound(r1, { idGen });
+  r2 = setMatchWinner(r2, r2.nodes[0].id, semiA, "夺魁");
+
+  const elimPodium = computeArenaPodium([r1, r2]);
+  assert.deepEqual(elimPodium, {
+    championId: semiA,
+    runnerUpId: semiB,
+    thirdPlaceIds: [semiLoserA, semiLoserB]
+  });
+
+  // 4 人循环赛中前 3 名同分 2 胜 1 负、d 为 0 胜 3 负，加赛仅前 3 人参加时应保留第 4 名
+  let rr1 = buildRoundRobinRound(null, ["a", "b", "c", "d"], { idGen });
+  for (const m of rr1.robinMatches) {
+    if (m.contestantBId === "d") rr1 = setMatchWinner(rr1, m.id, m.contestantAId);
+    else if (m.contestantAId === "a" && m.contestantBId === "b") rr1 = setMatchWinner(rr1, m.id, "a");
+    else if (m.contestantAId === "b" && m.contestantBId === "c") rr1 = setMatchWinner(rr1, m.id, "b");
+    else if (m.contestantAId === "a" && m.contestantBId === "c") rr1 = setMatchWinner(rr1, m.id, "c");
+  }
+  const rr1Stats = computeRobinStandings(rr1);
+  assert.equal(rr1Stats.hasTopTie, true);
+  assert.deepEqual(new Set(rr1Stats.tiedTopIds), new Set(["a", "b", "c"]));
+
+  let rr2 = buildRoundRobinRound(rr1, rr1Stats.tiedTopIds, { idGen });
+  for (const m of rr2.robinMatches) {
+    if (m.contestantAId === "b" || m.contestantBId === "b") rr2 = setMatchWinner(rr2, m.id, "b");
+    else rr2 = setMatchWinner(rr2, m.id, "c");
+  }
+  const rrPodium = computeArenaPodium([rr1, rr2]);
+  assert.deepEqual(rrPodium, {
+    championId: "b",
+    runnerUpId: "c",
+    thirdPlaceIds: ["a"]
+  });
+
+  // 5 人循环赛：a=4胜, b=3胜, c/d/e 各1胜3负连环套并列第3名；自动落幕应保留全部3名并列季军
+  let rr5 = buildRoundRobinRound(null, ["a", "b", "c", "d", "e"], { idGen });
+  for (const m of rr5.robinMatches) {
+    if (m.contestantAId === "a" || m.contestantBId === "a") {
+      rr5 = setMatchWinner(rr5, m.id, "a");
+    } else if (m.contestantAId === "b" || m.contestantBId === "b") {
+      rr5 = setMatchWinner(rr5, m.id, "b");
+    } else if (m.contestantAId === "c" && m.contestantBId === "d") {
+      rr5 = setMatchWinner(rr5, m.id, "c");
+    } else if (m.contestantAId === "d" && m.contestantBId === "e") {
+      rr5 = setMatchWinner(rr5, m.id, "d");
+    } else if (m.contestantAId === "c" && m.contestantBId === "e") {
+      rr5 = setMatchWinner(rr5, m.id, "e");
+    }
+  }
+  rr5.robinRanking = computeRobinStandings(rr5).standings.map(s => s.contestantId);
+  rr5.robinRankingManual = false;
+  const rr5AutoPodium = computeArenaPodium([rr5]);
+  assert.equal(rr5AutoPodium.championId, "a");
+  assert.equal(rr5AutoPodium.runnerUpId, "b");
+  assert.deepEqual(new Set(rr5AutoPodium.thirdPlaceIds), new Set(["c", "d", "e"]));
+
+  // 若手动裁定，则严格按裁定顺序保留第3名
+  rr5.robinRanking = ["a", "b", "e", "d", "c"];
+  rr5.robinRankingManual = true;
+  const rr5ManualPodium = computeArenaPodium([rr5]);
+  assert.deepEqual(rr5ManualPodium, {
+    championId: "a",
+    runnerUpId: "b",
+    thirdPlaceIds: ["e"]
+  });
+
+  // 4 人循环赛：a=3胜，b/c/d 并列第2（各1胜2负连环套）；禁止自动拆分名次，必须手动裁定
+  let rr4 = buildRoundRobinRound(null, ["a", "b", "c", "d"], { idGen });
+  for (const m of rr4.robinMatches) {
+    if (m.contestantAId === "a" || m.contestantBId === "a") rr4 = setMatchWinner(rr4, m.id, "a");
+    else if (m.contestantAId === "b" && m.contestantBId === "c") rr4 = setMatchWinner(rr4, m.id, "b");
+    else if (m.contestantAId === "c" && m.contestantBId === "d") rr4 = setMatchWinner(rr4, m.id, "c");
+    else if (m.contestantAId === "b" && m.contestantBId === "d") rr4 = setMatchWinner(rr4, m.id, "d");
+  }
+  const rr4Stats = computeRobinStandings(rr4);
+  assert.equal(rr4Stats.hasTopTie, false);
+  assert.equal(rr4Stats.hasRunnerUpTie, true);
+  assert.deepEqual(new Set(rr4Stats.tiedRunnerUpIds), new Set(["b", "c", "d"]));
+  assert.equal(computeArenaPodium([rr4]), null);
+
+  // 6 人循环赛真实并列触发加赛：a、b、c、d 同为 3 胜 2 负（相互战绩 a/b 各 2 胜并列第一，c/d 各 1 胜并列第 3），e 2 胜、f 1 胜；
+  // 经真实 hasTopTie 触发 a/b 2 人加赛由 b 夺魁后，仍应保留原循环轮的并列季军 c/d
+  let rr6 = buildRoundRobinRound(null, ["a", "b", "c", "d", "e", "f"], { idGen });
+  const rr6Winners = {
+    "a-b": "a", "a-c": "a", "a-d": "d", "a-e": "a", "a-f": "f",
+    "b-c": "b", "b-d": "b", "b-e": "e", "b-f": "b",
+    "c-d": "c", "c-e": "c", "c-f": "c",
+    "d-e": "d", "d-f": "d",
+    "e-f": "e"
+  };
+  for (const m of rr6.robinMatches) {
+    const key = [m.contestantAId, m.contestantBId].sort().join("-");
+    rr6 = setMatchWinner(rr6, m.id, rr6Winners[key]);
+  }
+  const rr6Stats = computeRobinStandings(rr6);
+  assert.equal(rr6Stats.hasTopTie, true);
+  assert.deepEqual(new Set(rr6Stats.tiedTopIds), new Set(["a", "b"]));
+
+  let rr6Tie2 = buildRoundRobinRound(rr6, rr6Stats.tiedTopIds, { idGen, label: "冠亚加赛" });
+  rr6Tie2 = setMatchWinner(rr6Tie2, rr6Tie2.robinMatches[0].id, "b");
+
+  const rr6Podium = computeArenaPodium([rr6, rr6Tie2]);
+  assert.equal(rr6Podium.championId, "b");
+  assert.equal(rr6Podium.runnerUpId, "a");
+  assert.deepEqual(new Set(rr6Podium.thirdPlaceIds), new Set(["c", "d"]));
 });

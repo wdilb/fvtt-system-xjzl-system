@@ -735,6 +735,16 @@ export function swapMatchContestants(round, matchIdA, sideA, matchIdB, sideB) {
   const temp = nodeA[keyA];
   nodeA[keyA] = nodeB[keyB];
   nodeB[keyB] = temp;
+
+  // 若为按序晋级生成的对决，同步交换来源席位索引以保持树状连线指向准确。
+  if (Array.isArray(nodeA.sourceNodeIndices) && Array.isArray(nodeB.sourceNodeIndices)) {
+    const idxA = sideA === "A" ? 0 : 1;
+    const idxB = sideB === "A" ? 0 : 1;
+    const tempSrc = nodeA.sourceNodeIndices[idxA];
+    nodeA.sourceNodeIndices[idxA] = nodeB.sourceNodeIndices[idxB];
+    nodeB.sourceNodeIndices[idxB] = tempSrc;
+  }
+
   return nextRound;
 }
 
@@ -781,6 +791,9 @@ export function setMatchWinner(round, matchId, winnerId, note = "") {
   if (winnerId !== match.contestantAId && winnerId !== match.contestantBId) {
     throw new ArenaEngineError("指定的胜者并非本场参战选手。");
   }
+  if (match.winnerId) {
+    throw new ArenaEngineError("该场次已判定胜负，如需改判请先撤销原结果。");
+  }
 
   match.winnerId = winnerId;
   match.note = String(note ?? "").trim();
@@ -817,6 +830,10 @@ export function clearMatchWinner(round, matchId) {
   match.winnerId = null;
   match.note = "";
   nextRound.status = "ongoing";
+  if (nextRound.mode === "round_robin") {
+    nextRound.robinRanking = [];
+    nextRound.robinRankingManual = false;
+  }
   return nextRound;
 }
 
@@ -879,7 +896,15 @@ export function computeRobinStandings(round) {
 
   const entries = Array.from(statsMap.values());
   if (entries.length === 0) {
-    return { standings: [], hasTopTie: false, tiedTopIds: [], topWinTiedIds: [], allDecided: false };
+    return {
+      standings: [],
+      hasTopTie: false,
+      tiedTopIds: [],
+      hasRunnerUpTie: false,
+      tiedRunnerUpIds: [],
+      topWinTiedIds: [],
+      allDecided: false
+    };
   }
 
   // 按胜场分组，组内再按相互胜负净胜场排序，依然同分则标记并列。
@@ -890,6 +915,8 @@ export function computeRobinStandings(round) {
   let currentRank = 1;
   let hasTopTie = false;
   let tiedTopIds = [];
+  let hasRunnerUpTie = false;
+  let tiedRunnerUpIds = [];
   let topWinTiedIds = [];
 
   while (cursor < entries.length) {
@@ -941,6 +968,9 @@ export function computeRobinStandings(round) {
       if (currentRank === 1 && isSubTied) {
         hasTopTie = true;
         tiedTopIds = subGroup.map(g => g.contestantId);
+      } else if (currentRank === 2 && isSubTied) {
+        hasRunnerUpTie = true;
+        tiedRunnerUpIds = subGroup.map(g => g.contestantId);
       }
       for (const g of subGroup) {
         standings.push({
@@ -956,7 +986,15 @@ export function computeRobinStandings(round) {
     }
   }
 
-  return { standings, hasTopTie, tiedTopIds, topWinTiedIds, allDecided };
+  return {
+    standings,
+    hasTopTie,
+    tiedTopIds,
+    hasRunnerUpTie,
+    tiedRunnerUpIds,
+    topWinTiedIds,
+    allDecided
+  };
 }
 
 /**
@@ -1185,6 +1223,147 @@ export function buildRoundRobinRound(prevRound, advancerIds, options = {}) {
     drawState: { poolIds: [], remainingRandomByes: 0, reservedByeSlots: [], log: [] },
     nodes: [],
     robinMatches,
-    robinRanking: []
+    robinRanking: [],
+    robinRankingManual: false
   };
+}
+
+/**
+ * 提取循环赛轮次中所有参战选手 ID（去重保序）。
+ * @param {object} round
+ * @returns {string[]}
+ */
+export function getRoundRobinParticipants(round) {
+  if (!round || round.mode !== "round_robin") return [];
+  const seen = new Set();
+  const ids = [];
+  for (const m of round.robinMatches || []) {
+    if (m.contestantAId && !seen.has(m.contestantAId)) {
+      seen.add(m.contestantAId);
+      ids.push(m.contestantAId);
+    }
+    if (m.contestantBId && !seen.has(m.contestantBId)) {
+      seen.add(m.contestantBId);
+      ids.push(m.contestantBId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 根据完整轮次列表计算落幕荣誉榜（冠军、亚军、季军）。
+ * 未达到终局条件时返回 null；兼容淘汰赛终局与循环决胜（含加赛回溯补全名次）。
+ * @param {object[]} rounds
+ * @returns {{ championId: string|null, runnerUpId: string|null, thirdPlaceIds: string[] } | null}
+ */
+export function computeArenaPodium(rounds = []) {
+  if (!Array.isArray(rounds) || rounds.length === 0) return null;
+  const lastRound = rounds[rounds.length - 1];
+  if (!lastRound || lastRound.status !== "finished") return null;
+
+  if (lastRound.mode === "elimination") {
+    const advancers = getRoundAdvancers(lastRound);
+    if (advancers.length !== 1) return null;
+
+    const championId = advancers[0];
+    const finalMatch = (lastRound.nodes || []).find(n => n.type === "match");
+    const runnerUpId = finalMatch
+      ? (finalMatch.contestantAId === championId ? finalMatch.contestantBId : finalMatch.contestantAId)
+      : null;
+
+    const thirdPlaceIds = [];
+    const prevRound = rounds.length >= 2 ? rounds[rounds.length - 2] : null;
+    if (prevRound && prevRound.mode === "elimination") {
+      for (const node of prevRound.nodes || []) {
+        if (node.type !== "match" || !node.winnerId) continue;
+        const loserId = node.contestantAId === node.winnerId ? node.contestantBId : node.contestantAId;
+        if (loserId && loserId !== championId && loserId !== runnerUpId && !thirdPlaceIds.includes(loserId)) {
+          thirdPlaceIds.push(loserId);
+        }
+      }
+    }
+
+    return { championId, runnerUpId, thirdPlaceIds };
+  }
+
+  if (lastRound.mode === "round_robin") {
+    const info = computeRobinStandings(lastRound);
+    if (!info.allDecided) return null;
+
+    const hasManual = lastRound.robinRankingManual === true
+      || (lastRound.robinRankingManual === undefined
+        && Array.isArray(lastRound.robinRanking)
+        && lastRound.robinRanking.length > 0);
+    // 若未经过手动裁定且冠/亚军席位存在同分并列，禁止按列表顺序强行拆分奖项。
+    if (!hasManual && (info.hasTopTie || info.hasRunnerUpTie)) {
+      return null;
+    }
+    const combinedEntries = [];
+    const seenIds = new Set();
+
+    const appendRoundEntries = (round, standingsInfo, isManualRound) => {
+      if (isManualRound) {
+        for (const id of round.robinRanking || []) {
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+          combinedEntries.push({
+            contestantId: id,
+            rank: combinedEntries.length + 1,
+            isTied: false
+          });
+        }
+        return;
+      }
+
+      const remaining = standingsInfo.standings.filter(s => !seenIds.has(s.contestantId));
+      let cursor = 0;
+      while (cursor < remaining.length) {
+        const origRank = remaining[cursor].rank;
+        const tier = [];
+        while (cursor < remaining.length && remaining[cursor].rank === origRank) {
+          tier.push(remaining[cursor]);
+          cursor++;
+        }
+        const assignedRank = combinedEntries.length + 1;
+        const isTied = tier.length > 1;
+        for (const item of tier) {
+          seenIds.add(item.contestantId);
+          combinedEntries.push({
+            contestantId: item.contestantId,
+            rank: assignedRank,
+            isTied
+          });
+        }
+      }
+    };
+
+    appendRoundEntries(lastRound, info, hasManual);
+
+    // 若最后一轮是仅限头名同分者的加赛，向前回溯循环轮补全未参与加赛的后续名次及并列关系。
+    for (let idx = rounds.length - 2; idx >= 0; idx--) {
+      const earlier = rounds[idx];
+      if (!earlier || earlier.mode !== "round_robin") break;
+      const earlierInfo = computeRobinStandings(earlier);
+      const earlierManual = earlier.robinRankingManual === true
+        || (earlier.robinRankingManual === undefined
+          && Array.isArray(earlier.robinRanking)
+          && earlier.robinRanking.length > 0);
+      appendRoundEntries(earlier, earlierInfo, earlierManual);
+    }
+
+    const championId = combinedEntries[0]?.contestantId || null;
+    const runnerUpId = combinedEntries[1]?.contestantId || null;
+
+    let thirdPlaceIds = [];
+    const rank3Entries = combinedEntries.filter(e => e.rank === 3).map(e => e.contestantId);
+    if (rank3Entries.length > 0) {
+      thirdPlaceIds = rank3Entries;
+    } else if (combinedEntries[2]?.contestantId) {
+      thirdPlaceIds = [combinedEntries[2].contestantId];
+    }
+
+    return { championId, runnerUpId, thirdPlaceIds };
+  }
+
+  return null;
 }

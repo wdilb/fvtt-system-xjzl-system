@@ -8,7 +8,7 @@ import { AuraLedger } from "./region/xjzl-aura-ledger.mjs";
 import { renderHitEffect } from "./managers/combat-fx-manager.mjs";
 import { renderUltimateEffect } from "./managers/ultimate-fx-manager.mjs";
 import { ArenaManager } from "./managers/arena-manager.mjs";
-import { queueArenaFx } from "./managers/arena-fx-manager.mjs";
+import { cancelArenaFx, queueArenaFx } from "./managers/arena-fx-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
 
 export let xjzlSocket;
@@ -79,6 +79,7 @@ export function setupSocket() {
     xjzlSocket.register("playHitEffect", _socketPlayHitEffect);
     xjzlSocket.register("playUltimateEffect", renderUltimateEffect);
     xjzlSocket.register("arenaPlayFx", _socketArenaPlayFx);
+    xjzlSocket.register("arenaCancelFx", _socketArenaCancelFx);
 
     // === 脚本执行路由 ===
     // 旧战斗流转路由入口：系统战斗流转已改为活动 GM 本地执行（combat-lifecycle），
@@ -604,5 +605,21 @@ async function _socketArenaPlayFx(payload = {}) {
         queueArenaFx(payload);
     } catch (error) {
         console.error("XJZL | 演武擂台演出广播处理失败:", error);
+    }
+}
+
+/**
+ * 演武擂台演出作废广播接收端：仅接收当前活动 GM 发出的取消指令。
+ */
+async function _socketArenaCancelFx(payload = {}) {
+    const activeGM = game.users.activeGM;
+    const senderId = this?.socketdata?.userId;
+    if (!activeGM) return;
+    if (senderId ? senderId !== activeGM.id : !activeGM.isSelf) return;
+
+    try {
+        cancelArenaFx(payload);
+    } catch (error) {
+        console.error("XJZL | 演武擂台演出取消处理失败:", error);
     }
 }

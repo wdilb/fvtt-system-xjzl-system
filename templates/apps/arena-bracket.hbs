@@ -1,45 +1,436 @@
 {{#with bracketCtx}}
-<section class="arena-bracket-basic">
-  <div class="arena-bracket-notice">
-    <i class="fas fa-circle-info"></i>
-    <span>{{localize "XJZL.Arena.Bracket.Phase2PreviewHint"}}</span>
-  </div>
-  <div class="arena-rounds-strip">
-    {{#each rounds as |round|}}
-      <div class="arena-round-col">
-        <header class="arena-round-head">
-          <h4>{{round.label}}</h4>
-        </header>
-        <div class="arena-round-slots">
-          {{#each round.slots as |slot|}}
-            <div class="arena-slot-card is-filled {{#if slot.isBye}}is-bye{{/if}}">
-              <div class="arena-slot-num">#{{slot.slotNumber}}</div>
-              {{#if slot.isBye}}
-                <div class="arena-slot-bye-body" data-action="inspectContestant" data-contestant-id="{{slot.fighter.id}}">
-                  <img class="arena-avatar is-sm" src="{{slot.fighter.img}}" alt="{{slot.fighter.name}}">
-                  <span><strong>{{slot.fighter.name}}</strong></span>
-                  <span class="arena-bye-tag">
-                    {{#if slot.isManualBye}}{{localize "XJZL.Arena.ByeManual"}}{{else}}{{localize "XJZL.Arena.ByeRandom"}}{{/if}}
-                  </span>
-                </div>
-              {{else}}
-                <div class="arena-slot-pair-body">
-                  <span class="arena-slot-fighter" data-action="inspectContestant" data-contestant-id="{{slot.fighterA.id}}">
-                    <img class="arena-avatar is-xs" src="{{slot.fighterA.img}}" alt="{{slot.fighterA.name}}">
-                    <b>{{slot.fighterA.name}}</b>
-                  </span>
-                  <span class="arena-vs-badge">VS</span>
-                  <span class="arena-slot-fighter" data-action="inspectContestant" data-contestant-id="{{slot.fighterB.id}}">
-                    <img class="arena-avatar is-xs" src="{{slot.fighterB.img}}" alt="{{slot.fighterB.name}}">
-                    <b>{{slot.fighterB.name}}</b>
-                  </span>
-                </div>
-              {{/if}}
-            </div>
-          {{/each}}
+<section class="arena-bracket">
+  {{!-- 冠军荣誉榜（落幕后显示） --}}
+  {{#if podium}}
+    <div class="arena-podium-banner">
+      <div class="arena-podium-header">
+        <span class="arena-podium-seal" aria-hidden="true">魁</span>
+        <div>
+          <h3>{{localize "XJZL.Arena.Podium.BannerTitle"}}</h3>
+          <p>{{localize "XJZL.Arena.Podium.BannerSub"}}</p>
         </div>
       </div>
-    {{/each}}
+      <div class="arena-podium-grid">
+        {{#if podium.champion}}
+          <div class="arena-podium-card is-champion" data-action="inspectContestant" data-contestant-id="{{podium.champion.id}}">
+            <span class="arena-podium-rank-tag">{{localize "XJZL.Arena.Podium.Champion"}}</span>
+            <img class="arena-avatar is-lg" src="{{podium.champion.img}}" alt="{{podium.champion.name}}">
+            <div class="arena-podium-meta">
+              <strong>{{podium.champion.name}}</strong>
+              {{#if podium.champion.title}}<small>「{{podium.champion.title}}」</small>{{/if}}
+              <span>{{#if podium.champion.sect}}{{podium.champion.sect}}{{/if}}{{#if podium.champion.realmLabel}} · {{podium.champion.realmLabel}}{{/if}}</span>
+            </div>
+          </div>
+        {{/if}}
+        {{#if podium.runnerUp}}
+          <div class="arena-podium-card is-runnerup" data-action="inspectContestant" data-contestant-id="{{podium.runnerUp.id}}">
+            <span class="arena-podium-rank-tag">{{localize "XJZL.Arena.Podium.RunnerUp"}}</span>
+            <img class="arena-avatar" src="{{podium.runnerUp.img}}" alt="{{podium.runnerUp.name}}">
+            <div class="arena-podium-meta">
+              <strong>{{podium.runnerUp.name}}</strong>
+              {{#if podium.runnerUp.title}}<small>「{{podium.runnerUp.title}}」</small>{{/if}}
+              <span>{{#if podium.runnerUp.sect}}{{podium.runnerUp.sect}}{{/if}}{{#if podium.runnerUp.realmLabel}} · {{podium.runnerUp.realmLabel}}{{/if}}</span>
+            </div>
+          </div>
+        {{/if}}
+        {{#each podium.thirdPlaces as |third|}}
+          <div class="arena-podium-card is-third" data-action="inspectContestant" data-contestant-id="{{third.id}}">
+            <span class="arena-podium-rank-tag">{{localize "XJZL.Arena.Podium.ThirdPlace"}}</span>
+            <img class="arena-avatar" src="{{third.img}}" alt="{{third.name}}">
+            <div class="arena-podium-meta">
+              <strong>{{third.name}}</strong>
+              {{#if third.title}}<small>「{{third.title}}」</small>{{/if}}
+              <span>{{#if third.sect}}{{third.sect}}{{/if}}{{#if third.realmLabel}} · {{third.realmLabel}}{{/if}}</span>
+            </div>
+          </div>
+        {{/each}}
+      </div>
+    </div>
+  {{/if}}
+
+  {{!-- 顶部工具与推进条（排位微调 + 推进下一轮 / 循环赛收官） --}}
+  {{#if showToolbar}}
+    <div class="arena-bracket-toolbar">
+      <div class="arena-bracket-tools-left">
+        {{#if canReorder}}
+          <button type="button" class="arena-ghost-btn {{#if reorderMode}}is-toggled{{/if}}" data-action="toggleReorderMode">
+            <i class="fas {{#if reorderMode}}fa-check{{else}}fa-arrows-up-down-left-right{{/if}}"></i>
+            <span>{{#if reorderMode}}{{localize "XJZL.Arena.Bracket.FinishReorder"}}{{else}}{{localize "XJZL.Arena.Bracket.StartReorder"}}{{/if}}</span>
+          </button>
+          {{#if reorderMode}}
+            <span class="arena-reorder-hint">{{reorderHint}}</span>
+          {{/if}}
+        {{/if}}
+      </div>
+
+      {{#if advanceCtx}}
+        <div class="arena-advance-bar">
+          {{#if (eq advanceCtx.type "elimination")}}
+            <span class="arena-advance-summary">
+              {{localize "XJZL.Arena.Bracket.AdvancersSummary" count=advanceCtx.advancerCount}}
+            </span>
+            <button type="button" class="arena-primary-btn" data-action="advanceSequential" {{#if ../busy}}disabled{{/if}}>
+              <i class="fas fa-diagram-next"></i> {{localize "XJZL.Arena.Bracket.AdvanceSequential"}}
+            </button>
+            <button type="button" class="arena-ghost-btn" data-action="startRedrawDraft" {{#if ../busy}}disabled{{/if}}>
+              <i class="fas fa-shuffle"></i> {{localize "XJZL.Arena.Bracket.StartRedraw"}}
+            </button>
+            {{#if advanceCtx.canStartRoundRobin}}
+              <button type="button" class="arena-warning-btn" data-action="startRoundRobin" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-trophy"></i> {{localize "XJZL.Arena.Bracket.StartRoundRobin"}}
+              </button>
+            {{/if}}
+          {{else if (eq advanceCtx.type "round_robin")}}
+            {{#if advanceCtx.hasTopTie}}
+              <span class="arena-tie-alert">
+                <i class="fas fa-triangle-exclamation"></i>
+                {{localize "XJZL.Arena.Bracket.TopTieAlert" names=advanceCtx.tiedTopNames}}
+              </span>
+              <button type="button" class="arena-warning-btn" data-action="startTiebreakerRound" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-swords"></i> {{localize "XJZL.Arena.Bracket.StartTiebreaker"}}
+              </button>
+              <button type="button" class="arena-primary-btn" data-action="manualFinalizeRoundRobin" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-gavel"></i> {{localize "XJZL.Arena.Bracket.ManualRank"}}
+              </button>
+            {{else if advanceCtx.hasRunnerUpTie}}
+              <span class="arena-tie-alert">
+                <i class="fas fa-triangle-exclamation"></i>
+                {{localize "XJZL.Arena.Bracket.RunnerUpTieAlert" names=advanceCtx.tiedRunnerUpNames}}
+              </span>
+              <button type="button" class="arena-primary-btn" data-action="manualFinalizeRoundRobin" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-gavel"></i> {{localize "XJZL.Arena.Bracket.ManualRank"}}
+              </button>
+            {{else}}
+              {{#if advanceCtx.hasThirdTie}}
+                <span class="arena-advance-summary">{{localize "XJZL.Arena.Bracket.ThirdTieHint"}}</span>
+              {{/if}}
+              <button type="button" class="arena-primary-btn" data-action="finalizeRoundRobin" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-crown"></i> {{localize "XJZL.Arena.Bracket.FinalizePodium"}}
+              </button>
+              <button type="button" class="arena-ghost-btn" data-action="manualFinalizeRoundRobin" {{#if ../busy}}disabled{{/if}}>
+                <i class="fas fa-gavel"></i> {{localize "XJZL.Arena.Bracket.ManualRank"}}
+              </button>
+            {{/if}}
+          {{/if}}
+        </div>
+      {{/if}}
+    </div>
+  {{/if}}
+
+  {{!-- 横向活树容器 --}}
+  <div class="arena-bracket-viewport">
+    <div class="arena-bracket-tree">
+      {{#each rounds as |round|}}
+        {{#if round.showConnector}}
+          <div class="arena-connector-col" data-from-round="{{round.prevRoundIndex}}" data-to-round="{{round.roundIndex}}">
+            <svg class="arena-connector-svg" aria-hidden="true"></svg>
+          </div>
+        {{else if round.showRedrawDivider}}
+          <div class="arena-redraw-divider">
+            <span class="arena-redraw-seal">{{localize "XJZL.Arena.Bracket.RedrawBadge"}}</span>
+          </div>
+        {{else if round.showRobinDivider}}
+          <div class="arena-redraw-divider is-robin">
+            <span class="arena-redraw-seal">
+              {{#if round.isTiebreaker}}
+                {{localize "XJZL.Arena.Bracket.TiebreakerBadge"}}
+              {{else}}
+                {{localize "XJZL.Arena.Bracket.RoundRobinBadge"}}
+              {{/if}}
+            </span>
+          </div>
+        {{/if}}
+
+        <div class="arena-round-col is-{{round.mode}} is-{{round.status}}" data-round-index="{{round.roundIndex}}">
+          <header class="arena-round-head">
+            <div class="arena-round-title-group">
+              <h4>{{round.label}}</h4>
+              {{#if round.stageTag}}
+                <span class="arena-stage-tag">{{round.stageTag}}</span>
+              {{/if}}
+            </div>
+            <span class="arena-round-status-pill is-{{round.status}}">{{round.statusLabel}}</span>
+          </header>
+
+          {{#if (eq round.mode "elimination")}}
+            <div class="arena-round-slots {{#if round.isSequential}}is-sequential{{/if}}">
+              {{#each round.slots as |slot|}}
+                <div class="arena-bracket-slot {{#if slot.isBye}}is-bye{{else}}is-match{{/if}} {{#if slot.isDecided}}is-decided{{/if}} {{#if slot.isSelectedSlot}}is-swap-selected{{/if}} {{#if slot.canSelectSlot}}is-reorderable{{/if}}"
+                  data-round-index="{{../roundIndex}}"
+                  data-slot-index="{{slot.slotIndex}}"
+                  data-node-id="{{slot.id}}">
+
+                  <div class="arena-bracket-slot-bar">
+                    <span class="arena-slot-num">#{{slot.slotNumber}}</span>
+                    {{#if slot.isBye}}
+                      <span class="arena-bye-tag">
+                        {{#if slot.isManualBye}}{{localize "XJZL.Arena.ByeManual"}}{{else}}{{localize "XJZL.Arena.ByeRandom"}}{{/if}}
+                      </span>
+                    {{else if slot.isDecided}}
+                      <span class="arena-match-state is-decided">{{localize "XJZL.Arena.Bracket.MatchDecided"}}</span>
+                    {{else if slot.isFilled}}
+                      <span class="arena-match-state is-ready">{{localize "XJZL.Arena.Bracket.MatchReady"}}</span>
+                    {{else}}
+                      <span class="arena-match-state is-pending">{{localize "XJZL.Arena.Bracket.MatchWaitingDraw"}}</span>
+                    {{/if}}
+
+                    <div class="arena-slot-bar-actions">
+                      {{#if slot.canSelectSlot}}
+                        <button type="button" class="arena-mini-action-btn {{#if slot.isSelectedSlot}}is-active{{/if}}"
+                          data-action="selectSwapSlot"
+                          data-round-id="{{../id}}"
+                          data-slot-index="{{slot.slotIndex}}"
+                          title="{{localize "XJZL.Arena.Bracket.SwapSlotTip"}}">
+                          <i class="fas fa-arrow-right-arrow-left"></i> {{localize "XJZL.Arena.Bracket.SwapSlot"}}
+                        </button>
+                      {{/if}}
+                      {{#if slot.canUndo}}
+                        <button type="button" class="arena-mini-action-btn is-undo"
+                          data-action="clearMatchWinner"
+                          data-round-id="{{../id}}"
+                          data-match-id="{{slot.id}}"
+                          title="{{localize "XJZL.Arena.Bracket.UndoResult"}}">
+                          <i class="fas fa-rotate-left"></i>
+                        </button>
+                      {{/if}}
+                    </div>
+                  </div>
+
+                  {{#if slot.isBye}}
+                    {{#if slot.isFilled}}
+                      <div class="arena-match-fighter is-winner is-bye-fighter">
+                        <div class="arena-fighter-clickable" data-action="inspectContestant" data-contestant-id="{{slot.fighter.id}}">
+                          <img class="arena-avatar is-sm" src="{{slot.fighter.img}}" alt="{{slot.fighter.name}}">
+                          <div class="arena-match-fighter-text">
+                            <strong>{{slot.fighter.name}}</strong>
+                            {{#if slot.fighter.title}}<small>「{{slot.fighter.title}}」</small>{{/if}}
+                            <span>{{#if slot.fighter.sect}}{{slot.fighter.sect}}{{/if}}{{#if slot.fighter.realmLabel}} · {{slot.fighter.realmLabel}}{{/if}}</span>
+                          </div>
+                        </div>
+                        <span class="arena-bye-advance-seal">{{localize "XJZL.Arena.Bracket.ByeAdvanceSeal"}}</span>
+                      </div>
+                    {{else}}
+                      <div class="arena-slot-empty">{{localize "XJZL.Arena.Drawing.ReservedRandomBye"}}</div>
+                    {{/if}}
+                  {{else}}
+                    <div class="arena-match-pair">
+                      {{!-- 选手 A --}}
+                      {{#if slot.fighterA}}
+                        <div class="arena-match-fighter is-side-a {{#if slot.isAWinner}}is-winner{{else if slot.isDecided}}is-loser{{/if}} {{#if slot.isSelectedA}}is-swap-selected{{/if}}">
+                          <div class="arena-fighter-clickable" data-action="inspectContestant" data-contestant-id="{{slot.fighterA.id}}">
+                            <img class="arena-avatar is-sm" src="{{slot.fighterA.img}}" alt="{{slot.fighterA.name}}">
+                            <div class="arena-match-fighter-text">
+                              <strong>{{slot.fighterA.name}}</strong>
+                              {{#if slot.fighterA.title}}<small>「{{slot.fighterA.title}}」</small>{{/if}}
+                              <span>{{#if slot.fighterA.sect}}{{slot.fighterA.sect}}{{/if}}{{#if slot.fighterA.realmLabel}} · {{slot.fighterA.realmLabel}}{{/if}}</span>
+                            </div>
+                          </div>
+                          <div class="arena-fighter-right">
+                            {{#if slot.isAWinner}}
+                              <span class="arena-win-seal">{{localize "XJZL.Arena.Bracket.WinSeal"}}</span>
+                            {{else if slot.canJudge}}
+                              <button type="button" class="arena-judge-btn"
+                                data-action="judgeMatchWinner"
+                                data-round-id="{{../id}}"
+                                data-match-id="{{slot.id}}"
+                                data-winner-id="{{slot.fighterA.id}}"
+                                data-loser-id="{{slot.fighterB.id}}"
+                                data-winner-name="{{slot.fighterA.name}}"
+                                data-loser-name="{{slot.fighterB.name}}">
+                                {{localize "XJZL.Arena.Bracket.JudgeWin"}}
+                              </button>
+                            {{else if slot.canSwapFighter}}
+                              <button type="button" class="arena-mini-action-btn {{#if slot.isSelectedA}}is-active{{/if}}"
+                                data-action="selectSwapFighter"
+                                data-round-id="{{../id}}"
+                                data-match-id="{{slot.id}}"
+                                data-side="A">
+                                {{localize "XJZL.Arena.Bracket.SwapFighter"}}
+                              </button>
+                            {{/if}}
+                          </div>
+                        </div>
+                      {{else}}
+                        <div class="arena-slot-empty">{{localize "XJZL.Arena.Drawing.WaitingMatch"}}</div>
+                      {{/if}}
+
+                      {{!-- 选手 B --}}
+                      {{#if slot.fighterB}}
+                        <div class="arena-match-fighter is-side-b {{#if slot.isBWinner}}is-winner{{else if slot.isDecided}}is-loser{{/if}} {{#if slot.isSelectedB}}is-swap-selected{{/if}}">
+                          <div class="arena-fighter-clickable" data-action="inspectContestant" data-contestant-id="{{slot.fighterB.id}}">
+                            <img class="arena-avatar is-sm" src="{{slot.fighterB.img}}" alt="{{slot.fighterB.name}}">
+                            <div class="arena-match-fighter-text">
+                              <strong>{{slot.fighterB.name}}</strong>
+                              {{#if slot.fighterB.title}}<small>「{{slot.fighterB.title}}」</small>{{/if}}
+                              <span>{{#if slot.fighterB.sect}}{{slot.fighterB.sect}}{{/if}}{{#if slot.fighterB.realmLabel}} · {{slot.fighterB.realmLabel}}{{/if}}</span>
+                            </div>
+                          </div>
+                          <div class="arena-fighter-right">
+                            {{#if slot.isBWinner}}
+                              <span class="arena-win-seal">{{localize "XJZL.Arena.Bracket.WinSeal"}}</span>
+                            {{else if slot.canJudge}}
+                              <button type="button" class="arena-judge-btn"
+                                data-action="judgeMatchWinner"
+                                data-round-id="{{../id}}"
+                                data-match-id="{{slot.id}}"
+                                data-winner-id="{{slot.fighterB.id}}"
+                                data-loser-id="{{slot.fighterA.id}}"
+                                data-winner-name="{{slot.fighterB.name}}"
+                                data-loser-name="{{slot.fighterA.name}}">
+                                {{localize "XJZL.Arena.Bracket.JudgeWin"}}
+                              </button>
+                            {{else if slot.canSwapFighter}}
+                              <button type="button" class="arena-mini-action-btn {{#if slot.isSelectedB}}is-active{{/if}}"
+                                data-action="selectSwapFighter"
+                                data-round-id="{{../id}}"
+                                data-match-id="{{slot.id}}"
+                                data-side="B">
+                                {{localize "XJZL.Arena.Bracket.SwapFighter"}}
+                              </button>
+                            {{/if}}
+                          </div>
+                        </div>
+                      {{/if}}
+                    </div>
+
+                    {{#if slot.note}}
+                      <div class="arena-match-note"><i class="fas fa-feather-pointed"></i> {{slot.note}}</div>
+                    {{/if}}
+                  {{/if}}
+                </div>
+              {{/each}}
+            </div>
+          {{else}}
+            {{!-- 循环决胜战台：对阵列表 + 实时积分榜 --}}
+            <div class="arena-robin-layout">
+              <div class="arena-robin-matches">
+                <h5 class="arena-sub-title">{{localize "XJZL.Arena.Bracket.RobinMatchesTitle"}}</h5>
+                {{#each round.robinMatches as |m|}}
+                  <div class="arena-bracket-slot is-match {{#if m.isDecided}}is-decided{{/if}}">
+                    <div class="arena-bracket-slot-bar">
+                      <span class="arena-slot-num">#{{m.index}}</span>
+                      {{#if m.isDecided}}
+                        <span class="arena-match-state is-decided">{{localize "XJZL.Arena.Bracket.MatchDecided"}}</span>
+                      {{else}}
+                        <span class="arena-match-state is-ready">{{localize "XJZL.Arena.Bracket.MatchReady"}}</span>
+                      {{/if}}
+                      {{#if m.canUndo}}
+                        <button type="button" class="arena-mini-action-btn is-undo"
+                          data-action="clearMatchWinner"
+                          data-round-id="{{../id}}"
+                          data-match-id="{{m.id}}"
+                          title="{{localize "XJZL.Arena.Bracket.UndoResult"}}">
+                          <i class="fas fa-rotate-left"></i>
+                        </button>
+                      {{/if}}
+                    </div>
+
+                    <div class="arena-match-pair">
+                      <div class="arena-match-fighter is-side-a {{#if m.isAWinner}}is-winner{{else if m.isDecided}}is-loser{{/if}}">
+                        <div class="arena-fighter-clickable" data-action="inspectContestant" data-contestant-id="{{m.fighterA.id}}">
+                          <img class="arena-avatar is-sm" src="{{m.fighterA.img}}" alt="{{m.fighterA.name}}">
+                          <div class="arena-match-fighter-text">
+                            <strong>{{m.fighterA.name}}</strong>
+                            <span>{{#if m.fighterA.sect}}{{m.fighterA.sect}}{{/if}}{{#if m.fighterA.realmLabel}} · {{m.fighterA.realmLabel}}{{/if}}</span>
+                          </div>
+                        </div>
+                        <div class="arena-fighter-right">
+                          {{#if m.isAWinner}}
+                            <span class="arena-win-seal">{{localize "XJZL.Arena.Bracket.WinSeal"}}</span>
+                          {{else if m.canJudge}}
+                            <button type="button" class="arena-judge-btn"
+                              data-action="judgeMatchWinner"
+                              data-round-id="{{../id}}"
+                              data-match-id="{{m.id}}"
+                              data-winner-id="{{m.fighterA.id}}"
+                              data-loser-id="{{m.fighterB.id}}"
+                              data-winner-name="{{m.fighterA.name}}"
+                              data-loser-name="{{m.fighterB.name}}">
+                              {{localize "XJZL.Arena.Bracket.JudgeWin"}}
+                            </button>
+                          {{/if}}
+                        </div>
+                      </div>
+
+                      <div class="arena-match-fighter is-side-b {{#if m.isBWinner}}is-winner{{else if m.isDecided}}is-loser{{/if}}">
+                        <div class="arena-fighter-clickable" data-action="inspectContestant" data-contestant-id="{{m.fighterB.id}}">
+                          <img class="arena-avatar is-sm" src="{{m.fighterB.img}}" alt="{{m.fighterB.name}}">
+                          <div class="arena-match-fighter-text">
+                            <strong>{{m.fighterB.name}}</strong>
+                            <span>{{#if m.fighterB.sect}}{{m.fighterB.sect}}{{/if}}{{#if m.fighterB.realmLabel}} · {{m.fighterB.realmLabel}}{{/if}}</span>
+                          </div>
+                        </div>
+                        <div class="arena-fighter-right">
+                          {{#if m.isBWinner}}
+                            <span class="arena-win-seal">{{localize "XJZL.Arena.Bracket.WinSeal"}}</span>
+                          {{else if m.canJudge}}
+                            <button type="button" class="arena-judge-btn"
+                              data-action="judgeMatchWinner"
+                              data-round-id="{{../id}}"
+                              data-match-id="{{m.id}}"
+                              data-winner-id="{{m.fighterB.id}}"
+                              data-loser-id="{{m.fighterA.id}}"
+                              data-winner-name="{{m.fighterB.name}}"
+                              data-loser-name="{{m.fighterA.name}}">
+                              {{localize "XJZL.Arena.Bracket.JudgeWin"}}
+                            </button>
+                          {{/if}}
+                        </div>
+                      </div>
+                    </div>
+
+                    {{#if m.note}}
+                      <div class="arena-match-note"><i class="fas fa-feather-pointed"></i> {{m.note}}</div>
+                    {{/if}}
+                  </div>
+                {{/each}}
+              </div>
+
+              <div class="arena-robin-standings">
+                <div class="arena-standings-header">
+                  <h5 class="arena-sub-title">{{localize "XJZL.Arena.Bracket.StandingsTitle"}}</h5>
+                  {{#if round.hasManualRanking}}
+                    <span class="arena-manual-rank-badge">{{localize "XJZL.Arena.Bracket.ManualRankAppliedBadge"}}</span>
+                  {{/if}}
+                </div>
+                <table class="arena-standings-table">
+                  <thead>
+                    <tr>
+                      <th>{{localize "XJZL.Arena.Bracket.ColRank"}}</th>
+                      <th>{{localize "XJZL.Arena.Bracket.ColFighter"}}</th>
+                      <th>{{localize "XJZL.Arena.Bracket.ColWins"}}</th>
+                      <th>{{localize "XJZL.Arena.Bracket.ColLosses"}}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {{#each round.standings as |row|}}
+                      <tr class="{{#if row.isTopTied}}is-tied-top{{/if}}">
+                        <td>
+                          <strong>#{{row.rank}}</strong>
+                          {{#if row.isAdjudicated}}
+                            <span class="arena-adjudicated-badge">{{localize "XJZL.Arena.Bracket.AdjudicatedTag"}}</span>
+                          {{else if row.isTied}}
+                            <span class="arena-tied-badge">{{localize "XJZL.Arena.Bracket.TiedTag"}}</span>
+                          {{/if}}
+                        </td>
+                        <td>
+                          <span class="arena-standings-fighter" data-action="inspectContestant" data-contestant-id="{{row.fighter.id}}">
+                            <img class="arena-avatar is-xs" src="{{row.fighter.img}}" alt="{{row.fighter.name}}">
+                            <span>{{row.fighter.name}}</span>
+                          </span>
+                        </td>
+                        <td>{{row.wins}}</td>
+                        <td>{{row.losses}}</td>
+                      </tr>
+                    {{/each}}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {{/if}}
+        </div>
+      {{/each}}
+    </div>
   </div>
 </section>
 {{/with}}

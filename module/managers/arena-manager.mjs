@@ -1,10 +1,21 @@
 import {
   ArenaEngineError,
   buildDrawingRound,
+  buildRedrawDraftFromRound,
+  buildRoundRobinRound,
+  buildSequentialNextRound,
+  clearMatchWinner,
+  computeArenaPodium,
+  computeRobinStandings,
   computeRoundCapacity,
+  getRoundAdvancers,
+  getRoundRobinParticipants,
   normalizeDrawOptions,
   performBatchDrawRemaining,
-  performSingleDraw
+  performSingleDraw,
+  setMatchWinner,
+  swapMatchContestants,
+  swapRoundNodes
 } from "../utils/arena-engine.mjs";
 import { resolveTargetPortrait } from "../utils/portrait.mjs";
 import { xjzlSocket } from "../socket.mjs";
@@ -456,6 +467,11 @@ export class ArenaManager {
           const arena = getArenaOrThrow(payload.arenaId);
           delete store.items[arena.id];
           await saveStore();
+          if (xjzlSocket?.executeForEveryone) {
+            Promise.resolve(xjzlSocket.executeForEveryone("arenaCancelFx", { arenaId: arena.id })).catch(err => {
+              console.error("XJZL | 广播取消演武擂台演出失败:", err);
+            });
+          }
           return { deletedId: arena.id };
         }
 
@@ -676,6 +692,344 @@ export class ArenaManager {
           return { entry: result.entry };
         }
 
+        case "swapRoundNodes": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" && arena.status !== "drawing") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.CannotReorderNow"));
+          }
+          const roundIdx = arena.rounds.length - 1;
+          const currentRound = arena.rounds[roundIdx];
+          if (!currentRound || currentRound.id !== payload.roundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.OnlyLatestRoundEditable"));
+          }
+
+          arena.rounds[roundIdx] = swapRoundNodes(
+            currentRound,
+            Number(payload.slotIndexA),
+            Number(payload.slotIndexB)
+          );
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundId: currentRound.id };
+        }
+
+        case "swapMatchContestants": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" && arena.status !== "drawing") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.CannotReorderNow"));
+          }
+          const roundIdx = arena.rounds.length - 1;
+          const currentRound = arena.rounds[roundIdx];
+          if (!currentRound || currentRound.id !== payload.roundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.OnlyLatestRoundEditable"));
+          }
+
+          arena.rounds[roundIdx] = swapMatchContestants(
+            currentRound,
+            String(payload.matchIdA || ""),
+            payload.sideA,
+            String(payload.matchIdB || ""),
+            payload.sideB
+          );
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundId: currentRound.id };
+        }
+
+        case "setMatchWinner": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const roundIdx = arena.rounds.length - 1;
+          const currentRound = arena.rounds[roundIdx];
+          if (!currentRound || currentRound.id !== payload.roundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.OnlyLatestRoundEditable"));
+          }
+
+          if (payload.expectedLoserId) {
+            const currentList = currentRound.mode === "round_robin" ? currentRound.robinMatches : currentRound.nodes;
+            const targetMatch = (currentList || []).find(
+              m => m.id === payload.matchId && (currentRound.mode === "round_robin" || m.type === "match")
+            );
+            const expectedPairMatches = Boolean(
+              targetMatch
+              && (
+                (targetMatch.contestantAId === payload.winnerId && targetMatch.contestantBId === payload.expectedLoserId)
+                || (targetMatch.contestantBId === payload.winnerId && targetMatch.contestantAId === payload.expectedLoserId)
+              )
+            );
+            if (!expectedPairMatches) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.MatchPairChanged"));
+            }
+          }
+
+          const nextRound = setMatchWinner(
+            currentRound,
+            String(payload.matchId || ""),
+            String(payload.winnerId || ""),
+            payload.note ?? ""
+          );
+          arena.rounds[roundIdx] = nextRound;
+
+          const matchList = nextRound.mode === "round_robin" ? nextRound.robinMatches : nextRound.nodes;
+          const decidedMatch = (matchList || []).find(m => m.id === payload.matchId);
+          const decisionId = foundry.utils.randomID();
+          if (decidedMatch) {
+            decidedMatch.decisionId = decisionId;
+          }
+
+          let finished = false;
+          let podium = null;
+          if (nextRound.mode === "elimination" && nextRound.status === "finished") {
+            const advancers = getRoundAdvancers(nextRound);
+            if (advancers.length === 1) {
+              podium = computeArenaPodium(arena.rounds);
+              if (podium) {
+                podium.decisionId = decisionId;
+              }
+              arena.podium = podium;
+              arena.status = "finished";
+              finished = true;
+            }
+          }
+
+          arena.updatedAt = Date.now();
+          await saveStore();
+
+          if (finished && podium) {
+            this._dispatchChampionPresentationAndChat(arena, podium, {
+              decisionId,
+              finalMatchId: decidedMatch?.id || null,
+              finalNote: decidedMatch?.note || ""
+            });
+          } else if (decidedMatch && arena.settings?.broadcastMatchResult) {
+            this._dispatchMatchResultChat(arena, nextRound, decidedMatch);
+          }
+
+          return { roundId: nextRound.id, finished, podium };
+        }
+
+        case "clearMatchWinner": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if ((arena.status !== "ongoing" && arena.status !== "finished") || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.CannotUndoNow"));
+          }
+          const roundIdx = arena.rounds.length - 1;
+          const currentRound = arena.rounds[roundIdx];
+          if (!currentRound || currentRound.id !== payload.roundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.OnlyLatestRoundEditable"));
+          }
+
+          const revokedPodiumDecisionId = arena.podium?.decisionId || null;
+          const nextRound = clearMatchWinner(currentRound, String(payload.matchId || ""));
+          const clearedList = nextRound.mode === "round_robin" ? nextRound.robinMatches : nextRound.nodes;
+          const clearedMatch = (clearedList || []).find(m => m.id === payload.matchId);
+          if (clearedMatch) {
+            clearedMatch.decisionId = null;
+          }
+          if (nextRound.mode === "round_robin") {
+            nextRound.robinRanking = [];
+            nextRound.robinRankingManual = false;
+            nextRound.robinDecisionId = null;
+          }
+          arena.rounds[roundIdx] = nextRound;
+          arena.status = "ongoing";
+          arena.podium = null;
+          arena.updatedAt = Date.now();
+          await saveStore();
+
+          if (revokedPodiumDecisionId) {
+            if (
+              this._lastChampionFxReserve?.decisionId === revokedPodiumDecisionId
+              && this.nextFxStartAt === this._lastChampionFxReserve.newNextFxStartAt
+            ) {
+              this.nextFxStartAt = this._lastChampionFxReserve.prevNextFxStartAt;
+              this._lastChampionFxReserve = null;
+            }
+            // 取消演出必须无视当前动画开关：即使裁决后关闭了动画设置，也要停止已发出的旧演出。
+            if (xjzlSocket?.executeForEveryone) {
+              Promise.resolve(xjzlSocket.executeForEveryone("arenaCancelFx", {
+                arenaId: arena.id,
+                decisionId: revokedPodiumDecisionId
+              })).catch(err => {
+                console.error("XJZL | 广播作废演武擂台冠军演出失败:", err);
+              });
+            }
+          }
+          return { roundId: nextRound.id };
+        }
+
+        case "advanceSequential": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const lastRound = arena.rounds[arena.rounds.length - 1];
+          if (payload.expectedRoundId && lastRound.id !== payload.expectedRoundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundChanged"));
+          }
+          if (lastRound.mode !== "elimination" || lastRound.status !== "finished") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+
+          const nextRoundNumber = lastRound.roundNumber + 1;
+          const nextRound = buildSequentialNextRound(lastRound, {
+            oddByeContestantId: payload.oddByeContestantId || null,
+            oddByePreferredSlot: payload.oddByePreferredSlot === "" || payload.oddByePreferredSlot === undefined
+              ? null
+              : payload.oddByePreferredSlot,
+            idGen: () => foundry.utils.randomID(),
+            label: loc("XJZL.Arena.RoundLabel", { num: nextRoundNumber })
+          });
+
+          arena.rounds.push(nextRound);
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundId: nextRound.id };
+        }
+
+        case "startRedrawDraft": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const lastRound = arena.rounds[arena.rounds.length - 1];
+          if (lastRound.status !== "finished") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+
+          arena.draft = buildRedrawDraftFromRound(lastRound);
+          arena.status = "draft";
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundNumber: arena.draft.roundNumber };
+        }
+
+        case "cancelRedrawDraft": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "draft" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInDraft"));
+          }
+          arena.draft = null;
+          arena.status = "ongoing";
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { arenaId: arena.id };
+        }
+
+        case "startRoundRobin": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const lastRound = arena.rounds[arena.rounds.length - 1];
+          if (lastRound.mode !== "elimination" || lastRound.status !== "finished") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+
+          const advancers = getRoundAdvancers(lastRound);
+          if (advancers.length < 3 || advancers.length > 6) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundRobinCountRange"));
+          }
+
+          const nextRound = buildRoundRobinRound(lastRound, advancers, {
+            idGen: () => foundry.utils.randomID(),
+            label: loc("XJZL.Arena.Bracket.RoundRobinLabel", { count: advancers.length })
+          });
+          arena.rounds.push(nextRound);
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundId: nextRound.id };
+        }
+
+        case "startTiebreakerRound": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const lastRound = arena.rounds[arena.rounds.length - 1];
+          if (lastRound.mode !== "round_robin" || lastRound.status !== "finished") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+
+          const standingsInfo = computeRobinStandings(lastRound);
+          if (!standingsInfo.hasTopTie || standingsInfo.tiedTopIds.length < 2) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NoTopTieForTiebreaker"));
+          }
+
+          const nextRound = buildRoundRobinRound(lastRound, standingsInfo.tiedTopIds, {
+            idGen: () => foundry.utils.randomID(),
+            label: loc("XJZL.Arena.Bracket.TiebreakerLabel", { num: lastRound.roundNumber + 1 })
+          });
+          arena.rounds.push(nextRound);
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { roundId: nextRound.id };
+        }
+
+        case "finalizeRoundRobin": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          if (arena.status !== "ongoing" || arena.rounds.length === 0) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInOngoing"));
+          }
+          const lastRound = arena.rounds[arena.rounds.length - 1];
+          if (payload.expectedRoundId && lastRound.id !== payload.expectedRoundId) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundChanged"));
+          }
+          if (lastRound.mode !== "round_robin" || lastRound.status !== "finished") {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+
+          const participants = getRoundRobinParticipants(lastRound);
+          const standingsInfo = computeRobinStandings(lastRound);
+
+          if (Array.isArray(payload.manualRanking) && payload.manualRanking.length > 0) {
+            const ranking = payload.manualRanking.map(id => String(id));
+            const unique = new Set(ranking);
+            if (
+              ranking.length !== participants.length
+              || unique.size !== participants.length
+              || participants.some(id => !unique.has(id))
+            ) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.InvalidManualRanking"));
+            }
+            lastRound.robinRanking = ranking;
+            lastRound.robinRankingManual = true;
+          } else {
+            if (standingsInfo.hasTopTie || standingsInfo.hasRunnerUpTie) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundRobinPodiumTie"));
+            }
+            lastRound.robinRanking = standingsInfo.standings.map(s => s.contestantId);
+            lastRound.robinRankingManual = false;
+          }
+
+          const podium = computeArenaPodium(arena.rounds);
+          if (!podium) {
+            throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RoundNotFinished"));
+          }
+          const decisionId = foundry.utils.randomID();
+          podium.decisionId = decisionId;
+          lastRound.robinDecisionId = decisionId;
+          arena.podium = podium;
+          arena.status = "finished";
+          arena.updatedAt = Date.now();
+          await saveStore();
+
+          this._dispatchChampionPresentationAndChat(arena, podium, { decisionId });
+          return { finished: true, podium };
+        }
+
         default:
           throw new ArenaBusinessError(loc("XJZL.Arena.Errors.UnknownAction", { action }));
       }
@@ -737,6 +1091,7 @@ export class ArenaManager {
 
       if (xjzlSocket?.executeForEveryone) {
         const fxPayload = {
+          arenaId: arena.id,
           eventId: entry.eventId,
           kind: entry.kind,
           arenaName: arena.name,
@@ -792,6 +1147,7 @@ export class ArenaManager {
 
       if (xjzlSocket?.executeForEveryone) {
         const fxPayload = {
+          arenaId: arena.id,
           eventId: entry.eventId,
           kind: "batch_complete",
           arenaName: arena.name,
@@ -820,10 +1176,105 @@ export class ArenaManager {
   }
 
   /**
+   * 广播单场胜负晋级聊天卡片（遵循 hideDetails 脱敏）。
+   */
+  static _dispatchMatchResultChat(arena, round, match) {
+    if (!match?.winnerId) return;
+    const loserId = match.contestantAId === match.winnerId ? match.contestantBId : match.contestantAId;
+    const winner = this.maskContestantForViewer(arena.contestants[match.winnerId], { isGM: false });
+    const loser = this.maskContestantForViewer(arena.contestants[loserId], { isGM: false });
+
+    const cardData = {
+      cardType: "match_result",
+      arenaName: arena.name,
+      roundLabel: round.label,
+      winner,
+      loser,
+      note: match.note || ""
+    };
+
+    const expectedRoundId = round.id;
+    const expectedMatchId = match.id;
+    const expectedDecisionId = match.decisionId || null;
+    this._scheduleSyncedChatCard(arena.id, cardData, 0, (latestArena) => {
+      const latestRound = latestArena?.rounds?.find(r => r.id === expectedRoundId);
+      if (!latestRound) return false;
+      const list = latestRound.mode === "round_robin" ? latestRound.robinMatches : latestRound.nodes;
+      const latestMatch = (list || []).find(m => m.id === expectedMatchId);
+      if (!latestMatch || !latestMatch.winnerId) return false;
+      return expectedDecisionId ? latestMatch.decisionId === expectedDecisionId : true;
+    });
+  }
+
+  /**
+   * 广播冠军加冕全员演出并按时间线发送终章英雄榜聊天卡片。
+   */
+  static _dispatchChampionPresentationAndChat(arena, podium, extra = {}) {
+    const champion = podium?.championId
+      ? this.maskContestantForViewer(arena.contestants[podium.championId], { isGM: false })
+      : null;
+    const runnerUp = podium?.runnerUpId
+      ? this.maskContestantForViewer(arena.contestants[podium.runnerUpId], { isGM: false })
+      : null;
+    const thirdPlaces = (podium?.thirdPlaceIds || [])
+      .map(id => this.maskContestantForViewer(arena.contestants[id], { isGM: false }))
+      .filter(Boolean);
+
+    const decisionId = extra.decisionId || podium?.decisionId || foundry.utils.randomID();
+    const playFx = Boolean(arena.settings?.playAnimations);
+    let revealDelayMs = 0;
+
+    if (playFx && champion) {
+      const totalMs = ARENA_FX_TIMING.CHAMPION_HOLD_MS + ARENA_FX_TIMING.CHAMPION_FADE_MS;
+      const prevNextFxStartAt = this.nextFxStartAt;
+      revealDelayMs = this._reserveFxTimeline(totalMs, 600);
+      this._lastChampionFxReserve = {
+        decisionId,
+        prevNextFxStartAt,
+        newNextFxStartAt: this.nextFxStartAt
+      };
+
+      if (xjzlSocket?.executeForEveryone) {
+        const fxPayload = {
+          arenaId: arena.id,
+          decisionId,
+          eventId: foundry.utils.randomID(),
+          kind: "champion",
+          arenaName: arena.name,
+          roundLabel: loc("XJZL.Arena.Podium.BannerTitle"),
+          champion,
+          runnerUp,
+          thirdPlaces
+        };
+        Promise.resolve(xjzlSocket.executeForEveryone("arenaPlayFx", fxPayload)).catch(err => {
+          console.error("XJZL | 广播演武擂台冠军演出失败:", err);
+        });
+      }
+    }
+
+    if (arena.settings?.broadcastMatchResult !== false) {
+      const cardData = {
+        cardType: "champion",
+        arenaName: arena.name,
+        champion,
+        runnerUp,
+        thirdPlaces,
+        hasPodiumExtras: Boolean(runnerUp || thirdPlaces.length > 0),
+        finalNote: extra.finalNote || ""
+      };
+
+      this._scheduleSyncedChatCard(arena.id, cardData, revealDelayMs, (latestArena) => {
+        if (!latestArena || latestArena.status !== "finished") return false;
+        return latestArena.podium?.decisionId === decisionId;
+      });
+    }
+  }
+
+  /**
    * 沿 FIFO 链调度演武擂台聊天卡片。
    * 延迟仅由全员统一演出时间线决定，单端点击跳过不会提前释放全员战报，且单卡异常不阻断后续卡片。
    */
-  static _scheduleSyncedChatCard(arenaId, cardData, revealDelayMs = 0) {
+  static _scheduleSyncedChatCard(arenaId, cardData, revealDelayMs = 0, shouldSend = null) {
     const waitPromise = revealDelayMs > 0
       ? new Promise(resolve => setTimeout(resolve, revealDelayMs))
       : Promise.resolve();
@@ -831,7 +1282,17 @@ export class ArenaManager {
     this.chatRevealChain = this.chatRevealChain
       .then(async () => {
         await waitPromise;
+        const isStillValid = () => {
+          const latestArena = this.getArena(arenaId);
+          if (!latestArena) return false;
+          return typeof shouldSend !== "function" || Boolean(shouldSend(latestArena));
+        };
+
+        // 模板渲染前与异步渲染完成后各复核一次，防止等待或渲染期间已删除或撤销结果。
+        if (!isStillValid()) return;
         const content = await foundry.applications.handlebars.renderTemplate(CHAT_TEMPLATE, cardData);
+        if (!isStillValid()) return;
+
         await ChatMessage.create({
           content,
           speaker: { alias: loc("XJZL.Arena.ChatSpeaker") },

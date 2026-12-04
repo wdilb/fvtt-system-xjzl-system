@@ -77,7 +77,7 @@
 每一轮（`elimination` 淘汰模式）的产出不是拆开的“比赛列表 + 轮空列表”，而是一个**有序的席位数组 `nodes[]`**，每个席位要么是一场对决（`type: "match"`），要么是一个轮空晋级位（`type: "bye"`）。
 
 - **本轮容量计算**：
-  - 设本轮总参赛人数为 $N$，GM 手动指定轮空人数为 $B_{manual}$（限制 $0 \le B_{manual} \le N - 2$，当 $N \ge 2$ 时至少留 2 人对决，或 $N = 1$ 直接夺冠）。
+  - 每轮开签至少需要 2 人。设参赛人数为 $N$，指定轮空人数 $B_{manual}$ 满足 $0 \le B_{manual} \le N - 2$。
   - 待抽签人数 $R = N - B_{manual}$。
   - 若 $R$ 为偶数：产生对决数 $P = R / 2$，随机轮空数 $B_{random} = 0$。
   - 若 $R$ 为奇数：产生对决数 $P = (R - 1) / 2$，随机轮空数 $B_{random} = 1$。
@@ -123,12 +123,12 @@
     - 点击任意两个席位（`match` 或 `bye`）即可互换它们在 `nodes[]` 中的位置（决定下一轮谁对谁）。
     - 点击任意两场未开打 `match` 中的单个选手，也可互换双方对位（应急纠错）。
 - **逐场判胜与撤销**：
-  - GM 点击任意已就绪 `match` 中的 A 或 B 判其获胜，可选填写一句简短战报评语（如“三招制敌”“险胜半招”）。
-  - 若开启了擂台级 `broadcastMatchResult`（默认开启），判胜后自动向聊天栏发送简洁晋级战报卡片。
-  - **撤销/改判**：只要下一轮还未创建（或下一轮对应场次未开打），GM 可点击已结算场次的「撤销结果」恢复为未开打状态（撤回不发刷屏消息）。
+  - GM 在已就绪场次确认胜者，可填写简短评语。活动 GM 复核最新轮次和对阵双方，改判须先撤销原结果。
+  - 开启 `broadcastMatchResult` 后发送单场战报，淘汰赛决赛的结果与评语合并到终章英雄榜。
+  - 仅可撤销最新一轮的结果。开启下一轮重抽筹备后，须先取消筹备才能撤销上一轮。下一轮创建后，上一轮结果锁定。撤销会作废待发战报并取消对应的冠军演出。
 - **本轮结算与「推进下一轮」**：
   - 当本轮所有 `match` 均已决出胜者，汇总本轮全部晋级选手（按 `nodes[]` 顺序提取每个 `match` 的 `winnerId` 与每个 `bye` 的 `contestantId`，共 $M$ 人）：
-    - **若 $M === 1$**：擂台自动进入 `finished` 阶段，加冕冠军，广播简短祝贺过场 + 聊天栏终章英雄榜。
+    - **若 $M === 1$**：擂台自动进入 `finished` 并归档荣誉榜。`playAnimations` 控制冠军演出，`broadcastMatchResult` 控制终章英雄榜的聊天播报。
     - **若 $M \ge 2$**：界面顶部为 GM 展示 **3 种推进方式**：
       1. **【按序直接晋级（不重抽）】**
          - 当 $M$ 为偶数：直接将本轮 `nodes[0]` 与 `nodes[1]` 晋级者配为下一轮第 1 场、`nodes[2]` 与 `nodes[3]` 配为第 2 场……保持经典连线树结构。
@@ -139,7 +139,7 @@
          - 标记新一轮 `transitionType: "redraw"`，两轮之间以「第 N 轮重抽」分隔带展示，不画交叉乱线。
       3. **【切为循环决胜赛】**（当 $3 \le M \le 6$ 时显示，专治“最后剩 3 人”等跑团高潮场景）
          - 生成 `mode: "round_robin"` 的决胜轮，自动列出全部两两对阵（共 $M(M-1)/2$ 场，如 3 人打 3 场）与实时积分榜（胜场数、胜负关系）。
-         - 所有循环场次判胜完毕后，按胜场自动排定冠/亚/季军；若出现头名胜场相同（如 3 人各 1 胜 1 负连环套），允许 GM 点击「开启加赛」或「手动裁定最终名次」完成落幕。
+         - 完赛后按胜场及同分组选手之间的胜场排名。头名仍并列时可加赛或手动裁定。亚军并列时由 GM 手动裁定。冠亚军明确时由 GM 确认终榜，并列季军一并归档。仅部分选手参加加赛时，从此前循环轮递补后续名次并保留并列关系。
 
 ---
 
@@ -171,8 +171,8 @@ ArenaData = {
   updatedAt: number,
   settings: {
     broadcastDraw: true,            // 抽签发送聊天卡
-    broadcastMatchResult: true,     // 胜负晋级发送聊天卡
-    playAnimations: true            // 是否广播抽签动画
+    broadcastMatchResult: true,    // 发送单场战报和终章英雄榜
+    playAnimations: true           // 广播抽签及冠军演出
   },
   /** 所有参与过该擂台的选手字典（跨轮次复用快照，支持中途踢馆追加） */
   contestants: {
@@ -197,7 +197,8 @@ ArenaData = {
   podium: {
     championId: string | null,
     runnerUpId: string | null,
-    thirdPlaceIds: string[]
+    thirdPlaceIds: string[],
+    decisionId?: string             // 本次落幕标识，用于撤销播报和演出
   } | null
 }
 
@@ -240,8 +241,10 @@ ArenaRound = {
   nodes: ArenaNode[],
   /** 循环赛场次（mode === "round_robin" 时使用） */
   robinMatches: RobinMatch[],
-  /** 循环赛最终手工/自动名次（仅 round_robin 完赛后写入） */
-  robinRanking: string[]
+  /** 循环赛确认终榜时记录的名次顺序 */
+  robinRanking: string[],
+  robinRankingManual?: boolean,    // 是否由 GM 手动裁定
+  robinDecisionId?: string | null  // 循环赛终榜标识
 }
 
 /** 淘汰赛席位节点（match 或 bye） */
@@ -254,6 +257,7 @@ ArenaNode = {
   contestantBId: string | null,
   winnerId: string | null,
   note: string,                     // 简短战报评语
+  decisionId?: string | null,       // 单次判胜标识，用于撤销待发战报
   sourceNodeIndices: [number, number] | null, // 上一轮来源席位（仅 sequential 模式用于画连线）
   // type === "bye" 时有效：
   contestantId: string | null,
@@ -267,7 +271,8 @@ RobinMatch = {
   contestantAId: string,
   contestantBId: string,
   winnerId: string | null,
-  note: string
+  note: string,
+  decisionId?: string | null
 }
 
 /** 抽签日志条目（同时作为全员动画 payload 基础） */
@@ -302,13 +307,14 @@ DrawLogEntry = {
 | `templates/chat/arena-card.hbs` | 统一武侠风聊天卡片模板（兼容：单次抽签结果、抽中轮空、批量对阵总榜、单场晋级战报、冠军终章榜） |
 | `styles/apps/_arena.css` | 演武擂台窗口与对阵表树样式（全部限定在 `.xjzl-arena-app` 作用域内） |
 | `styles/components/_arena-fx.css` | 全员抽签动画与冠军演出浮层样式（限定在 `.xjzl-arena-fx-overlay` 作用域内） |
-| `tests/arena-engine.test.mjs` | 针对 `module/utils/arena-engine.mjs` 的完整 Node 自动化单元测试 |
+| `tests/arena-engine.test.mjs` | 抽签、晋级、积分和荣誉榜算法回归 |
+| `tests/arena-manager.test.mjs` | GM 事务、旧弹窗提交、撤销播报和加赛归档回归 |
 
 ### 4.2 现有文件修改清单
 | 文件路径 | 修改要点 |
 |---|---|
 | `xjzl-system.mjs` | 1. 重构 `getSceneControlButtons`：保留 `tokens.tools` 中的 `damage-tool` 与 `effect-picker`，将 `combat-meter` 与 `resource-sync` 迁入新增的 `controls.xjzl`（「侠界系统工具」）大类并挂载系统入口；<br>2. `init` 阶段调用 `ArenaManager.registerSettings()`；<br>3. `preloadHandlebarsTemplates()` 加入新增的所有 `arena-*.hbs` 模板；<br>4. `ready` 阶段挂载 `game.xjzl.arena = { open: () => XJZLArenaApp.open(), manager: ArenaManager }`。 |
-| `module/socket.mjs` | `arenaAction` 接收 `{ action, payload }`，以 socketlib 提供的发送者身份校验权限，由活动 GM 串行执行。`arenaPlayFx` 仅接受活动 GM 发出的演出广播。 |
+| `module/socket.mjs` | `arenaAction` 以 socketlib 提供的发送者身份校验权限，由活动 GM 串行执行。`arenaPlayFx` 和 `arenaCancelFx` 仅接收活动 GM 的演出和取消广播。 |
 | `system.json` | `styles` 数组末尾追加 `"styles/apps/_arena.css"` 和 `"styles/components/_arena-fx.css"`。 |
 | `lang/zh-cn.json` | 在 `XJZL.UI.Toolbar` 下新增工具栏大类与按钮键；新增 `XJZL.Arena` 完整本地化命名空间。 |
 | `PROJECT_MAP.md` | 随入口变更更新「侠界系统工具栏」与「演武擂台」索引。 |
@@ -436,42 +442,17 @@ DrawLogEntry = {
 完成 `bracket` 视图（逐轮活树展示、连线、排位微调、判胜与撤销、推进下一轮三大模式、三强循环决胜与积分榜、冠军加冕与终章归档）。
 
 #### 具体步骤
-1. **对阵表树渲染（`templates/apps/arena-bracket.hbs` + `styles/apps/_arena.css`）**：
-   - 采用横向滚动容器（支持大场次 22~32 人舒适浏览，后续可在阶段四加鼠标拖拽平移/缩放）。
-   - 每一轮渲染为一列 `.xjzl-arena-round-col`：
-     - 顶部展示轮次标题（如“第一轮”“第二轮”“半决赛”“决赛”）、状态标签。
-     - 若相邻两轮的 `transitionType === "sequential"`：使用清晰折线/连线连接上一轮对应席位到下一轮场次。
-     - 若 `transitionType === "redraw"`：在两列之间渲染竖向分隔带与「重新抽签」印章徽章，视觉干净不拉乱线。
-     - 每个 `match` 卡片展示上下两位选手（头像、姓名、称号、未隐藏门派/境界）、胜者金边+「胜」印章、败者灰显、战报评语标签。
-     - 每个 `bye` 卡片展示轮空晋级样式+「轮空晋级」徽章（区分指定/抽中）。
-   - **排位微调交互（GM）**：
-     - 在最新一轮尚未开打（没有任何场次产生胜者）时，GM 可点击顶部「调整排位」切换编辑模式：先后点击两个席位即互换席位顺序；或点击两场中的两名选手互换对位。
-2. **胜负判定、战报评语与撤销**：
-   - GM 点击就绪场次的某位选手弹出轻量确认或直接判胜（提供可选输入框填一句简短战报评语，也可快捷一键判胜）；判胜后按开关发简洁晋级战报卡片。
-   - 若尚未推进下一轮，每场已决出胜负的卡片显示「撤销」图标，GM 点击可安全回退。
-   - 所有人点击选手头像/姓名：有 `OBSERVER`+ 权限（或 GM）直接 `actor.sheet.render(true)`；无权限玩家弹出轻量快照浮层（仅显示未隐藏字段）。
-3. **推进下一轮交互条（仅 GM 且本轮全部决出、晋级人数 $M \ge 2$ 时显示）**：
-   - **「按序直接晋级」**：
-     - $M$ 为偶数：直接调用 `advanceSequential` 生成下一轮并切入开打。
-     - $M$ 为奇数：弹窗列出全部 $M$ 位晋级者（标注上一轮刚轮空者），GM 可指定 1 人轮空或点「随机抽 1 人轮空（避连空）」，并可选席位号或自动分散，确认后生成下一轮。
-   - **「开启新一轮抽签（重抽）」**：调用 `startRedrawDraft` 切回 `draft` 视图，带入 $M$ 名晋级者，支持临时退赛移除/拖入踢馆、设轮空、改本轮抽签开关。
-   - **「切为循环决胜赛」**（当 $3 \le M \le 6$ 时显示）：调用 `startRoundRobin` 生成最后一列「循环决胜战台」。
-4. **循环决胜战台与落幕荣誉榜**：
-   - 循环赛列同时渲染：左侧/上方两两对阵卡片列表（同样支持 GM 判胜、填评语、撤销）+ 右侧/下方实时积分榜（名次、选手、胜场、负场）。
-   - 所有循环赛打完后：
-     - 若排名明确：GM 点击「确认终榜 · 落幕」（或自动结算），写入 `podium` 并切入 `finished`。
-     - 若前几名同分平局（如 3 人各 1 胜 1 负）：界面高亮平局提示，GM 可选「对同分选手开启加赛」或「手动指定最终名次」完成落幕。
-   - **冠军诞生**：`status` 变为 `finished` 时，对阵表顶部展示金红「魁首荣登」荣誉榜（冠/亚/季军），触发全员简短冠军祝贺演出，并发送终章英雄榜聊天卡片。
-5. **补充 `PROJECT_MAP.md` 与全量回归**：
-   - 更新 `PROJECT_MAP.md` 新增条目。
-   - 运行 `npm test`，并确认 `npm run release` 的构建校验逻辑兼容新增 CSS/模板/JS（无需修改 `build-release.mjs` 即可正确打包）。
+
+1. **对阵表树**按轮分列并支持横向滚动，卡片显示胜负、评语和轮空来源。按序晋级用 SVG 连线，重抽用分隔带。选手资料按 §2.2.2 显示并检查开卡权限。
+2. **GM 控场**支持调整排位、判胜与撤销。完赛后按 §2.2.5 选择按序晋级、重抽或循环决胜。奇数晋级弹窗标记上一轮轮空的选手。
+3. **循环决胜**的并列提示与积分榜随判胜更新。GM 可按规则加赛、裁定或确认终榜。落幕后展示荣誉榜，并按擂台开关播放冠军演出、发送终章聊天卡。
+4. 更新 `PROJECT_MAP.md` 的擂台入口、核心实现与测试索引，运行 `npm test` 和 `npm run release`。
 
 #### 阶段三验收清单
-- [ ] 完整跑通 **22 人大会用例**：指定 2 人轮空 → 抽签 20 人打 10 场 → 12 席位（2 轮空分守上下半区）→ 排位互换 → 按序晋级 12→6→3 → 切三强循环赛 → 决出冠军并落幕归档。
-- [ ] 完整跑通 **每轮重抽用例**：首轮抽完打完 → 点「开启新一轮抽签」→ 临时拖入 1 名踢馆 NPC / 移除 1 名退赛者 → 修改本轮玩家回避开关 → 二轮抽签播动画 → 打至决赛。
-- [ ] 完整跑通 **奇数按序晋级用例**：6 人首轮打 3 场剩 3 人 → 按序晋级弹窗指定或随机 1 人轮空 → 正确生成半决赛与决赛。
-- [ ] 对阵表按 `hideDetails` 展示门派与境界，原角色卡按 `OBSERVER` 权限打开，GM 操作由活动 GM 复核发送者权限。
-- [ ] `npm test` 全部通过，无控制台异常。
+- [x] `npm test` 和 `npm run release` 通过。
+- [ ] Foundry V14 实机跑通 22 人大会。指定 2 人轮空，余下 20 人配成 10 场，检查轮空分散、排位互换、按序晋级 12→6→3、三强循环及落幕同步。
+- [ ] 实机验证重抽和奇数晋级。退赛和拖入踢馆后修改回避开关，检查抽签演出。以 6 人首轮分别验证手动、随机轮空至决赛。
+- [ ] 验证双客户端的 `hideDetails` 展示、`OBSERVER` 开卡权限和活动 GM 操作复核。检查 22～32 人对阵表的连线、横向浏览及浏览器控制台。
 
 ---
 

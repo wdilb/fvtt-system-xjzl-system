@@ -9,11 +9,14 @@ export const ARENA_FX_TIMING = {
   SINGLE_HOLD_MS: 2100,
   SINGLE_FADE_MS: 350,
   BATCH_HOLD_MS: 1800,
-  BATCH_FADE_MS: 300
+  BATCH_FADE_MS: 300,
+  CHAMPION_HOLD_MS: 3200,
+  CHAMPION_FADE_MS: 450
 };
 
 const MAX_PENDING = 24;
 const seenEvents = new Set();
+const cancelledDecisions = new Set();
 const pending = [];
 let active = null;
 let generation = 0;
@@ -107,6 +110,10 @@ class ArenaFxPresentation {
       this._renderBatchStage(stage);
       const holdMs = this.reduced ? 900 : ARENA_FX_TIMING.BATCH_HOLD_MS;
       this._later(holdMs, () => this._fadeOutAndFinish());
+    } else if (this.payload.kind === "champion") {
+      this._renderChampionStage(stage);
+      const holdMs = this.reduced ? 1400 : ARENA_FX_TIMING.CHAMPION_HOLD_MS;
+      this._later(holdMs, () => this._fadeOutAndFinish());
     } else {
       this._renderSingleStage(stage);
       const suspenseMs = this.reduced ? 350 : ARENA_FX_TIMING.SINGLE_SUSPENSE_MS;
@@ -177,12 +184,39 @@ class ArenaFxPresentation {
     stage.append(banner);
   }
 
+  _renderChampionStage(stage) {
+    const wrap = el("div", "xjzl-arena-fx-champion");
+    wrap.append(
+      el("div", "xjzl-arena-fx-champion-kicker", loc("XJZL.Arena.Fx.ChampionKicker")),
+      buildContestantCard(this.payload.champion, loc("XJZL.Arena.Podium.Champion"))
+    );
+
+    const podiumExtras = [];
+    if (this.payload.runnerUp?.name) {
+      podiumExtras.push(`${loc("XJZL.Arena.Podium.RunnerUp")}：${this.payload.runnerUp.name}`);
+    }
+    const thirdNames = (this.payload.thirdPlaces || []).map(c => c?.name).filter(Boolean);
+    if (thirdNames.length > 0) {
+      podiumExtras.push(`${loc("XJZL.Arena.Podium.ThirdPlace")}：${thirdNames.join("、")}`);
+    }
+    if (podiumExtras.length > 0) {
+      const subRow = el("div", "xjzl-arena-fx-podium-sub");
+      for (const text of podiumExtras) {
+        subRow.append(el("span", "xjzl-arena-fx-podium-chip", text));
+      }
+      wrap.append(subRow);
+    }
+    stage.append(wrap);
+  }
+
   _fadeOutAndFinish() {
     if (this.closed) return;
     this.root?.classList.add("is-leaving");
     const defaultFade = this.payload.kind === "batch_complete"
       ? ARENA_FX_TIMING.BATCH_FADE_MS
-      : ARENA_FX_TIMING.SINGLE_FADE_MS;
+      : this.payload.kind === "champion"
+        ? ARENA_FX_TIMING.CHAMPION_FADE_MS
+        : ARENA_FX_TIMING.SINGLE_FADE_MS;
     const fadeMs = this.reduced ? 150 : defaultFade;
     this._later(fadeMs, () => this.stop(true));
   }
@@ -201,7 +235,7 @@ class ArenaFxPresentation {
 function isValidPayload(payload) {
   if (!payload || typeof payload !== "object") return false;
   if (typeof payload.eventId !== "string" || !payload.eventId) return false;
-  return ["pair", "bye", "batch_complete"].includes(payload.kind);
+  return ["pair", "bye", "batch_complete", "champion"].includes(payload.kind);
 }
 
 function startNext() {
@@ -237,6 +271,7 @@ function startNext() {
  */
 export function queueArenaFx(payload = {}) {
   if (!isValidPayload(payload)) return;
+  if (payload.decisionId && cancelledDecisions.has(payload.decisionId)) return;
   if (seenEvents.has(payload.eventId)) return;
   seenEvents.add(payload.eventId);
   if (seenEvents.size > 512) {
@@ -245,6 +280,37 @@ export function queueArenaFx(payload = {}) {
   if (pending.length >= MAX_PENDING) pending.shift();
   pending.push(payload);
   startNext();
+}
+
+/**
+ * 作废并停止与已撤销裁决关联的待播及在播演出。
+ * @param {{ arenaId?: string|null, decisionId?: string|null }} [options]
+ */
+export function cancelArenaFx({ arenaId = null, decisionId = null } = {}) {
+  if (decisionId) {
+    cancelledDecisions.add(decisionId);
+    if (cancelledDecisions.size > 512) {
+      cancelledDecisions.delete(cancelledDecisions.values().next().value);
+    }
+  }
+
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const item = pending[i];
+    const matchDecision = Boolean(decisionId && item?.decisionId === decisionId);
+    const matchArena = Boolean(!decisionId && arenaId && item?.arenaId === arenaId);
+    if (matchDecision || matchArena) {
+      pending.splice(i, 1);
+    }
+  }
+
+  if (active) {
+    const payload = active.payload;
+    const matchDecision = Boolean(decisionId && payload?.decisionId === decisionId);
+    const matchArena = Boolean(!decisionId && arenaId && payload?.arenaId === arenaId);
+    if (matchDecision || matchArena) {
+      active.stop(true);
+    }
+  }
 }
 
 /**

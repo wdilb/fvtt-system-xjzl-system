@@ -1,5 +1,10 @@
 import { ArenaManager } from "../managers/arena-manager.mjs";
-import { computeRoundCapacity } from "../utils/arena-engine.mjs";
+import {
+  computeRobinStandings,
+  computeRoundCapacity,
+  getRoundAdvancers,
+  getRoundRobinParticipants
+} from "../utils/arena-engine.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
 
@@ -37,16 +42,28 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       removeContestant: XJZLArenaApp.prototype._onRemoveContestant,
       toggleHideDetails: XJZLArenaApp.prototype._onToggleHideDetails,
       startDrawing: XJZLArenaApp.prototype._onStartDrawing,
+      cancelRedrawDraft: XJZLArenaApp.prototype._onCancelRedrawDraft,
       playerDraw: XJZLArenaApp.prototype._onPlayerDraw,
       gmBatchDraw: XJZLArenaApp.prototype._onGmBatchDraw,
-      inspectContestant: XJZLArenaApp.prototype._onInspectContestant
+      inspectContestant: XJZLArenaApp.prototype._onInspectContestant,
+      toggleReorderMode: XJZLArenaApp.prototype._onToggleReorderMode,
+      selectSwapSlot: XJZLArenaApp.prototype._onSelectSwapSlot,
+      selectSwapFighter: XJZLArenaApp.prototype._onSelectSwapFighter,
+      judgeMatchWinner: XJZLArenaApp.prototype._onJudgeMatchWinner,
+      clearMatchWinner: XJZLArenaApp.prototype._onClearMatchWinner,
+      advanceSequential: XJZLArenaApp.prototype._onAdvanceSequential,
+      startRedrawDraft: XJZLArenaApp.prototype._onStartRedrawDraft,
+      startRoundRobin: XJZLArenaApp.prototype._onStartRoundRobin,
+      startTiebreakerRound: XJZLArenaApp.prototype._onStartTiebreakerRound,
+      finalizeRoundRobin: XJZLArenaApp.prototype._onFinalizeRoundRobin,
+      manualFinalizeRoundRobin: XJZLArenaApp.prototype._onManualFinalizeRoundRobin
     }
   };
 
   static PARTS = {
     main: {
       template: "systems/xjzl-system/templates/apps/arena-app.hbs",
-      scrollable: [".arena-scroll-area"]
+      scrollable: [".arena-scroll-area", ".arena-bracket-viewport"]
     }
   };
 
@@ -72,9 +89,12 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.viewMode = "lobby";
     this.selectedDrawerId = null;
     this.selectedDrawingRoundIdx = null;
+    this.reorderMode = false;
+    this.pendingSwap = null;
     this._lastKnownStatus = null;
     this.busy = false;
     this._hookId = null;
+    this._resizeObserver = null;
   }
 
   _onFirstRender(_context, _options) {
@@ -92,6 +112,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       Hooks.off("xjzl.arenasUpdated", this._hookId);
       this._hookId = null;
     }
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
   }
 
   /**
@@ -102,6 +124,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!arena) {
       this.selectedArenaId = null;
       this.viewMode = "lobby";
+      this.reorderMode = false;
+      this.pendingSwap = null;
       this._lastKnownStatus = null;
       return;
     }
@@ -111,7 +135,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this.viewMode === "lobby") return;
 
     if (arena.status === "draft") {
-      if (this.viewMode !== "bracket" || !(arena.rounds?.length > 0)) {
+      if (prevStatus !== "draft" || this.viewMode !== "bracket" || !(arena.rounds?.length > 0)) {
         this.viewMode = "draft";
       }
     } else if (arena.status === "drawing") {
@@ -448,39 +472,244 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _prepareBracketContext(arena, isGM) {
-    const rounds = (arena.rounds || []).map(round => {
-      const slots = (round.nodes || []).map(node => {
-        if (node.type === "bye") {
-          return {
-            slotNumber: node.slotIndex + 1,
-            isBye: true,
-            isManualBye: node.byeSource === "manual",
-            fighter: node.contestantId
-              ? ArenaManager.maskContestantForViewer(arena.contestants[node.contestantId], { isGM })
-              : null
+    const rawRounds = arena.rounds || [];
+    const lastRound = rawRounds[rawRounds.length - 1] || null;
+    const hasAnyWinnerInLast = lastRound?.mode === "elimination"
+      && (lastRound.nodes || []).some(n => n.type === "match" && Boolean(n.winnerId));
+
+    const canReorder = isGM
+      && Boolean(lastRound)
+      && lastRound.mode === "elimination"
+      && (arena.status === "ongoing" || arena.status === "drawing")
+      && !hasAnyWinnerInLast
+      && (lastRound.nodes?.length || 0) >= 2;
+
+    if (!canReorder) {
+      this.reorderMode = false;
+      this.pendingSwap = null;
+    }
+
+    const roundStatusMap = {
+      drawing: loc("XJZL.Arena.Status.Drawing"),
+      ongoing: loc("XJZL.Arena.Status.Ongoing"),
+      finished: loc("XJZL.Arena.Bracket.RoundFinished")
+    };
+
+    const maskById = id => (id && arena.contestants?.[id]
+      ? ArenaManager.maskContestantForViewer(arena.contestants[id], { isGM })
+      : null);
+
+    let podium = null;
+    if (arena.status === "finished" && arena.podium) {
+      podium = {
+        champion: maskById(arena.podium.championId),
+        runnerUp: maskById(arena.podium.runnerUpId),
+        thirdPlaces: (arena.podium.thirdPlaceIds || []).map(maskById).filter(Boolean)
+      };
+    }
+
+    let advanceCtx = null;
+    if (isGM && arena.status === "ongoing" && lastRound && lastRound.status === "finished") {
+      if (lastRound.mode === "elimination") {
+        const advancers = getRoundAdvancers(lastRound);
+        if (advancers.length >= 2) {
+          advanceCtx = {
+            type: "elimination",
+            advancerCount: advancers.length,
+            isOddAdvancers: advancers.length % 2 === 1,
+            canStartRoundRobin: advancers.length >= 3 && advancers.length <= 6
           };
         }
+      } else if (lastRound.mode === "round_robin") {
+        const rrInfo = computeRobinStandings(lastRound);
+        if (rrInfo.allDecided) {
+          advanceCtx = {
+            type: "round_robin",
+            hasTopTie: rrInfo.hasTopTie,
+            tiedTopNames: rrInfo.tiedTopIds.map(id => arena.contestants?.[id]?.name).filter(Boolean).join("、"),
+            hasRunnerUpTie: Boolean(rrInfo.hasRunnerUpTie),
+            tiedRunnerUpNames: (rrInfo.tiedRunnerUpIds || []).map(id => arena.contestants?.[id]?.name).filter(Boolean).join("、"),
+            hasThirdTie: rrInfo.standings.some(s => s.rank === 3 && s.isTied)
+          };
+        }
+      }
+    }
+
+    const rounds = rawRounds.map((round, rIdx) => {
+      const isLatest = rIdx === rawRounds.length - 1;
+      const prevRound = rIdx > 0 ? rawRounds[rIdx - 1] : null;
+      const showConnector = rIdx > 0 && round.transitionType === "sequential";
+      const showRedrawDivider = rIdx > 0 && round.transitionType === "redraw";
+      const showRobinDivider = rIdx > 0 && round.transitionType === "round_robin";
+      const isTiebreaker = showRobinDivider && prevRound?.mode === "round_robin";
+
+      let stageTag = "";
+      if (round.mode === "round_robin") {
+        stageTag = isTiebreaker
+          ? loc("XJZL.Arena.Bracket.StageTiebreaker")
+          : loc("XJZL.Arena.Bracket.StageRoundRobin");
+      } else if (round.nodes?.length === 1 && round.nodes[0]?.type === "match") {
+        stageTag = loc("XJZL.Arena.Bracket.StageFinal");
+      } else if (round.nodes?.length === 2 && round.roundNumber > 1) {
+        stageTag = loc("XJZL.Arena.Bracket.StageSemifinal");
+      }
+
+      if (round.mode === "round_robin") {
+        const rrInfo = computeRobinStandings(round);
+        const robinMatches = (round.robinMatches || []).map((m, mIdx) => {
+          const fighterA = maskById(m.contestantAId);
+          const fighterB = maskById(m.contestantBId);
+          return {
+            id: m.id,
+            index: mIdx + 1,
+            fighterA,
+            fighterB,
+            winnerId: m.winnerId,
+            isDecided: Boolean(m.winnerId),
+            isAWinner: Boolean(m.winnerId && m.winnerId === m.contestantAId),
+            isBWinner: Boolean(m.winnerId && m.winnerId === m.contestantBId),
+            note: m.note || "",
+            canJudge: isGM && isLatest && arena.status === "ongoing" && !m.winnerId,
+            canUndo: isGM && isLatest && (arena.status === "ongoing" || arena.status === "finished") && Boolean(m.winnerId)
+          };
+        });
+
+        const hasManualRanking = round.robinRankingManual === true
+          || (round.robinRankingManual === undefined
+            && Array.isArray(round.robinRanking)
+            && round.robinRanking.length > 0);
+
+        const statsById = new Map(rrInfo.standings.map(s => [s.contestantId, s]));
+        const tiedTopSet = new Set(!hasManualRanking && rrInfo.hasTopTie ? rrInfo.tiedTopIds : []);
+        const standings = hasManualRanking
+          ? round.robinRanking.map((cid, idx) => {
+            const base = statsById.get(cid) || { wins: 0, losses: 0, played: 0 };
+            return {
+              contestantId: cid,
+              wins: base.wins,
+              losses: base.losses,
+              played: base.played,
+              rank: idx + 1,
+              isTied: false,
+              isAdjudicated: true,
+              isTopTied: false,
+              fighter: maskById(cid)
+            };
+          })
+          : rrInfo.standings.map(s => ({
+            ...s,
+            fighter: maskById(s.contestantId),
+            isAdjudicated: false,
+            isTopTied: tiedTopSet.has(s.contestantId)
+          }));
+
         return {
+          id: round.id,
+          roundIndex: rIdx,
+          prevRoundIndex: rIdx - 1,
+          label: round.label,
+          stageTag,
+          mode: round.mode,
+          status: round.status,
+          statusLabel: roundStatusMap[round.status] || round.status,
+          isLatest,
+          isSequential: false,
+          showConnector,
+          showRedrawDivider,
+          showRobinDivider,
+          isTiebreaker,
+          hasManualRanking,
+          robinMatches,
+          standings,
+          slots: []
+        };
+      }
+
+      const slots = (round.nodes || []).map(node => {
+        const isSelectedSlot = this.reorderMode && isLatest
+          && this.pendingSwap?.type === "slot"
+          && this.pendingSwap.slotIndex === node.slotIndex;
+
+        if (node.type === "bye") {
+          const fighter = maskById(node.contestantId);
+          return {
+            id: node.id,
+            slotIndex: node.slotIndex,
+            slotNumber: node.slotIndex + 1,
+            isBye: true,
+            isFilled: Boolean(fighter),
+            isManualBye: node.byeSource === "manual",
+            fighter,
+            isDecided: Boolean(fighter),
+            canSelectSlot: this.reorderMode && isLatest,
+            isSelectedSlot
+          };
+        }
+
+        const fighterA = maskById(node.contestantAId);
+        const fighterB = maskById(node.contestantBId);
+        const isFilled = Boolean(fighterA && fighterB);
+
+        return {
+          id: node.id,
+          slotIndex: node.slotIndex,
           slotNumber: node.slotIndex + 1,
           isBye: false,
-          fighterA: node.contestantAId
-            ? ArenaManager.maskContestantForViewer(arena.contestants[node.contestantAId], { isGM })
-            : null,
-          fighterB: node.contestantBId
-            ? ArenaManager.maskContestantForViewer(arena.contestants[node.contestantBId], { isGM })
-            : null,
+          isFilled,
+          fighterA,
+          fighterB,
           winnerId: node.winnerId,
-          note: node.note
+          isDecided: Boolean(node.winnerId),
+          isAWinner: Boolean(node.winnerId && node.winnerId === node.contestantAId),
+          isBWinner: Boolean(node.winnerId && node.winnerId === node.contestantBId),
+          note: node.note || "",
+          canJudge: isGM && isLatest && arena.status === "ongoing" && round.status === "ongoing" && isFilled && !node.winnerId && !this.reorderMode,
+          canUndo: isGM && isLatest && (arena.status === "ongoing" || arena.status === "finished") && Boolean(node.winnerId) && !this.reorderMode,
+          canSelectSlot: this.reorderMode && isLatest,
+          isSelectedSlot,
+          canSwapFighter: isGM && this.reorderMode && isLatest && isFilled,
+          isSelectedA: this.reorderMode && isLatest && this.pendingSwap?.type === "fighter" && this.pendingSwap.matchId === node.id && this.pendingSwap.side === "A",
+          isSelectedB: this.reorderMode && isLatest && this.pendingSwap?.type === "fighter" && this.pendingSwap.matchId === node.id && this.pendingSwap.side === "B"
         };
       });
+
       return {
         id: round.id,
+        roundIndex: rIdx,
+        prevRoundIndex: rIdx - 1,
         label: round.label,
+        stageTag,
+        mode: round.mode,
         status: round.status,
-        slots
+        statusLabel: roundStatusMap[round.status] || round.status,
+        isLatest,
+        isSequential: round.transitionType === "sequential",
+        showConnector,
+        showRedrawDivider,
+        showRobinDivider,
+        isTiebreaker: false,
+        slots,
+        robinMatches: [],
+        standings: []
       };
     });
-    return { rounds };
+
+    let reorderHint = loc("XJZL.Arena.Bracket.ReorderIdleHint");
+    if (this.pendingSwap?.type === "slot") {
+      reorderHint = loc("XJZL.Arena.Bracket.ReorderSlotSelectedHint", { slot: this.pendingSwap.slotIndex + 1 });
+    } else if (this.pendingSwap?.type === "fighter") {
+      reorderHint = loc("XJZL.Arena.Bracket.ReorderFighterSelectedHint");
+    }
+
+    return {
+      podium,
+      canReorder,
+      reorderMode: this.reorderMode,
+      reorderHint,
+      advanceCtx,
+      showToolbar: Boolean(canReorder || advanceCtx),
+      rounds
+    };
   }
 
   _onRender(_context, _options) {
@@ -557,6 +786,112 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         await this.render({ force: false });
       });
     }
+
+    // 5. 对阵表树连线绘制与尺寸监听
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
+    if (this.viewMode === "bracket") {
+      const tree = root.querySelector(".arena-bracket-tree");
+      if (tree) {
+        requestAnimationFrame(() => this._drawBracketConnectors());
+        if (typeof ResizeObserver === "function") {
+          this._resizeObserver = new ResizeObserver(() => this._drawBracketConnectors());
+          this._resizeObserver.observe(tree);
+        }
+      }
+    }
+  }
+
+  /**
+   * 依据 DOM 实际布局坐标动态绘制相邻按序晋级轮次之间的 SVG 折线连接。
+   */
+  _drawBracketConnectors() {
+    const root = this.element;
+    if (!root || this.viewMode !== "bracket" || !this.selectedArenaId) return;
+    const arena = ArenaManager.getArena(this.selectedArenaId);
+    if (!arena?.rounds?.length) return;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    root.querySelectorAll(".arena-connector-col[data-from-round][data-to-round]").forEach(col => {
+      const svg = col.querySelector(".arena-connector-svg");
+      if (!svg) return;
+      const fromIdx = Number(col.dataset.fromRound);
+      const toIdx = Number(col.dataset.toRound);
+      const fromRound = arena.rounds[fromIdx];
+      const toRound = arena.rounds[toIdx];
+      if (!fromRound || !toRound) return;
+
+      const colRect = col.getBoundingClientRect();
+      if (colRect.width <= 0 || colRect.height <= 0) return;
+
+      const w = colRect.width;
+      const h = colRect.height;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.replaceChildren();
+
+      const addPath = (y1, y2, decided) => {
+        const midX = w * 0.5;
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", `M 0 ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${w.toFixed(1)}`);
+        path.setAttribute("class", `arena-connector-path ${decided ? "is-decided" : "is-pending"}`);
+        svg.append(path);
+      };
+
+      const isSourceDecided = (srcIdx) => {
+        const srcNode = fromRound.nodes?.[srcIdx];
+        if (!srcNode) return false;
+        return srcNode.type === "bye" ? Boolean(srcNode.contestantId) : Boolean(srcNode.winnerId);
+      };
+
+      const centerYRelative = (el) => {
+        const r = el.getBoundingClientRect();
+        return (r.top + r.height * 0.5) - colRect.top;
+      };
+
+      for (const node of toRound.nodes || []) {
+        const dstEl = root.querySelector(
+          `.arena-bracket-slot[data-round-index="${toIdx}"][data-slot-index="${node.slotIndex}"]`
+        );
+        if (!dstEl) continue;
+
+        if (node.type === "bye" && Number.isInteger(node.sourceNodeIndex)) {
+          const srcEl = root.querySelector(
+            `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${node.sourceNodeIndex}"]`
+          );
+          if (srcEl) {
+            addPath(centerYRelative(srcEl), centerYRelative(dstEl), isSourceDecided(node.sourceNodeIndex));
+          }
+        } else if (node.type === "match" && Array.isArray(node.sourceNodeIndices)) {
+          const [srcAIdx, srcBIdx] = node.sourceNodeIndices;
+          const fighterAEl = dstEl.querySelector(".arena-match-fighter.is-side-a");
+          const fighterBEl = dstEl.querySelector(".arena-match-fighter.is-side-b");
+          const dstRect = dstEl.getBoundingClientRect();
+
+          if (Number.isInteger(srcAIdx)) {
+            const srcAEl = root.querySelector(
+              `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${srcAIdx}"]`
+            );
+            if (srcAEl) {
+              const targetY = fighterAEl
+                ? centerYRelative(fighterAEl)
+                : (dstRect.top + dstRect.height * 0.35) - colRect.top;
+              addPath(centerYRelative(srcAEl), targetY, isSourceDecided(srcAIdx));
+            }
+          }
+          if (Number.isInteger(srcBIdx)) {
+            const srcBEl = root.querySelector(
+              `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${srcBIdx}"]`
+            );
+            if (srcBEl) {
+              const targetY = fighterBEl
+                ? centerYRelative(fighterBEl)
+                : (dstRect.top + dstRect.height * 0.65) - colRect.top;
+              addPath(centerYRelative(srcBEl), targetY, isSourceDecided(srcBIdx));
+            }
+          }
+        }
+      }
+    });
   }
 
   async _handleDropActor(event) {
@@ -617,6 +952,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.viewMode = "lobby";
     this.selectedDrawerId = null;
     this.selectedDrawingRoundIdx = null;
+    this.reorderMode = false;
+    this.pendingSwap = null;
     this._lastKnownStatus = null;
     await this.render({ force: false });
   }
@@ -625,6 +962,10 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const view = target.dataset.view;
     if (!view || !this.selectedArenaId) return;
     this.viewMode = view;
+    if (view !== "bracket") {
+      this.reorderMode = false;
+      this.pendingSwap = null;
+    }
     await this.render({ force: false });
   }
 
@@ -703,6 +1044,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const arena = ArenaManager.getArena(arenaId);
     if (!arena) return;
     this.selectedArenaId = arenaId;
+    this.reorderMode = false;
+    this.pendingSwap = null;
     this._lastKnownStatus = arena.status;
     if (arena.status === "draft") this.viewMode = "draft";
     else if (arena.status === "drawing") this.viewMode = "drawing";
@@ -919,6 +1262,361 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         }
       ],
       rejectClose: false
+    });
+  }
+
+  async _onCancelRedrawDraft() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const res = await this._runAction("cancelRedrawDraft", { arenaId: this.selectedArenaId });
+    if (res) {
+      this.viewMode = "bracket";
+      this._lastKnownStatus = "ongoing";
+      await this.render({ force: false });
+    }
+  }
+
+  async _onToggleReorderMode() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    this.reorderMode = !this.reorderMode;
+    this.pendingSwap = null;
+    await this.render({ force: false });
+  }
+
+  async _onSelectSwapSlot(_event, target) {
+    if (!game.user?.isGM || !this.selectedArenaId || !this.reorderMode) return;
+    const roundId = target.dataset.roundId;
+    const slotIndex = Number(target.dataset.slotIndex);
+    if (!roundId || !Number.isInteger(slotIndex)) return;
+
+    if (this.pendingSwap?.type === "slot" && this.pendingSwap.roundId === roundId) {
+      if (this.pendingSwap.slotIndex === slotIndex) {
+        this.pendingSwap = null;
+        await this.render({ force: false });
+        return;
+      }
+      const slotA = this.pendingSwap.slotIndex;
+      this.pendingSwap = null;
+      await this._runAction("swapRoundNodes", {
+        arenaId: this.selectedArenaId,
+        roundId,
+        slotIndexA: slotA,
+        slotIndexB: slotIndex
+      });
+      return;
+    }
+
+    this.pendingSwap = { type: "slot", roundId, slotIndex };
+    await this.render({ force: false });
+  }
+
+  async _onSelectSwapFighter(_event, target) {
+    if (!game.user?.isGM || !this.selectedArenaId || !this.reorderMode) return;
+    const roundId = target.dataset.roundId;
+    const matchId = target.dataset.matchId;
+    const side = target.dataset.side;
+    if (!roundId || !matchId || (side !== "A" && side !== "B")) return;
+
+    if (this.pendingSwap?.type === "fighter" && this.pendingSwap.roundId === roundId) {
+      if (this.pendingSwap.matchId === matchId && this.pendingSwap.side === side) {
+        this.pendingSwap = null;
+        await this.render({ force: false });
+        return;
+      }
+      const prev = this.pendingSwap;
+      this.pendingSwap = null;
+      await this._runAction("swapMatchContestants", {
+        arenaId: this.selectedArenaId,
+        roundId,
+        matchIdA: prev.matchId,
+        sideA: prev.side,
+        matchIdB: matchId,
+        sideB: side
+      });
+      return;
+    }
+
+    this.pendingSwap = { type: "fighter", roundId, matchId, side };
+    await this.render({ force: false });
+  }
+
+  async _onJudgeMatchWinner(_event, target) {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const targetArenaId = this.selectedArenaId;
+    const { roundId, matchId, winnerId, loserId, winnerName, loserName } = target.dataset;
+    if (!roundId || !matchId || !winnerId) return;
+
+    const content = `
+      <div class="xjzl-arena-dialog-form">
+        <p>${escapeHtml(loc("XJZL.Arena.Bracket.JudgeConfirmText", { winner: winnerName, loser: loserName }))}</p>
+        <div class="form-group">
+          <label>${escapeHtml(loc("XJZL.Arena.Bracket.NoteLabel"))}</label>
+          <input type="text" name="note" maxlength="60" placeholder="${escapeHtml(loc("XJZL.Arena.Bracket.NotePlaceholder"))}" autofocus>
+        </div>
+      </div>
+    `;
+
+    const result = await DialogV2.wait({
+      classes: ["xjzl-arena-dialog"],
+      window: { title: loc("XJZL.Arena.Bracket.JudgeDialogTitle"), icon: "fas fa-gavel" },
+      content,
+      buttons: [
+        {
+          action: "confirm",
+          label: loc("XJZL.Arena.Bracket.JudgeConfirmBtn"),
+          icon: "fas fa-check",
+          default: true,
+          callback: (_ev, _btn, dialog) => ({
+            note: dialog.element.querySelector('[name="note"]')?.value?.trim() || ""
+          })
+        },
+        {
+          action: "cancel",
+          label: loc("Cancel"),
+          icon: "fas fa-xmark"
+        }
+      ],
+      rejectClose: false
+    });
+
+    if (!result || typeof result !== "object") return;
+    await this._runAction("setMatchWinner", {
+      arenaId: targetArenaId,
+      roundId,
+      matchId,
+      winnerId,
+      expectedLoserId: loserId || null,
+      note: result.note
+    });
+  }
+
+  async _onClearMatchWinner(_event, target) {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const { roundId, matchId } = target.dataset;
+    if (!roundId || !matchId) return;
+
+    await this._runAction("clearMatchWinner", {
+      arenaId: this.selectedArenaId,
+      roundId,
+      matchId
+    });
+  }
+
+  async _onAdvanceSequential() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const targetArenaId = this.selectedArenaId;
+    const arena = ArenaManager.getArena(targetArenaId);
+    const lastRound = arena?.rounds?.[arena.rounds.length - 1];
+    if (!lastRound || lastRound.mode !== "elimination" || lastRound.status !== "finished") return;
+
+    const targetRoundId = lastRound.id;
+    const advancers = getRoundAdvancers(lastRound);
+    if (advancers.length < 2) return;
+
+    if (advancers.length % 2 === 0) {
+      await this._runAction("advanceSequential", {
+        arenaId: targetArenaId,
+        expectedRoundId: targetRoundId
+      });
+      return;
+    }
+
+    // 奇数人按序晋级：弹出轮空指派或随机（避连空）配置窗
+    const prevByeIds = new Set(
+      (lastRound.nodes || []).filter(n => n.type === "bye" && n.contestantId).map(n => n.contestantId)
+    );
+    const totalSlots = (advancers.length - 1) / 2 + 1;
+    const halfSplit = Math.ceil(totalSlots / 2);
+
+    const contestantOptions = advancers.map(id => {
+      const name = arena.contestants?.[id]?.name || id;
+      const suffix = prevByeIds.has(id) ? `（${loc("XJZL.Arena.Bracket.PrevByeTag")}）` : "";
+      return `<option value="${escapeHtml(id)}">${escapeHtml(name + suffix)}</option>`;
+    }).join("");
+
+    const slotOptions = [
+      `<option value="">${escapeHtml(loc("XJZL.Arena.Draft.AutoSpread"))}</option>`,
+      ...Array.from({ length: totalSlots }, (_, idx) => {
+        const s = idx + 1;
+        const halfTag = s <= halfSplit ? loc("XJZL.Arena.Draft.UpperHalf") : loc("XJZL.Arena.Draft.LowerHalf");
+        return `<option value="${s}">${escapeHtml(loc("XJZL.Arena.Draft.SlotOption", { slot: s, half: halfTag }))}</option>`;
+      })
+    ].join("");
+
+    const content = `
+      <div class="xjzl-arena-dialog-form">
+        <p>${escapeHtml(loc("XJZL.Arena.Bracket.OddByePrompt", { count: advancers.length }))}</p>
+        <div class="form-group checkbox">
+          <label>
+            <input type="radio" name="oddByeMode" value="random" checked>
+            <span>${escapeHtml(loc("XJZL.Arena.Bracket.OddByeRandom"))}</span>
+          </label>
+        </div>
+        <div class="form-group checkbox">
+          <label>
+            <input type="radio" name="oddByeMode" value="manual">
+            <span>${escapeHtml(loc("XJZL.Arena.Bracket.OddByeManual"))}</span>
+          </label>
+        </div>
+        <div class="form-group">
+          <label>${escapeHtml(loc("XJZL.Arena.Bracket.OddByePickerLabel"))}</label>
+          <select name="oddByeContestantId" disabled>${contestantOptions}</select>
+        </div>
+        <div class="form-group">
+          <label>${escapeHtml(loc("XJZL.Arena.Bracket.OddByeSlotLabel"))}</label>
+          <select name="oddByePreferredSlot">${slotOptions}</select>
+        </div>
+      </div>
+    `;
+
+    const result = await DialogV2.wait({
+      classes: ["xjzl-arena-dialog"],
+      window: { title: loc("XJZL.Arena.Bracket.OddByeTitle"), icon: "fas fa-diagram-next" },
+      content,
+      render: (_ev, dialog) => {
+        const el = dialog.element;
+        const select = el.querySelector('select[name="oddByeContestantId"]');
+        el.querySelectorAll('input[name="oddByeMode"]').forEach(radio => {
+          radio.addEventListener("change", () => {
+            if (select) select.disabled = radio.value !== "manual" || !radio.checked;
+          });
+        });
+      },
+      buttons: [
+        {
+          action: "confirm",
+          label: loc("XJZL.Arena.Bracket.OddByeConfirm"),
+          icon: "fas fa-check",
+          default: true,
+          callback: (_ev, _btn, dialog) => {
+            const el = dialog.element;
+            const mode = el.querySelector('input[name="oddByeMode"]:checked')?.value || "random";
+            const contestantId = mode === "manual"
+              ? el.querySelector('select[name="oddByeContestantId"]')?.value || null
+              : null;
+            const slotVal = el.querySelector('select[name="oddByePreferredSlot"]')?.value || "";
+            return {
+              oddByeContestantId: contestantId,
+              oddByePreferredSlot: slotVal === "" ? null : Number(slotVal)
+            };
+          }
+        },
+        {
+          action: "cancel",
+          label: loc("Cancel"),
+          icon: "fas fa-xmark"
+        }
+      ],
+      rejectClose: false
+    });
+
+    if (!result || typeof result !== "object") return;
+    await this._runAction("advanceSequential", {
+      arenaId: targetArenaId,
+      expectedRoundId: targetRoundId,
+      ...result
+    });
+  }
+
+  async _onStartRedrawDraft() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const res = await this._runAction("startRedrawDraft", { arenaId: this.selectedArenaId });
+    if (res) {
+      this.viewMode = "draft";
+      this._lastKnownStatus = "draft";
+      await this.render({ force: false });
+    }
+  }
+
+  async _onStartRoundRobin() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    await this._runAction("startRoundRobin", { arenaId: this.selectedArenaId });
+  }
+
+  async _onStartTiebreakerRound() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    await this._runAction("startTiebreakerRound", { arenaId: this.selectedArenaId });
+  }
+
+  async _onFinalizeRoundRobin() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    await this._runAction("finalizeRoundRobin", { arenaId: this.selectedArenaId });
+  }
+
+  async _onManualFinalizeRoundRobin() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const targetArenaId = this.selectedArenaId;
+    const arena = ArenaManager.getArena(targetArenaId);
+    const lastRound = arena?.rounds?.[arena.rounds.length - 1];
+    if (!lastRound || lastRound.mode !== "round_robin") return;
+    const targetRoundId = lastRound.id;
+
+    const rrInfo = computeRobinStandings(lastRound);
+    const participants = rrInfo.standings.length > 0
+      ? rrInfo.standings.map(s => s.contestantId)
+      : getRoundRobinParticipants(lastRound);
+
+    const rowsHtml = participants.map((defaultId, idx) => {
+      const rankLabel = idx === 0
+        ? loc("XJZL.Arena.Podium.Champion")
+        : idx === 1
+          ? loc("XJZL.Arena.Podium.RunnerUp")
+          : idx === 2
+            ? loc("XJZL.Arena.Podium.ThirdPlace")
+            : loc("XJZL.Arena.Bracket.NthPlace", { rank: idx + 1 });
+
+      const optionsHtml = participants.map(cid => {
+        const name = arena.contestants?.[cid]?.name || cid;
+        const selected = cid === defaultId ? "selected" : "";
+        return `<option value="${escapeHtml(cid)}" ${selected}>${escapeHtml(name)}</option>`;
+      }).join("");
+
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(rankLabel)}</label>
+          <select name="rank_${idx}">${optionsHtml}</select>
+        </div>
+      `;
+    }).join("");
+
+    const result = await DialogV2.wait({
+      classes: ["xjzl-arena-dialog"],
+      window: { title: loc("XJZL.Arena.Bracket.ManualRankTitle"), icon: "fas fa-gavel" },
+      content: `
+        <div class="xjzl-arena-dialog-form">
+          <p>${escapeHtml(loc("XJZL.Arena.Bracket.ManualRankHint"))}</p>
+          ${rowsHtml}
+        </div>
+      `,
+      buttons: [
+        {
+          action: "confirm",
+          label: loc("XJZL.Arena.Bracket.ManualRankConfirm"),
+          icon: "fas fa-crown",
+          default: true,
+          callback: (_ev, _btn, dialog) => {
+            const selects = Array.from(dialog.element.querySelectorAll('select[name^="rank_"]'));
+            return selects.map(s => s.value);
+          }
+        },
+        {
+          action: "cancel",
+          label: loc("Cancel"),
+          icon: "fas fa-xmark"
+        }
+      ],
+      rejectClose: false
+    });
+
+    if (!Array.isArray(result) || result.length === 0) return;
+    if (new Set(result).size !== participants.length) {
+      ui.notifications.warn(loc("XJZL.Arena.Errors.InvalidManualRanking"));
+      return;
+    }
+
+    await this._runAction("finalizeRoundRobin", {
+      arenaId: targetArenaId,
+      expectedRoundId: targetRoundId,
+      manualRanking: result
     });
   }
 }
