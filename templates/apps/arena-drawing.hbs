@@ -1,0 +1,172 @@
+{{#with drawingCtx}}
+<section class="arena-drawing">
+  <div class="arena-drawing-columns">
+    <!-- 左栏：待抽池 -->
+    <div class="arena-drawing-col is-pool">
+      <header class="arena-col-head">
+        <h4><i class="fas fa-hourglass-half"></i> {{localize "XJZL.Arena.Drawing.PoolTitle"}}</h4>
+        <span class="arena-count-pill">{{remainingCount}}</span>
+      </header>
+      <div class="arena-col-body">
+        {{#each poolContestants as |c|}}
+          <div class="arena-mini-fighter" data-action="inspectContestant" data-contestant-id="{{c.id}}">
+            <img class="arena-avatar is-sm" src="{{c.img}}" alt="{{c.name}}">
+            <div class="arena-mini-info">
+              <div class="arena-fighter-name-line">
+                <strong>{{c.name}}</strong>
+                {{#if c.isPlayer}}<span class="arena-player-badge">{{localize "XJZL.Arena.PlayerBadge"}}</span>{{/if}}
+              </div>
+              <small>{{#if c.sect}}{{c.sect}}{{/if}}{{#if c.realmLabel}} · {{c.realmLabel}}{{/if}}</small>
+            </div>
+          </div>
+        {{else}}
+          <p class="arena-console-hint arena-pool-empty">{{localize "XJZL.Arena.Drawing.PoolEmpty"}}</p>
+        {{/each}}
+      </div>
+    </div>
+
+    <!-- 中栏：演武签台操作区（结束后转为只读回顾） -->
+    <div class="arena-drawing-col is-console">
+      <header class="arena-col-head">
+        <h4><i class="fas fa-scroll"></i> {{roundLabel}} · {{localize "XJZL.Arena.Drawing.ConsoleTitle"}}</h4>
+        {{#if hasMultipleRounds}}
+          <select name="drawingRoundIndex" class="arena-round-select">
+            {{#each roundOptions as |opt|}}
+              <option value="{{opt.index}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+            {{/each}}
+          </select>
+        {{/if}}
+      </header>
+      <div class="arena-console-body">
+        <div class="arena-draw-rules-summary">
+          <span>{{localize "XJZL.Arena.Drawing.RemainingRandomBye" count=remainingRandomByes}}</span>
+          {{#if drawOptions.avoidPlayerVsPlayer}}
+            <span class="arena-rule-chip">{{localize "XJZL.Arena.Draft.AvoidPvP"}}</span>
+          {{/if}}
+          {{#unless drawOptions.allowPlayerBye}}
+            <span class="arena-rule-chip">{{localize "XJZL.Arena.Drawing.PlayerNoByeTag"}}</span>
+          {{/unless}}
+        </div>
+
+        <div class="arena-tube-emblem">
+          <div class="arena-tube-circle"><i class="fas {{#if isRoundDrawing}}fa-dice-d20{{else}}fa-circle-check{{/if}}"></i></div>
+        </div>
+
+        {{#if isRoundDrawing}}
+          {{#if ../isGM}}
+            <div class="arena-gm-draw-box">
+              {{#if hasRemainingPlayers}}
+                <p class="arena-console-hint">{{localize "XJZL.Arena.Drawing.PlayersRemainingHint" count=remainingPlayerCount}}</p>
+                <button type="button" class="arena-warning-btn is-lg" data-action="gmBatchDraw" {{#if ../busy}}disabled{{/if}}>
+                  <i class="fas fa-forward-fast"></i> {{localize "XJZL.Arena.Drawing.ForceBatchBtn"}}
+                </button>
+              {{else}}
+                <p class="arena-console-hint">{{localize "XJZL.Arena.Drawing.NoPlayersLeftHint"}}</p>
+                <button type="button" class="arena-primary-btn is-lg" data-action="gmBatchDraw" {{#if ../busy}}disabled{{/if}}>
+                  <i class="fas fa-wand-magic-sparkles"></i> {{localize "XJZL.Arena.Drawing.BatchBtn"}}
+                </button>
+              {{/if}}
+            </div>
+          {{else}}
+            <div class="arena-player-draw-box">
+              {{#if hasSingleOwned}}
+                {{#with singleOwned}}
+                  <div class="arena-selected-drawer">
+                    <img class="arena-avatar" src="{{img}}" alt="{{name}}">
+                    <div>
+                      <strong>{{name}}</strong>
+                      {{#if title}}<small>「{{title}}」</small>{{/if}}
+                    </div>
+                  </div>
+                  <button type="button" class="arena-primary-btn is-lg" data-action="playerDraw" data-drawer-id="{{id}}" {{#if ../../busy}}disabled{{/if}}>
+                    <i class="fas fa-hand-pointer"></i> {{localize "XJZL.Arena.Drawing.DrawBtn"}}
+                  </button>
+                {{/with}}
+              {{else if hasMultipleOwned}}
+                <label class="arena-select-label">{{localize "XJZL.Arena.Drawing.SelectCharacter"}}</label>
+                <select name="drawerId" class="arena-drawer-select">
+                  {{#each ownedChoices as |opt|}}
+                    <option value="{{opt.id}}" {{#if opt.selected}}selected{{/if}}>{{opt.name}}</option>
+                  {{/each}}
+                </select>
+                <button type="button" class="arena-primary-btn is-lg" data-action="playerDraw" {{#if ../busy}}disabled{{/if}}>
+                  <i class="fas fa-hand-pointer"></i> {{localize "XJZL.Arena.Drawing.DrawBtn"}}
+                </button>
+              {{else}}
+                {{#each pairedPlayerMessages as |msg|}}
+                  <p class="arena-paired-notice"><i class="fas fa-circle-check"></i> {{msg}}</p>
+                {{/each}}
+                <p class="arena-console-hint">{{localize "XJZL.Arena.Drawing.SpectatorHint"}}</p>
+              {{/if}}
+            </div>
+          {{/if}}
+        {{else}}
+          <div class="arena-player-draw-box">
+            {{#each pairedPlayerMessages as |msg|}}
+              <p class="arena-paired-notice"><i class="fas fa-circle-check"></i> {{msg}}</p>
+            {{/each}}
+            <p class="arena-console-hint">{{localize "XJZL.Arena.Drawing.CompletedHint"}}</p>
+            <button type="button" class="arena-primary-btn" data-action="switchView" data-view="bracket">
+              <i class="fas fa-sitemap"></i> {{localize "XJZL.Arena.Drawing.GoBracketBtn"}}
+            </button>
+          </div>
+        {{/if}}
+
+        {{#if hasDrawLog}}
+          <div class="arena-draw-log">
+            <h5><i class="fas fa-clock-rotate-left"></i> {{localize "XJZL.Arena.Drawing.LogTitle"}}</h5>
+            <ul class="arena-draw-log-list">
+              {{#each drawLog as |log|}}
+                <li class="is-{{log.kind}}">{{log.text}}</li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/if}}
+      </div>
+    </div>
+
+    <!-- 右栏：已揭晓席位 -->
+    <div class="arena-drawing-col is-revealed">
+      <header class="arena-col-head">
+        <h4><i class="fas fa-list-check"></i> {{localize "XJZL.Arena.Drawing.RevealedTitle"}}</h4>
+      </header>
+      <div class="arena-col-body">
+        {{#each revealedSlots as |slot|}}
+          <div class="arena-slot-card {{#if slot.isFilled}}is-filled{{else}}is-pending{{/if}} {{#if slot.isBye}}is-bye{{/if}}">
+            <div class="arena-slot-num">#{{slot.slotNumber}}</div>
+            {{#if slot.isBye}}
+              {{#if slot.isFilled}}
+                <div class="arena-slot-bye-body" data-action="inspectContestant" data-contestant-id="{{slot.fighter.id}}">
+                  <img class="arena-avatar is-sm" src="{{slot.fighter.img}}" alt="{{slot.fighter.name}}">
+                  <span><strong>{{slot.fighter.name}}</strong></span>
+                  <span class="arena-bye-tag">
+                    {{#if slot.isManualBye}}{{localize "XJZL.Arena.ByeManual"}}{{else}}{{localize "XJZL.Arena.ByeRandom"}}{{/if}}
+                  </span>
+                </div>
+              {{else}}
+                <div class="arena-slot-empty">{{localize "XJZL.Arena.Drawing.ReservedRandomBye"}}</div>
+              {{/if}}
+            {{else}}
+              {{#if slot.isFilled}}
+                <div class="arena-slot-pair-body">
+                  <span class="arena-slot-fighter" data-action="inspectContestant" data-contestant-id="{{slot.fighterA.id}}">
+                    <img class="arena-avatar is-xs" src="{{slot.fighterA.img}}" alt="{{slot.fighterA.name}}">
+                    <b>{{slot.fighterA.name}}</b>
+                  </span>
+                  <span class="arena-vs-badge">VS</span>
+                  <span class="arena-slot-fighter" data-action="inspectContestant" data-contestant-id="{{slot.fighterB.id}}">
+                    <img class="arena-avatar is-xs" src="{{slot.fighterB.img}}" alt="{{slot.fighterB.name}}">
+                    <b>{{slot.fighterB.name}}</b>
+                  </span>
+                </div>
+              {{else}}
+                <div class="arena-slot-empty">{{localize "XJZL.Arena.Drawing.WaitingMatch"}}</div>
+              {{/if}}
+            {{/if}}
+          </div>
+        {{/each}}
+      </div>
+    </div>
+  </div>
+</section>
+{{/with}}

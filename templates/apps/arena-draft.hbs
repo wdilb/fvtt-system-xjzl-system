@@ -1,0 +1,97 @@
+{{#with draftCtx}}
+<section class="arena-draft">
+  <div class="arena-draft-header">
+    <div>
+      <h3>{{roundLabel}} · {{localize "XJZL.Arena.Draft.Title"}}</h3>
+      <p class="arena-capacity-bar">{{formulaText}}</p>
+    </div>
+    {{#if ../isGM}}
+      <button type="button" class="arena-primary-btn" data-action="startDrawing" {{#unless canStartDrawing}}disabled{{/unless}}>
+        <i class="fas fa-play"></i> {{localize "XJZL.Arena.Draft.ConfirmAndStart"}}
+      </button>
+    {{/if}}
+  </div>
+
+  {{#if ../isGM}}
+    <div class="xjzl-arena-dropzone">
+      <i class="fas fa-user-plus"></i>
+      <span>{{localize "XJZL.Arena.Draft.DropHint"}}</span>
+    </div>
+  {{/if}}
+
+  {{#if hasContestants}}
+    <div class="arena-roster-list">
+      {{#each contestants as |c|}}
+        <div class="arena-roster-row {{#if c.isManualBye}}is-bye{{/if}}">
+          <div class="arena-fighter-cell" data-action="inspectContestant" data-contestant-id="{{c.id}}">
+            <span class="arena-roster-index">{{c.index}}</span>
+            <img class="arena-avatar" src="{{c.img}}" alt="{{c.name}}">
+            <div class="arena-fighter-info">
+              <div class="arena-fighter-name-line">
+                <strong>{{c.name}}</strong>
+                {{#if c.title}}<span class="arena-fighter-title">「{{c.title}}」</span>{{/if}}
+                {{#if c.isPlayer}}<span class="arena-player-badge">{{localize "XJZL.Arena.PlayerBadge"}}</span>{{/if}}
+                {{#if c.hideDetails}}<span class="arena-hidden-badge">{{localize "XJZL.Arena.HiddenBadge"}}</span>{{/if}}
+              </div>
+              <div class="arena-fighter-sub">
+                {{#if c.sect}}<span>{{c.sect}}</span>{{/if}}
+                {{#if c.realmLabel}}<span>{{c.realmLabel}}</span>{{/if}}
+                {{#if c.gender}}<span>{{c.gender}}</span>{{/if}}
+              </div>
+            </div>
+          </div>
+
+          {{#if ../../isGM}}
+            <div class="arena-roster-controls">
+              <button type="button" class="arena-ghost-btn {{#if c.hideDetails}}is-toggled{{/if}}" data-action="toggleHideDetails" data-contestant-id="{{c.id}}" title="{{localize "XJZL.Arena.Draft.HideDetailsHint"}}">
+                <i class="fas {{#if c.hideDetails}}fa-eye-slash{{else}}fa-eye{{/if}}"></i>
+                <span>{{localize "XJZL.Arena.Draft.HideDetails"}}</span>
+              </button>
+
+              <label class="arena-inline-check">
+                <input type="checkbox" data-field="manualBye" data-contestant-id="{{c.id}}" {{checked c.isManualBye}} {{#unless c.canToggleManualBye}}disabled{{/unless}}>
+                <span>{{localize "XJZL.Arena.Draft.ManualBye"}}</span>
+              </label>
+
+              {{#if c.isManualBye}}
+                <select class="arena-slot-select" data-field="preferredSlot" data-contestant-id="{{c.id}}">
+                  {{#each c.slotOptions as |opt|}}
+                    <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}} {{#if opt.disabled}}disabled{{/if}}>{{opt.label}}</option>
+                  {{/each}}
+                </select>
+              {{/if}}
+
+              <button type="button" class="arena-danger-btn is-compact" data-action="removeContestant" data-contestant-id="{{c.id}}" title="{{localize "XJZL.Arena.Draft.Remove"}}">
+                <i class="fas fa-xmark"></i>
+              </button>
+            </div>
+          {{else}}
+            <div class="arena-roster-controls">
+              {{#if c.isManualBye}}
+                <span class="arena-bye-tag">{{localize "XJZL.Arena.Draft.ManualByeTag"}}</span>
+              {{/if}}
+            </div>
+          {{/if}}
+        </div>
+      {{/each}}
+    </div>
+  {{else}}
+    <div class="arena-empty-state is-compact">
+      <p>{{localize "XJZL.Arena.Draft.EmptyRoster"}}</p>
+    </div>
+  {{/if}}
+
+  <footer class="arena-draft-options">
+    <div class="arena-option-group">
+      <label class="arena-inline-check">
+        <input type="checkbox" data-field="avoidPlayerVsPlayer" {{checked drawOptions.avoidPlayerVsPlayer}} {{#unless ../isGM}}disabled{{/unless}}>
+        <span>{{localize "XJZL.Arena.Draft.AvoidPvP"}}</span>
+      </label>
+      <label class="arena-inline-check">
+        <input type="checkbox" data-field="allowPlayerBye" {{checked drawOptions.allowPlayerBye}} {{#unless ../isGM}}disabled{{/unless}}>
+        <span>{{localize "XJZL.Arena.Draft.AllowPlayerBye"}}</span>
+      </label>
+    </div>
+  </footer>
+</section>
+{{/with}}

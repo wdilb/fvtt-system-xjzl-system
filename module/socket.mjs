@@ -7,6 +7,8 @@ import { assertNoSyncScriptWrite } from "./utils/sync-script-guard.mjs";
 import { AuraLedger } from "./region/xjzl-aura-ledger.mjs";
 import { renderHitEffect } from "./managers/combat-fx-manager.mjs";
 import { renderUltimateEffect } from "./managers/ultimate-fx-manager.mjs";
+import { ArenaManager } from "./managers/arena-manager.mjs";
+import { queueArenaFx } from "./managers/arena-fx-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
 
 export let xjzlSocket;
@@ -52,6 +54,8 @@ export function setupSocket() {
     xjzlSocket.register("containerNeedResult", _socketContainerNeedResult);
     // 脚本交互问答的纯 UI 关闭通知：只用于结束已终结请求的本地窗口。
     xjzlSocket.register("scriptInteractionCloseUI", ScriptInteractionManager.handleCloseNotification);
+    // 演武擂台串行事务（仅活动 GM 执行，socketlib 自动覆盖发送者 ID）。
+    xjzlSocket.register("arenaAction", _socketArenaAction);
 
     Hooks.on("xjzl.containerNeedTimeout", async request => {
         if (!game.user.isGM || !game.users.activeGM?.isSelf) return;
@@ -74,6 +78,7 @@ export function setupSocket() {
     // 受击特效只在各客户端本地渲染，不参与权限结算。
     xjzlSocket.register("playHitEffect", _socketPlayHitEffect);
     xjzlSocket.register("playUltimateEffect", renderUltimateEffect);
+    xjzlSocket.register("arenaPlayFx", _socketArenaPlayFx);
 
     // === 脚本执行路由 ===
     // 旧战斗流转路由入口：系统战斗流转已改为活动 GM 本地执行（combat-lifecycle），
@@ -575,5 +580,29 @@ async function _socketExecuteContainerTransaction(request) {
                 details: err?.details || {}
             }
         };
+    }
+}
+
+/**
+ * 演武擂台事务网关：仅活动 GM 串行执行，玩家身份取自 socketlib 上下文防止伪造。
+ */
+async function _socketArenaAction(request) {
+    if (isNotActiveGM()) return null;
+    return ArenaManager.handleSocketAction(request, this.socketdata.userId);
+}
+
+/**
+ * 演武擂台全员演出广播接收端：仅接收当前活动 GM 广播的演出请求，异常不影响事务状态。
+ */
+async function _socketArenaPlayFx(payload = {}) {
+    const activeGM = game.users.activeGM;
+    const senderId = this?.socketdata?.userId;
+    if (!activeGM) return;
+    if (senderId ? senderId !== activeGM.id : !activeGM.isSelf) return;
+
+    try {
+        queueArenaFx(payload);
+    } catch (error) {
+        console.error("XJZL | 演武擂台演出广播处理失败:", error);
     }
 }

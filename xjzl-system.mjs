@@ -76,6 +76,8 @@ import { registerCombatFxSetting } from "./module/managers/combat-fx-manager.mjs
 import { registerUltimateFxSetting, openUltimatePreview, playUltimatePreview, stopAllUltimateEffects } from "./module/managers/ultimate-fx-manager.mjs";
 import { parseBackgroundAssets, resolveBackgroundItems, grantAndTrack, revokeBackgroundGrants, grantSectAssets, revokeAllSectGrants } from "./module/utils/background-assets.mjs";
 import { EncounterRuntimeApp } from "./module/applications/encounter-runtime.mjs";
+import { ArenaManager } from "./module/managers/arena-manager.mjs";
+import { XJZLArenaApp } from "./module/applications/arena-app.mjs";
 import { runResourceSync, isResourceSyncRunning } from "./module/managers/resource-sync-manager.mjs";
 import { XJZLResourceSyncReport } from "./module/applications/resource-sync-report.mjs";
 import { registerAEMigrationSetting, runAEMigrationsIfNeeded } from "./module/migration/ae-migration.mjs";
@@ -125,6 +127,7 @@ Hooks.once("init", async function () {
 
   registerAEMigrationSetting();
   registerEffectDurationSetting();
+  ArenaManager.registerSettings();
 
   // 是否启用侠界自定义距离
   game.settings.register("xjzl-system", "customDistanceRule", {
@@ -773,7 +776,13 @@ Hooks.once("ready", async function () {
   // 对外保留原有可扩展应用类入口。
   game.xjzl.applications = {
     XJZLCompendiumBrowser,
-    XJZLCharacterGeneratorApp
+    XJZLCharacterGeneratorApp,
+    XJZLArenaApp
+  };
+  // 演武擂台公开入口：打开窗口与事务管理器。
+  game.xjzl.arena = {
+    open: () => XJZLArenaApp.open(),
+    manager: ArenaManager
   };
 
   // 伤害工具宏只依赖稳定的纯数据入口，不暴露窗口实例或内部状态。
@@ -1174,6 +1183,20 @@ Hooks.on('getSceneControlButtons', (controls) => {
       button: true,
       onChange: () => {
         game.xjzl?.characterGenerator?.open();
+      }
+    };
+  }
+
+  if (!tools["arena"]) {
+    tools["arena"] = {
+      name: "arena",
+      order: 5,
+      title: "XJZL.UI.Toolbar.Arena",
+      icon: "fas fa-trophy",
+      visible: true,
+      button: true,
+      onChange: () => {
+        XJZLArenaApp.open();
       }
     };
   }
@@ -2039,7 +2062,13 @@ async function preloadHandlebarsTemplates() {
     "systems/xjzl-system/templates/chat/request-save.hbs", //属性判定
     "systems/xjzl-system/templates/chat/request-contest.hbs", //属性对抗
     "systems/xjzl-system/templates/chat/loot-card.hbs", //随机抽取卡片
+    "systems/xjzl-system/templates/chat/arena-card.hbs", //演武擂台战报卡片
     //应用窗口
+    "systems/xjzl-system/templates/apps/arena-app.hbs", // 演武擂台主框
+    "systems/xjzl-system/templates/apps/arena-lobby.hbs", // 演武擂台大厅
+    "systems/xjzl-system/templates/apps/arena-draft.hbs", // 演武擂台筹备点将台
+    "systems/xjzl-system/templates/apps/arena-drawing.hbs", // 演武擂台签台
+    "systems/xjzl-system/templates/apps/arena-bracket.hbs", // 演武擂台对阵表
     "systems/xjzl-system/templates/apps/damage-tool.hbs", //伤害工具
     "systems/xjzl-system/templates/apps/roll-config.hbs", //roll设置窗口
     "systems/xjzl-system/templates/apps/defend-config.hbs", //看破设置窗口

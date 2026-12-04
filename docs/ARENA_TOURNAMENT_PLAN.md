@@ -68,8 +68,8 @@
   - `sect`：门派展示文本（参考 `module/applications/character-preview.mjs`：`CONFIG.XJZL.sects[key]` 翻译，野兽可标记为“异兽/野兽”或留空）
   - `realmLevel`：数值境界等级（`Number(actor.system?.cultivation?.realmLevel || 0)`）
   - `realmLabel`：境界展示文本（`XJZL.Realm.<realmLevel>`，野兽留空）
-  - `hideDetails`：布尔值（默认 `false`），GM 可勾选以对玩家隐藏该选手的门派与境界（玩家界面显示为“未知门派 / 境界莫测”，防剧透）
-  - `ownerUserIds`：记录非 GM 的 `OWNER` 用户 ID 列表（同时在抽签权限检查时优先以实时 `fromUuidSync(actorUuid)` 权限校验为准，原卡不存在时回退快照）
+  - `hideDetails`：展示开关，默认 `false`。启用后，玩家擂台界面、全员演出和公开聊天卡显示「未知门派 / 境界莫测」。世界设置仍同步完整快照。
+  - `ownerUserIds`：记录非 GM 的 `OWNER` 用户 ID。活动 GM 优先校验原卡的实时权限，原卡无法解析时回退快照。
 - **玩家角色判定标准**：存在至少一名非 GM 用户（`!user.isGM`）对该 Actor 拥有 `CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER` 权限。
 - **点击选手查看角色卡**：仅当当前用户为 GM 或对原 `actorUuid` 拥有至少 `OBSERVER` 权限时，点击头像/姓名才打开对应 `ActorSheet`；无权限玩家只能查看快照浮层，不得泄露原卡敏感数据。
 
@@ -110,7 +110,7 @@
       - 若触发随机轮空（$B_{random}$ 仍未分配且允许玩家轮空，按均匀概率 $1 / |pool|$ 命中，或池中仅剩 1 人）：A 抽中「首轮/本轮轮空签」，进入预分配的轮空席位。
       - 否则从合规候选对手中随机抽取 B，组成 `A vs B` 写入空 `match` 席位，并同时将 A 与 B 从 `pool` 中移除。
       - **连带配对**：若 B 恰好是另一名玩家的角色，B 即刻视为已完成本轮配对，无需再抽（界面提示其已与 A 配对）。
-    - **全员动画与聊天卡**：GM 落盘后广播抽签事件 → 全员客户端按本地队列依次播放抽签动画（约 3~4 秒，单人可点击跳过）；同时向聊天栏发送一张抽签结果卡片（抽签者 vs 对手，或抽中轮空，带双方立绘、称号、未隐藏的门派/境界）。
+    - **全员动画与聊天卡**：活动 GM 落盘后广播演出，各客户端按本地队列播放，可独立跳过。战报按演出排期在预计揭晓时发送，展示选手立绘、称号和可公开的门派、境界。
   - **GM 抽取剩余与防卡死兜底**：
     - 当 `pool` 中**已无玩家角色**时，GM 的「一键抽取剩余」按钮高亮，点击后一次性随机配齐剩余所有人员并落位。
     - 当 `pool` 中**仍有玩家角色未抽**（例如玩家请假或掉线）时，GM 仍可点击「代抽 / 强制抽取剩余」，弹出二次确认（提示尚有 X 名玩家角色未抽签），确认后代为一次性完成剩余配对。
@@ -308,10 +308,10 @@ DrawLogEntry = {
 | 文件路径 | 修改要点 |
 |---|---|
 | `xjzl-system.mjs` | 1. 重构 `getSceneControlButtons`：保留 `tokens.tools` 中的 `damage-tool` 与 `effect-picker`，将 `combat-meter` 与 `resource-sync` 迁入新增的 `controls.xjzl`（「侠界系统工具」）大类并挂载系统入口；<br>2. `init` 阶段调用 `ArenaManager.registerSettings()`；<br>3. `preloadHandlebarsTemplates()` 加入新增的所有 `arena-*.hbs` 模板；<br>4. `ready` 阶段挂载 `game.xjzl.arena = { open: () => XJZLArenaApp.open(), manager: ArenaManager }`。 |
-| `module/socket.mjs` | 注册 2 个 RPC：<br>1. `arenaAction`（仅 `activeGM` 执行，接收 `{ action, payload, senderId }`，做权限二次校验后串行执行并返回结果）；<br>2. `arenaPlayFx`（`executeForEveryone` 广播，交由 `arena-fx-manager.mjs` 入队播放）。 |
+| `module/socket.mjs` | `arenaAction` 接收 `{ action, payload }`，以 socketlib 提供的发送者身份校验权限，由活动 GM 串行执行。`arenaPlayFx` 仅接受活动 GM 发出的演出广播。 |
 | `system.json` | `styles` 数组末尾追加 `"styles/apps/_arena.css"` 和 `"styles/components/_arena-fx.css"`。 |
 | `lang/zh-cn.json` | 在 `XJZL.UI.Toolbar` 下新增工具栏大类与按钮键；新增 `XJZL.Arena` 完整本地化命名空间。 |
-| `PROJECT_MAP.md` | 全部完成后补充「侠界系统工具栏」与「演武擂台」索引条目（遵循 `.claude/CLAUDE.md` 文档同步规则）。 |
+| `PROJECT_MAP.md` | 随入口变更更新「侠界系统工具栏」与「演武擂台」索引。 |
 
 ---
 
@@ -397,12 +397,12 @@ DrawLogEntry = {
    - 验证席位互换、按序晋级（偶数/奇数避连空）、重抽草稿继承、三强循环积分与连环套平局识别。
 
 3. **实现 `module/managers/arena-manager.mjs` 与 `module/socket.mjs` 接线**：
-   - 维护模块级串行 Promise 链（`let txQueue = Promise.resolve()`），所有修改世界设置 `xjzl-system.arenas` 的操作在 `activeGM` 端严格串行执行，彻底杜绝并发抽签竞态。
+   - 所有世界设置 `xjzl-system.arenas` 的写入由活动 GM 串行执行。其他客户端通过 `executeAsUser` 将请求发给活动 GM。
    - **后端权限二次校验**（绝不能只靠前端隐藏按钮）：
      - GM 专属操作（新建/删除擂台、增删改选手、开关轮空与选项、开启抽签、GM 批量抽/代抽、调整排位、判胜/撤销、推进下一轮）必须校验发送者 `game.users.get(senderId)?.isGM`。
      - 玩家抽签操作（`playerDraw`）必须校验发送者对 `drawerId` 对应的 Actor 具有 `OWNER` 权限（或为 GM）。
-   - 构造快照工具函数 `buildContestantSnapshot(actor)`：复用 `module/utils/portrait.mjs#resolveTargetPortrait`，按 `character-preview.mjs` 规则解析门派/境界/性别；对 `creature` 做好字段兜底。
-   - 聊天卡片发送：渲染 `templates/chat/arena-card.hbs` 并通过 `ChatMessage.create(...)` 发布（遵守 `arena.settings.broadcastDraw`）。注意：单人抽签聊天卡可在广播动画后延迟约 2.5 秒发出（或在卡片上自然呈现），避免动画还没转完聊天栏提前剧透；即使延迟异常也不得吞错或阻断状态落盘。
+   - `ArenaManager.buildContestantSnapshot()` 复用 `resolveTargetPortrait`，并为野兽处理门派、境界和性别的展示缺省值。
+   - 开启 `broadcastDraw` 后，使用 `templates/chat/arena-card.hbs` 按队列发送战报。每段演出都纳入排期，本地跳过只影响当前客户端。发卡失败记录日志，抽签状态已单独落盘。
 
 4. **实现初版全员演出队列 `module/managers/arena-fx-manager.mjs`**：
    - 参考 `module/managers/ultimate-fx-manager.mjs` 的 `seenEvents` 去重 + FIFO 队列结构。
@@ -420,12 +420,13 @@ DrawLogEntry = {
      - 签台视图（`drawing`）：左侧待抽池（标注“玩家”徽章）、中间操作区（玩家单卡直抽 / 多卡先选再抽；GM「一键抽取剩余」或带二次确认的「代抽剩余」）、右侧已揭晓对阵/轮空卡片列表。
 
 #### 阶段二验收清单
-- [ ] `npm test` 全部通过（含新增的 `tests/arena-engine.test.mjs`）。
+- [x] `npm test` 全部通过（含新增的 `tests/arena-engine.test.mjs`）。
 - [ ] 在 Foundry V14 中可从「侠界系统工具 → 演武擂台」打开大厅，新建多个擂台，刷新浏览器后数据完整保留。
 - [ ] GM 可拖入 `character`、`npc`、`creature`（拖入 `container` 被友好拒绝；重复拖同一卡被拦截）。
 - [ ] 22 人指定 2 轮空（测试自动分散和指定席位号）容量提示准确；开启抽签后玩家可正常抽签（测单卡、多卡选择、玩家 A 抽中玩家 B 连带完成）。
 - [ ] 两名玩家几乎同时点抽签时，GM 端串行处理无撞车，所有客户端按队列依次播放抽签动画并收到聊天卡片。
 - [ ] GM 批量补全剩余（及有玩家未抽时的代抽确认）正常完成，只播一次简短过场并只发 1 张汇总聊天卡。
+- [ ] 抽签结束自动进入对阵表，切回签台可回看记录。启用隐藏后，玩家界面、全员演出和公开战报均使用遮罩文案。
 
 ---
 
@@ -469,7 +470,7 @@ DrawLogEntry = {
 - [ ] 完整跑通 **22 人大会用例**：指定 2 人轮空 → 抽签 20 人打 10 场 → 12 席位（2 轮空分守上下半区）→ 排位互换 → 按序晋级 12→6→3 → 切三强循环赛 → 决出冠军并落幕归档。
 - [ ] 完整跑通 **每轮重抽用例**：首轮抽完打完 → 点「开启新一轮抽签」→ 临时拖入 1 名踢馆 NPC / 移除 1 名退赛者 → 修改本轮玩家回避开关 → 二轮抽签播动画 → 打至决赛。
 - [ ] 完整跑通 **奇数按序晋级用例**：6 人首轮打 3 场剩 3 人 → 按序晋级弹窗指定或随机 1 人轮空 → 正确生成半决赛与决赛。
-- [ ] 玩家端权限隔离核查：无法查看无权限 NPC 的隐藏门派/境界，也无法通过点击打开无权限角色卡；无法通过控制台直接伪造 GM 事务 RPC。
+- [ ] 对阵表按 `hideDetails` 展示门派与境界，原角色卡按 `OBSERVER` 权限打开，GM 操作由活动 GM 复核发送者权限。
 - [ ] `npm test` 全部通过，无控制台异常。
 
 ---
