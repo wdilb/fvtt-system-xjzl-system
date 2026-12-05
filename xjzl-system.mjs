@@ -77,6 +77,7 @@ import { registerUltimateFxSetting, openUltimatePreview, playUltimatePreview, st
 import { parseBackgroundAssets, resolveBackgroundItems, grantAndTrack, revokeBackgroundGrants, grantSectAssets, revokeAllSectGrants } from "./module/utils/background-assets.mjs";
 import { EncounterRuntimeApp } from "./module/applications/encounter-runtime.mjs";
 import { ArenaManager } from "./module/managers/arena-manager.mjs";
+import { registerArenaFxSetting } from "./module/managers/arena-fx-manager.mjs";
 import { XJZLArenaApp } from "./module/applications/arena-app.mjs";
 import { runResourceSync, isResourceSyncRunning } from "./module/managers/resource-sync-manager.mjs";
 import { XJZLResourceSyncReport } from "./module/applications/resource-sync-report.mjs";
@@ -128,6 +129,7 @@ Hooks.once("init", async function () {
   registerAEMigrationSetting();
   registerEffectDurationSetting();
   ArenaManager.registerSettings();
+  registerArenaFxSetting();
 
   // 是否启用侠界自定义距离
   game.settings.register("xjzl-system", "customDistanceRule", {

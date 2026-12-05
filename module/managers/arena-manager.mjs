@@ -291,6 +291,27 @@ export class ArenaManager {
   }
 
   /**
+   * 同步检查指定用户是否拥有该选手的 OWNER 权限（优先查实时权限，回退快照）。
+   * @param {object} contestant
+   * @param {User} [user=game.user]
+   * @returns {boolean}
+   */
+  static isContestantOwnedByUser(contestant, user = game.user) {
+    if (!contestant || !user) return false;
+    if (contestant.actorUuid && typeof fromUuidSync === "function") {
+      try {
+        const doc = fromUuidSync(contestant.actorUuid);
+        if (doc?.documentName === "Actor" && typeof doc.testUserPermission === "function") {
+          return doc.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER);
+        }
+      } catch (_err) {
+        // 原卡解析失败时回退快照
+      }
+    }
+    return Array.isArray(contestant.ownerUserIds) && contestant.ownerUserIds.includes(user.id);
+  }
+
+  /**
    * 获取当前用户在本轮待抽池中拥有抽签权的选手列表（同步检查，供签台 UI 使用）。
    * @param {object} arena
    * @param {User} [user=game.user]
@@ -304,23 +325,9 @@ export class ArenaManager {
     const result = [];
     for (const id of poolIds) {
       const c = arena.contestants?.[id];
-      if (!c) continue;
-      let owned = false;
-      if (c.actorUuid && typeof fromUuidSync === "function") {
-        try {
-          const doc = fromUuidSync(c.actorUuid);
-          if (doc?.documentName === "Actor" && typeof doc.testUserPermission === "function") {
-            owned = doc.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER);
-          } else {
-            owned = Array.isArray(c.ownerUserIds) && c.ownerUserIds.includes(user.id);
-          }
-        } catch (_err) {
-          owned = Array.isArray(c.ownerUserIds) && c.ownerUserIds.includes(user.id);
-        }
-      } else {
-        owned = Array.isArray(c.ownerUserIds) && c.ownerUserIds.includes(user.id);
+      if (c && this.isContestantOwnedByUser(c, user)) {
+        result.push(c);
       }
-      if (owned) result.push(c);
     }
     return result;
   }
@@ -1090,6 +1097,27 @@ export class ArenaManager {
       revealDelayMs = this._reserveFxTimeline(totalMs, ARENA_FX_TIMING.SINGLE_SUSPENSE_MS + 150);
 
       if (xjzlSocket?.executeForEveryone) {
+        const candidateIds = new Set(round.drawState?.poolIds || []);
+        for (const node of round.nodes || []) {
+          if (node.contestantAId) candidateIds.add(node.contestantAId);
+          if (node.contestantBId) candidateIds.add(node.contestantBId);
+          if (node.contestantId) candidateIds.add(node.contestantId);
+        }
+        candidateIds.delete(entry.drawerId);
+
+        const reelCandidates = [];
+        for (const id of candidateIds) {
+          const raw = arena.contestants?.[id];
+          if (!raw) continue;
+          const masked = this.maskContestantForViewer(raw, { isGM: false });
+          reelCandidates.push({
+            id: masked.id,
+            name: masked.name,
+            img: masked.img
+          });
+          if (reelCandidates.length >= 12) break;
+        }
+
         const fxPayload = {
           arenaId: arena.id,
           eventId: entry.eventId,
@@ -1098,7 +1126,8 @@ export class ArenaManager {
           roundLabel: round.label,
           slotIndex: entry.slotIndex,
           drawer,
-          opponent
+          opponent,
+          reelCandidates
         };
         Promise.resolve(xjzlSocket.executeForEveryone("arenaPlayFx", fxPayload)).catch(err => {
           console.error("XJZL | 广播演武擂台抽签演出失败:", err);

@@ -56,14 +56,19 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       startRoundRobin: XJZLArenaApp.prototype._onStartRoundRobin,
       startTiebreakerRound: XJZLArenaApp.prototype._onStartTiebreakerRound,
       finalizeRoundRobin: XJZLArenaApp.prototype._onFinalizeRoundRobin,
-      manualFinalizeRoundRobin: XJZLArenaApp.prototype._onManualFinalizeRoundRobin
+      manualFinalizeRoundRobin: XJZLArenaApp.prototype._onManualFinalizeRoundRobin,
+      zoomInBracket: XJZLArenaApp.prototype._onZoomInBracket,
+      zoomOutBracket: XJZLArenaApp.prototype._onZoomOutBracket,
+      resetBracketZoom: XJZLArenaApp.prototype._onResetBracketZoom,
+      fitBracketView: XJZLArenaApp.prototype._onFitBracketView,
+      locateMyMatch: XJZLArenaApp.prototype._onLocateMyMatch
     }
   };
 
   static PARTS = {
     main: {
       template: "systems/xjzl-system/templates/apps/arena-app.hbs",
-      scrollable: [".arena-scroll-area", ".arena-bracket-viewport"]
+      scrollable: [".arena-scroll-area"]
     }
   };
 
@@ -91,10 +96,15 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.selectedDrawingRoundIdx = null;
     this.reorderMode = false;
     this.pendingSwap = null;
+    this.bracketZoom = 1;
+    this.bracketPan = { x: 0, y: 0 };
+    this._bracketCameraKey = null;
+    this._locateCycleIdx = 0;
     this._lastKnownStatus = null;
     this.busy = false;
     this._hookId = null;
     this._resizeObserver = null;
+    this._panCleanup = null;
   }
 
   _onFirstRender(_context, _options) {
@@ -114,6 +124,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
+    this._panCleanup?.();
+    this._panCleanup = null;
   }
 
   /**
@@ -129,17 +141,33 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._lastKnownStatus = null;
       return;
     }
+    const isGM = Boolean(game.user?.isGM);
+    const hasRounds = (arena.rounds?.length || 0) > 0;
     const prevStatus = this._lastKnownStatus;
     this._lastKnownStatus = arena.status;
+
+    // 筹备界面仅对 GM 开放：玩家若停留在首轮筹备中退回大厅，若为重抽筹备则看历史对阵表
+    if (!isGM && (this.viewMode === "draft" || (arena.status === "draft" && !hasRounds))) {
+      if (hasRounds) {
+        this.viewMode = "bracket";
+      } else {
+        this.selectedArenaId = null;
+        this.viewMode = "lobby";
+        this.reorderMode = false;
+        this.pendingSwap = null;
+        this._lastKnownStatus = null;
+        return;
+      }
+    }
 
     if (this.viewMode === "lobby") return;
 
     if (arena.status === "draft") {
-      if (prevStatus !== "draft" || this.viewMode !== "bracket" || !(arena.rounds?.length > 0)) {
+      if (isGM && (prevStatus !== "draft" || this.viewMode !== "bracket" || !hasRounds)) {
         this.viewMode = "draft";
       }
     } else if (arena.status === "drawing") {
-      if (prevStatus !== "drawing" && this.viewMode === "draft") {
+      if (prevStatus === "draft" && (this.viewMode === "draft" || this.viewMode === "bracket")) {
         this.viewMode = "drawing";
       }
     } else if (arena.status === "ongoing" || arena.status === "finished") {
@@ -166,6 +194,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const arenaSummaries = arenas.map(a => {
       const currentRound = a.rounds?.[a.rounds.length - 1] || null;
+      const hasArenaRounds = (a.rounds?.length || 0) > 0;
       const entrantCount = a.status === "draft" && a.draft
         ? a.draft.entrantIds.length
         : Object.keys(a.contestants || {}).length;
@@ -176,11 +205,13 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         statusLabel: statusLabelMap[a.status] || a.status,
         roundLabel: currentRound?.label || (a.draft ? loc("XJZL.Arena.RoundLabel", { num: a.draft.roundNumber }) : ""),
         entrantCount,
+        hasRounds: hasArenaRounds,
+        canEnter: isGM || a.status !== "draft" || hasArenaRounds,
         isFinished: a.status === "finished"
       };
     });
 
-    const activeOngoingList = arenaSummaries.filter(a => !a.isFinished);
+    const activeOngoingList = arenaSummaries.filter(a => !a.isFinished && a.canEnter);
     const quickArena = activeOngoingList.length === 1 ? activeOngoingList[0] : null;
     const hasRounds = (activeArena?.rounds?.length || 0) > 0;
 
@@ -188,7 +219,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       isGM,
       viewMode: this.viewMode,
       isLobby: this.viewMode === "lobby",
-      isDraft: this.viewMode === "draft",
+      isDraft: isGM && this.viewMode === "draft",
       isDrawing: this.viewMode === "drawing",
       isBracket: this.viewMode === "bracket",
       busy: this.busy,
@@ -201,7 +232,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         status: activeArena.status,
         statusLabel: statusLabelMap[activeArena.status] || activeArena.status,
         settings: activeArena.settings || {},
-        canViewDraft: activeArena.status === "draft" && Boolean(activeArena.draft),
+        canViewDraft: isGM && activeArena.status === "draft" && Boolean(activeArena.draft),
         canViewDrawing: activeArena.status === "drawing" || hasRounds,
         canViewBracket: hasRounds
       } : null,
@@ -210,7 +241,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       bracketCtx: null
     };
 
-    if (activeArena && this.viewMode === "draft") {
+    if (activeArena && isGM && this.viewMode === "draft") {
       context.draftCtx = this._prepareDraftContext(activeArena, isGM);
     } else if (activeArena && this.viewMode === "drawing") {
       context.drawingCtx = this._prepareDrawingContext(activeArena, isGM);
@@ -471,9 +502,28 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
 
+  /**
+   * 识别当前非 GM 玩家在该擂台中拥有的选手 ID 集合，用于场次高亮与快捷定位。
+   * GM 默认拥有全部世界角色，不做全盘高亮以免失去定位意义。
+   * @param {object} arena
+   * @param {boolean} isGM
+   * @returns {Set<string>}
+   */
+  _getUserOwnedContestantIds(arena, isGM) {
+    const owned = new Set();
+    if (!arena || isGM || !game.user) return owned;
+    for (const c of Object.values(arena.contestants || {})) {
+      if (ArenaManager.isContestantOwnedByUser(c, game.user)) {
+        owned.add(c.id);
+      }
+    }
+    return owned;
+  }
+
   _prepareBracketContext(arena, isGM) {
     const rawRounds = arena.rounds || [];
     const lastRound = rawRounds[rawRounds.length - 1] || null;
+    const ownedIdSet = this._getUserOwnedContestantIds(arena, isGM);
     const hasAnyWinnerInLast = lastRound?.mode === "elimination"
       && (lastRound.nodes || []).some(n => n.type === "match" && Boolean(n.winnerId));
 
@@ -559,11 +609,16 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const robinMatches = (round.robinMatches || []).map((m, mIdx) => {
           const fighterA = maskById(m.contestantAId);
           const fighterB = maskById(m.contestantBId);
+          const isSelfA = Boolean(fighterA && ownedIdSet.has(fighterA.id));
+          const isSelfB = Boolean(fighterB && ownedIdSet.has(fighterB.id));
           return {
             id: m.id,
             index: mIdx + 1,
             fighterA,
             fighterB,
+            isSelfA,
+            isSelfB,
+            isMyMatch: isSelfA || isSelfB,
             winnerId: m.winnerId,
             isDecided: Boolean(m.winnerId),
             isAWinner: Boolean(m.winnerId && m.winnerId === m.contestantAId),
@@ -593,6 +648,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
               isTied: false,
               isAdjudicated: true,
               isTopTied: false,
+              isSelf: ownedIdSet.has(cid),
               fighter: maskById(cid)
             };
           })
@@ -600,7 +656,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
             ...s,
             fighter: maskById(s.contestantId),
             isAdjudicated: false,
-            isTopTied: tiedTopSet.has(s.contestantId)
+            isTopTied: tiedTopSet.has(s.contestantId),
+            isSelf: ownedIdSet.has(s.contestantId)
           }));
 
         return {
@@ -632,6 +689,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
         if (node.type === "bye") {
           const fighter = maskById(node.contestantId);
+          const isSelf = Boolean(fighter && ownedIdSet.has(fighter.id));
           return {
             id: node.id,
             slotIndex: node.slotIndex,
@@ -640,6 +698,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
             isFilled: Boolean(fighter),
             isManualBye: node.byeSource === "manual",
             fighter,
+            isSelf,
+            isMyMatch: isSelf,
             isDecided: Boolean(fighter),
             canSelectSlot: this.reorderMode && isLatest,
             isSelectedSlot
@@ -649,6 +709,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const fighterA = maskById(node.contestantAId);
         const fighterB = maskById(node.contestantBId);
         const isFilled = Boolean(fighterA && fighterB);
+        const isSelfA = Boolean(fighterA && ownedIdSet.has(fighterA.id));
+        const isSelfB = Boolean(fighterB && ownedIdSet.has(fighterB.id));
 
         return {
           id: node.id,
@@ -658,6 +720,9 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
           isFilled,
           fighterA,
           fighterB,
+          isSelfA,
+          isSelfB,
+          isMyMatch: isSelfA || isSelfB,
           winnerId: node.winnerId,
           isDecided: Boolean(node.winnerId),
           isAWinner: Boolean(node.winnerId && node.winnerId === node.contestantAId),
@@ -701,13 +766,20 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       reorderHint = loc("XJZL.Arena.Bracket.ReorderFighterSelectedHint");
     }
 
+    const hasMyMatches = rounds.some(
+      r => r.slots?.some(s => s.isMyMatch) || r.robinMatches?.some(m => m.isMyMatch)
+    );
+
     return {
       podium,
       canReorder,
       reorderMode: this.reorderMode,
       reorderHint,
       advanceCtx,
-      showToolbar: Boolean(canReorder || advanceCtx),
+      hasMyMatches,
+      bracketZoom: this.bracketZoom,
+      zoomPercent: Math.round((this.bracketZoom || 1) * 100),
+      showToolbar: Boolean(hasMyMatches || canReorder || advanceCtx),
       rounds
     };
   }
@@ -787,15 +859,37 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       });
     }
 
-    // 5. 对阵表树连线绘制与尺寸监听
+    // 5. 对阵表空间画布（滚轮缩放、左键平移、首次/新轮相机锚底、连线绘制）
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
+    this._panCleanup?.();
+    this._panCleanup = null;
+
     if (this.viewMode === "bracket") {
+      const viewport = root.querySelector(".arena-bracket-viewport");
       const tree = root.querySelector(".arena-bracket-tree");
-      if (tree) {
-        requestAnimationFrame(() => this._drawBracketConnectors());
+      const arena = ArenaManager.getArena(this.selectedArenaId);
+      if (viewport) {
+        this._bindBracketSpaceControls(viewport);
+      }
+      if (tree && arena) {
+        const cameraKey = `${this.selectedArenaId}:${arena.rounds?.length || 0}:${arena.status === "finished" ? "fin" : "act"}`;
+        const needsInitialFrame = this._bracketCameraKey !== cameraKey;
+        this._applyBracketTransform();
+        requestAnimationFrame(() => {
+          if (needsInitialFrame) {
+            this._bracketCameraKey = cameraKey;
+            this._frameInitialCamera({ fitAll: false, smooth: false });
+          } else {
+            this._applyBracketTransform();
+          }
+          this._drawBracketConnectors();
+        });
         if (typeof ResizeObserver === "function") {
-          this._resizeObserver = new ResizeObserver(() => this._drawBracketConnectors());
+          this._resizeObserver = new ResizeObserver(() => {
+            this._applyBracketTransform();
+            this._drawBracketConnectors();
+          });
           this._resizeObserver.observe(tree);
         }
       }
@@ -803,7 +897,233 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   /**
-   * 依据 DOM 实际布局坐标动态绘制相邻按序晋级轮次之间的 SVG 折线连接。
+   * 绑定对阵表二维空间控制：滚轮以光标为锚点平滑缩放，左键拖拽任意位置自由平移画布。
+   * @param {HTMLElement} viewport
+   */
+  _bindBracketSpaceControls(viewport) {
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    let suppressClickUntil = 0;
+
+    const onMouseDown = (event) => {
+      if (event.button !== 0) return;
+      if (event.target.closest("button, input, select, textarea, a, label, .arena-canvas-hud")) return;
+      dragging = true;
+      moved = false;
+      startX = event.clientX;
+      startY = event.clientY;
+      startPanX = this.bracketPan.x;
+      startPanY = this.bracketPan.y;
+    };
+
+    const onMouseMove = (event) => {
+      if (!dragging) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 5) {
+        moved = true;
+        viewport.classList.add("is-panning");
+      }
+      if (moved) {
+        event.preventDefault();
+        this.bracketPan.x = startPanX + dx;
+        this.bracketPan.y = startPanY + dy;
+        this._applyBracketTransform();
+      }
+    };
+
+    const onMouseUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      viewport.classList.remove("is-panning");
+      if (moved) {
+        suppressClickUntil = Date.now() + 100;
+      }
+    };
+
+    const onClickCapture = (event) => {
+      if (Date.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onWheel = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const prevZoom = this.bracketZoom || 1;
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextZoom = Math.min(1.8, Math.max(0.35, Number((prevZoom * factor).toFixed(4))));
+      if (nextZoom === prevZoom) return;
+
+      const vpRect = viewport.getBoundingClientRect();
+      const mx = event.clientX - vpRect.left;
+      const my = event.clientY - vpRect.top;
+      const wx = (mx - this.bracketPan.x) / prevZoom;
+      const wy = (my - this.bracketPan.y) / prevZoom;
+
+      this.bracketZoom = nextZoom;
+      this.bracketPan.x = mx - wx * nextZoom;
+      this.bracketPan.y = my - wy * nextZoom;
+      this._applyBracketTransform();
+    };
+
+    viewport.addEventListener("mousedown", onMouseDown);
+    viewport.addEventListener("click", onClickCapture, true);
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+
+    this._panCleanup = () => {
+      viewport.classList.remove("is-panning");
+      viewport.removeEventListener("mousedown", onMouseDown);
+      viewport.removeEventListener("click", onClickCapture, true);
+      viewport.removeEventListener("wheel", onWheel);
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+    };
+  }
+
+  /**
+   * 仅更新变换矩阵与缩放读数，避免平移和滚轮缩放期间触发布局重排。
+   */
+  _applyBracketTransform() {
+    const root = this.element;
+    const canvas = root?.querySelector(".arena-bracket-canvas");
+    if (!canvas) return;
+    canvas.style.transform = `translate3d(${this.bracketPan.x.toFixed(1)}px, ${this.bracketPan.y.toFixed(1)}px, 0) scale(${this.bracketZoom})`;
+    const readout = root.querySelector(".arena-zoom-readout");
+    if (readout) {
+      readout.textContent = `${Math.round((this.bracketZoom || 1) * 100)}%`;
+    }
+  }
+
+  /**
+   * 计算画布内任意节点相对于 .arena-bracket-canvas 左上角的未缩放局部布局坐标。
+   * 优先沿 offsetParent 累加 offsetLeft/offsetTop，不依赖当前 CSS transform 或过渡动画中途插值；
+   * 仅当节点不在 offsetParent 链上时才回退至实际已渲染矩形换算。
+   */
+  _getElementLayoutBoundsInCanvas(canvas, el) {
+    if (!canvas || !el) return { left: 0, top: 0, width: 0, height: 0 };
+    let left = 0;
+    let top = 0;
+    let cur = el;
+    let guard = 0;
+    while (cur && cur !== canvas && guard < 32) {
+      left += (cur.offsetLeft || 0) + (cur !== el ? (cur.clientLeft || 0) : 0);
+      top += (cur.offsetTop || 0) + (cur !== el ? (cur.clientTop || 0) : 0);
+      cur = cur.offsetParent;
+      guard += 1;
+    }
+    if (cur === canvas) {
+      return {
+        left,
+        top,
+        width: el.offsetWidth || 0,
+        height: el.offsetHeight || 0
+      };
+    }
+
+    // 兜底：当 offsetParent 链在测试环境或隐藏态断裂时，使用真实渲染矩形及当前 canvas 实际缩放换算
+    const canvasRect = canvas.getBoundingClientRect?.() || { left: 0, top: 0, width: 0 };
+    const elRect = el.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
+    const renderedScale = canvas.offsetWidth > 0 && canvasRect.width > 0
+      ? canvasRect.width / canvas.offsetWidth
+      : (this.bracketZoom || 1);
+    return {
+      left: (elRect.left - canvasRect.left) / renderedScale,
+      top: (elRect.top - canvasRect.top) / renderedScale,
+      width: elRect.width / renderedScale,
+      height: elRect.height / renderedScale
+    };
+  }
+
+  /**
+   * 自动计算初始视角或适屏视角：默认将当前最新轮次置于画布中央，清晰呈现上下晋级脉络。
+   */
+  _frameInitialCamera({ fitAll = false, smooth = false } = {}) {
+    const root = this.element;
+    const viewport = root?.querySelector(".arena-bracket-viewport");
+    const canvas = root?.querySelector(".arena-bracket-canvas");
+    const tree = root?.querySelector(".arena-bracket-tree");
+    if (!viewport || !canvas || !tree) return;
+
+    const vpW = viewport.clientWidth;
+    const vpH = viewport.clientHeight;
+    const treeW = tree.offsetWidth;
+    const treeH = tree.offsetHeight;
+    if (vpW <= 0 || vpH <= 0 || treeW <= 0 || treeH <= 0) return;
+
+    let zoom;
+    let panX;
+    let panY;
+
+    if (fitAll) {
+      const fitW = (vpW - 72) / treeW;
+      const fitH = (vpH - 56) / treeH;
+      zoom = Math.min(1.05, Math.max(0.35, Math.min(fitW, fitH)));
+      panX = (vpW - treeW * zoom) * 0.5;
+      panY = Math.max(20, (vpH - treeH * zoom) * 0.5);
+    } else {
+      const rounds = Array.from(tree.querySelectorAll(".arena-round-row"));
+      const currentRoundEl = rounds[rounds.length - 1] || null;
+      const podiumEl = tree.querySelector(".arena-podium-banner");
+      const focusEl = podiumEl || currentRoundEl || tree;
+
+      const focusW = Math.max(currentRoundEl?.offsetWidth || treeW, 560);
+      const fitFocusW = (vpW - 88) / focusW;
+      zoom = Math.min(1, Math.max(0.62, fitFocusW));
+
+      const focusBounds = this._getElementLayoutBoundsInCanvas(canvas, focusEl);
+      const worldCenterX = focusBounds.left + focusBounds.width * 0.5;
+      const worldCenterY = focusBounds.top + focusBounds.height * 0.5;
+
+      // 当前轮放置在画布中央偏微下（预留上方问鼎徽记视野）
+      const targetScreenY = rounds.length <= 1 ? vpH * 0.54 : vpH * 0.48;
+      panX = vpW * 0.5 - worldCenterX * zoom;
+      panY = targetScreenY - worldCenterY * zoom;
+    }
+
+    if (smooth) {
+      canvas.classList.add("is-smooth-camera");
+      setTimeout(() => canvas.classList.remove("is-smooth-camera"), 280);
+    }
+    this.bracketZoom = Number(zoom.toFixed(4));
+    this.bracketPan = { x: panX, y: panY };
+    this._applyBracketTransform();
+  }
+
+  _zoomBracketAroundCenter(nextZoom, smooth = true) {
+    const root = this.element;
+    const viewport = root?.querySelector(".arena-bracket-viewport");
+    const canvas = root?.querySelector(".arena-bracket-canvas");
+    if (!viewport || !canvas) return;
+
+    const clamped = Math.min(1.8, Math.max(0.35, Number(nextZoom.toFixed(4))));
+    const prevZoom = this.bracketZoom || 1;
+    const cx = viewport.clientWidth * 0.5;
+    const cy = viewport.clientHeight * 0.5;
+    const wx = (cx - this.bracketPan.x) / prevZoom;
+    const wy = (cy - this.bracketPan.y) / prevZoom;
+
+    if (smooth) {
+      canvas.classList.add("is-smooth-camera");
+      setTimeout(() => canvas.classList.remove("is-smooth-camera"), 240);
+    }
+    this.bracketZoom = clamped;
+    this.bracketPan = {
+      x: cx - wx * clamped,
+      y: cy - wy * clamped
+    };
+    this._applyBracketTransform();
+  }
+
+  /**
+   * 依据 DOM 实际布局坐标动态绘制相邻按序晋级轮次之间的垂直（自下而上）SVG 折线连接（适配画布缩放）。
    */
   _drawBracketConnectors() {
     const root = this.element;
@@ -811,30 +1131,59 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const arena = ArenaManager.getArena(this.selectedArenaId);
     if (!arena?.rounds?.length) return;
 
+    const canvas = root.querySelector(".arena-bracket-canvas");
     const svgNS = "http://www.w3.org/2000/svg";
-    root.querySelectorAll(".arena-connector-col[data-from-round][data-to-round]").forEach(col => {
-      const svg = col.querySelector(".arena-connector-svg");
+    root.querySelectorAll(".arena-connector-band[data-from-round][data-to-round]").forEach(band => {
+      const svg = band.querySelector(".arena-connector-svg");
       if (!svg) return;
-      const fromIdx = Number(col.dataset.fromRound);
-      const toIdx = Number(col.dataset.toRound);
+      const fromIdx = Number(band.dataset.fromRound);
+      const toIdx = Number(band.dataset.toRound);
       const fromRound = arena.rounds[fromIdx];
       const toRound = arena.rounds[toIdx];
       if (!fromRound || !toRound) return;
 
-      const colRect = col.getBoundingClientRect();
-      if (colRect.width <= 0 || colRect.height <= 0) return;
+      const bandBounds = this._getElementLayoutBoundsInCanvas(canvas, band);
+      const w = bandBounds.width;
+      const h = bandBounds.height;
+      if (w <= 0 || h <= 0) return;
 
-      const w = colRect.width;
-      const h = colRect.height;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
       svg.replaceChildren();
 
-      const addPath = (y1, y2, decided) => {
-        const midX = w * 0.5;
+      const pendingNodes = [];
+      const decidedNodes = [];
+
+      const queuePath = (x1, x2, decided) => {
+        const cpY1 = h * 0.52;
+        const cpY2 = h * 0.48;
+        const d = `M ${x1.toFixed(1)} ${h.toFixed(1)} C ${x1.toFixed(1)} ${cpY1.toFixed(1)}, ${x2.toFixed(1)} ${cpY2.toFixed(1)}, ${x2.toFixed(1)} 0`;
+
+        const bucket = decided ? decidedNodes : pendingNodes;
+        if (decided) {
+          const glow = document.createElementNS(svgNS, "path");
+          glow.setAttribute("d", d);
+          glow.setAttribute("class", "arena-connector-glow");
+          bucket.push(glow);
+        }
+
         const path = document.createElementNS(svgNS, "path");
-        path.setAttribute("d", `M 0 ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${w.toFixed(1)}`);
+        path.setAttribute("d", d);
         path.setAttribute("class", `arena-connector-path ${decided ? "is-decided" : "is-pending"}`);
-        svg.append(path);
+        bucket.push(path);
+
+        const dotStart = document.createElementNS(svgNS, "circle");
+        dotStart.setAttribute("cx", x1.toFixed(1));
+        dotStart.setAttribute("cy", (h - 2.5).toFixed(1));
+        dotStart.setAttribute("r", decided ? "3.2" : "2.4");
+        dotStart.setAttribute("class", `arena-connector-dot ${decided ? "is-decided" : "is-pending"}`);
+
+        const dotEnd = document.createElementNS(svgNS, "circle");
+        dotEnd.setAttribute("cx", x2.toFixed(1));
+        dotEnd.setAttribute("cy", "2.5");
+        dotEnd.setAttribute("r", decided ? "3.2" : "2.4");
+        dotEnd.setAttribute("class", `arena-connector-dot ${decided ? "is-decided" : "is-pending"}`);
+
+        bucket.push(dotStart, dotEnd);
       };
 
       const isSourceDecided = (srcIdx) => {
@@ -843,9 +1192,9 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         return srcNode.type === "bye" ? Boolean(srcNode.contestantId) : Boolean(srcNode.winnerId);
       };
 
-      const centerYRelative = (el) => {
-        const r = el.getBoundingClientRect();
-        return (r.top + r.height * 0.5) - colRect.top;
+      const centerXRelative = (el, ratio = 0.5) => {
+        const bounds = this._getElementLayoutBoundsInCanvas(canvas, el);
+        return (bounds.left + bounds.width * ratio) - bandBounds.left;
       };
 
       for (const node of toRound.nodes || []) {
@@ -859,23 +1208,25 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
             `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${node.sourceNodeIndex}"]`
           );
           if (srcEl) {
-            addPath(centerYRelative(srcEl), centerYRelative(dstEl), isSourceDecided(node.sourceNodeIndex));
+            queuePath(
+              centerXRelative(srcEl, 0.5),
+              centerXRelative(dstEl, 0.5),
+              isSourceDecided(node.sourceNodeIndex)
+            );
           }
         } else if (node.type === "match" && Array.isArray(node.sourceNodeIndices)) {
           const [srcAIdx, srcBIdx] = node.sourceNodeIndices;
-          const fighterAEl = dstEl.querySelector(".arena-match-fighter.is-side-a");
-          const fighterBEl = dstEl.querySelector(".arena-match-fighter.is-side-b");
-          const dstRect = dstEl.getBoundingClientRect();
 
           if (Number.isInteger(srcAIdx)) {
             const srcAEl = root.querySelector(
               `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${srcAIdx}"]`
             );
             if (srcAEl) {
-              const targetY = fighterAEl
-                ? centerYRelative(fighterAEl)
-                : (dstRect.top + dstRect.height * 0.35) - colRect.top;
-              addPath(centerYRelative(srcAEl), targetY, isSourceDecided(srcAIdx));
+              queuePath(
+                centerXRelative(srcAEl, 0.5),
+                centerXRelative(dstEl, 0.36),
+                isSourceDecided(srcAIdx)
+              );
             }
           }
           if (Number.isInteger(srcBIdx)) {
@@ -883,14 +1234,19 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
               `.arena-bracket-slot[data-round-index="${fromIdx}"][data-slot-index="${srcBIdx}"]`
             );
             if (srcBEl) {
-              const targetY = fighterBEl
-                ? centerYRelative(fighterBEl)
-                : (dstRect.top + dstRect.height * 0.65) - colRect.top;
-              addPath(centerYRelative(srcBEl), targetY, isSourceDecided(srcBIdx));
+              queuePath(
+                centerXRelative(srcBEl, 0.5),
+                centerXRelative(dstEl, 0.64),
+                isSourceDecided(srcBIdx)
+              );
             }
           }
         }
       }
+
+      // 先绘待决细虚线，再绘已决鎏金贝塞尔丝线与锚点
+      for (const node of pendingNodes) svg.append(node);
+      for (const node of decidedNodes) svg.append(node);
     });
   }
 
@@ -954,6 +1310,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.selectedDrawingRoundIdx = null;
     this.reorderMode = false;
     this.pendingSwap = null;
+    this._bracketCameraKey = null;
     this._lastKnownStatus = null;
     await this.render({ force: false });
   }
@@ -961,6 +1318,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
   async _onSwitchView(_event, target) {
     const view = target.dataset.view;
     if (!view || !this.selectedArenaId) return;
+    if (view === "draft" && !game.user?.isGM) return;
     this.viewMode = view;
     if (view !== "bracket") {
       this.reorderMode = false;
@@ -1043,13 +1401,26 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const arenaId = target.dataset.arenaId;
     const arena = ArenaManager.getArena(arenaId);
     if (!arena) return;
+    const isGM = Boolean(game.user?.isGM);
+    const hasRounds = (arena.rounds?.length || 0) > 0;
+
+    if (!isGM && arena.status === "draft" && !hasRounds) {
+      ui.notifications.info(loc("XJZL.Arena.Lobby.PlayerDraftLockedHint"));
+      return;
+    }
+
     this.selectedArenaId = arenaId;
     this.reorderMode = false;
     this.pendingSwap = null;
+    this._bracketCameraKey = null;
     this._lastKnownStatus = arena.status;
-    if (arena.status === "draft") this.viewMode = "draft";
-    else if (arena.status === "drawing") this.viewMode = "drawing";
-    else this.viewMode = "bracket";
+    if (arena.status === "draft") {
+      this.viewMode = isGM ? "draft" : "bracket";
+    } else if (arena.status === "drawing") {
+      this.viewMode = "drawing";
+    } else {
+      this.viewMode = "bracket";
+    }
     await this.render({ force: false });
   }
 
@@ -1618,5 +1989,65 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       expectedRoundId: targetRoundId,
       manualRanking: result
     });
+  }
+
+  _onZoomInBracket() {
+    this._zoomBracketAroundCenter((this.bracketZoom || 1) * 1.2);
+  }
+
+  _onZoomOutBracket() {
+    this._zoomBracketAroundCenter((this.bracketZoom || 1) / 1.2);
+  }
+
+  _onResetBracketZoom() {
+    this._zoomBracketAroundCenter(1);
+  }
+
+  _onFitBracketView() {
+    this._frameInitialCamera({ fitAll: true, smooth: true });
+  }
+
+  _onLocateMyMatch() {
+    const root = this.element;
+    const viewport = root?.querySelector(".arena-bracket-viewport");
+    const canvas = root?.querySelector(".arena-bracket-canvas");
+    if (!viewport || !canvas) return;
+
+    const matches = Array.from(viewport.querySelectorAll(".arena-bracket-slot.is-my-match"));
+    if (matches.length === 0) return;
+
+    // 优先定位最新轮次与未决胜的自身场次，多场时循环切换
+    const ordered = matches.slice().sort((a, b) => {
+      const aDecided = a.classList.contains("is-decided") ? 1 : 0;
+      const bDecided = b.classList.contains("is-decided") ? 1 : 0;
+      if (aDecided !== bDecided) return aDecided - bDecided;
+      const roundA = Number(a.closest(".arena-round-row")?.dataset.roundIndex ?? 0);
+      const roundB = Number(b.closest(".arena-round-row")?.dataset.roundIndex ?? 0);
+      return roundB - roundA;
+    });
+
+    const targetEl = ordered[this._locateCycleIdx % ordered.length];
+    this._locateCycleIdx += 1;
+
+    const prevZoom = this.bracketZoom || 1;
+    const nextZoom = Math.max(prevZoom, 0.95);
+    const bounds = this._getElementLayoutBoundsInCanvas(canvas, targetEl);
+    const worldX = bounds.left + bounds.width * 0.5;
+    const worldY = bounds.top + bounds.height * 0.5;
+
+    canvas.classList.add("is-smooth-camera");
+    setTimeout(() => canvas.classList.remove("is-smooth-camera"), 320);
+
+    this.bracketZoom = nextZoom;
+    this.bracketPan = {
+      x: viewport.clientWidth * 0.5 - worldX * nextZoom,
+      y: viewport.clientHeight * 0.5 - worldY * nextZoom
+    };
+    this._applyBracketTransform();
+
+    matches.forEach(el => el.classList.remove("is-locate-pulse"));
+    void targetEl.offsetWidth;
+    targetEl.classList.add("is-locate-pulse");
+    setTimeout(() => targetEl.classList.remove("is-locate-pulse"), 1800);
   }
 }

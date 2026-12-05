@@ -85,9 +85,10 @@ globalThis.ChatMessage = {
   }
 };
 
+const playerUser1 = { id: "player1", isGM: false, isSelf: false };
 const gmUser1 = { id: "gm1", isGM: true, isSelf: true };
 const gmUser2 = { id: "gm2", isGM: true, isSelf: false };
-const usersList = [gmUser1, gmUser2];
+const usersList = [gmUser1, gmUser2, playerUser1];
 usersList.activeGM = gmUser1;
 usersList.get = (id) => usersList.find(u => u.id === id) || null;
 usersList.some = (fn) => Array.prototype.some.call(usersList, fn);
@@ -112,6 +113,10 @@ function makeMockActor(id, name) {
 globalThis.fromUuid = async (uuid) => actorDocs.get(uuid) || null;
 globalThis.fromUuidSync = (uuid) => actorDocs.get(uuid) || null;
 
+let enableArenaAnimationsClient = true;
+const appendedOverlays = [];
+const registeredSettings = new Map();
+
 globalThis.game = {
   user: gmUser1,
   users: usersList,
@@ -120,9 +125,17 @@ globalThis.game = {
     format: (k, data) => `${k}:${JSON.stringify(data || {})}`
   },
   settings: {
-    register: () => {},
-    get: (_ns, _key) => storedArenas,
-    set: async (_ns, _key, val) => {
+    settings: new Map([["xjzl-system.enableArenaAnimations", {}]]),
+    register: (ns, key, cfg) => {
+      registeredSettings.set(`${ns}.${key}`, cfg);
+    },
+    get: (_ns, key) => (key === "enableArenaAnimations" ? enableArenaAnimationsClient : storedArenas),
+    set: async (_ns, key, val) => {
+      if (key === "enableArenaAnimations") {
+        enableArenaAnimationsClient = Boolean(val);
+        registeredSettings.get("xjzl-system.enableArenaAnimations")?.onChange?.(enableArenaAnimationsClient);
+        return;
+      }
       storedArenas = structuredClone(val);
     }
   }
@@ -130,6 +143,7 @@ globalThis.game = {
 
 globalThis.ui = {
   notifications: {
+    info: (msg) => uiWarnings.push(String(msg)),
     warn: (msg) => uiWarnings.push(String(msg)),
     error: (msg) => uiWarnings.push(String(msg))
   }
@@ -141,13 +155,18 @@ globalThis.document = {
     className: "",
     textContent: "",
     innerHTML: "",
+    style: {},
     dataset: {},
     classList: { add() {}, remove() {} },
     addEventListener() {},
     append() {},
     remove() {}
   }),
-  body: { append() {} }
+  body: {
+    append(node) {
+      appendedOverlays.push(node);
+    }
+  }
 };
 
 globalThis.socketlib = {
@@ -168,8 +187,10 @@ const { setupSocket } = await import("../module/socket.mjs");
 setupSocket();
 
 const { ArenaManager } = await import("../module/managers/arena-manager.mjs");
-const { stopAllArenaFx } = await import("../module/managers/arena-fx-manager.mjs");
+const { queueArenaFx, registerArenaFxSetting, stopAllArenaFx } = await import("../module/managers/arena-fx-manager.mjs");
 const { XJZLArenaApp } = await import("../module/applications/arena-app.mjs");
+
+registerArenaFxSetting();
 
 function resetState() {
   idCounter = 0;
@@ -178,6 +199,9 @@ function resetState() {
   renderedChatCards.length = 0;
   socketBroadcasts.length = 0;
   uiWarnings.length = 0;
+  appendedOverlays.length = 0;
+  enableArenaAnimationsClient = true;
+  game.user = gmUser1;
   actorDocs.clear();
   dialogWaitImpl = async () => null;
   renderTemplateImpl = async (_tpl, data) => {
@@ -753,4 +777,354 @@ test("管理器事务：6人循环赛真实并列触发2人加赛后落幕，断
   assert.equal(finalRes.podium.championId, b);
   assert.equal(finalRes.podium.runnerUpId, a);
   assert.deepEqual(new Set(finalRes.podium.thirdPlaceIds), new Set([c, d]));
+});
+
+test("客户端动画开关：关闭 enableArenaAnimations 仅屏蔽本机浮层演出，不阻断他人广播与战报", async () => {
+  resetState();
+  enableArenaAnimationsClient = false;
+
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "闭演测试",
+    settings: { broadcastDraw: true, broadcastMatchResult: true, playAnimations: true }
+  }, gmUser1.id);
+
+  const pActor = makeMockActor("p_hero", "少侠");
+  pActor.testUserPermission = (u, lvl) => u.id === playerUser1.id && lvl <= CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+  const npcActor = makeMockActor("npc_opp", "秘境高手");
+  npcActor.system = { info: { title: "隐士", sect: "shaolin" }, cultivation: { realmLevel: 5 } };
+
+  const c1 = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: pActor.uuid }, gmUser1.id);
+  const c2 = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: npcActor.uuid }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("toggleContestantHideDetails", { arenaId, contestantId: c2.contestantId, hideDetails: true }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("startDrawing", { arenaId }, gmUser1.id);
+
+  await ArenaManager.executeActionAsGM("playerDraw", { arenaId, drawerId: c1.contestantId }, playerUser1.id);
+
+  // 关闭个人动画后，本机不得创建浮层
+  assert.equal(appendedOverlays.length, 0);
+
+  // 但活动 GM 仍必须广播 arenaPlayFx 给全员（供开启的客户端观看），且 reelCandidates 不得泄露隐藏门派/境界
+  const fxCall = socketBroadcasts.find(b => b.name === "arenaPlayFx");
+  assert.ok(fxCall);
+  assert.ok(Array.isArray(fxCall.payload.reelCandidates));
+  assert.equal(fxCall.payload.reelCandidates.length, 1);
+  assert.equal(fxCall.payload.reelCandidates[0].name, "秘境高手");
+  assert.equal("sect" in fxCall.payload.reelCandidates[0], false);
+  assert.equal("realmLabel" in fxCall.payload.reelCandidates[0], false);
+
+  // 重新开启后可正常播放；运行中关闭应立即清理
+  enableArenaAnimationsClient = true;
+  queueArenaFx({
+    eventId: "manual_fx_1",
+    kind: "batch_complete",
+    arenaName: "闭演测试",
+    roundLabel: "第 1 轮"
+  });
+  assert.equal(appendedOverlays.length, 1);
+  await game.settings.set("xjzl-system", "enableArenaAnimations", false);
+
+  await ArenaManager.chatRevealChain;
+  assert.equal(createdChatCards.length, 1);
+});
+
+test("对阵表自身高亮：仅非 GM 玩家标记所属场次与缩放选项，GM 保持全局视图无冗余高亮", async () => {
+  resetState();
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "高亮测试",
+    settings: { broadcastDraw: false, broadcastMatchResult: false, playAnimations: false }
+  }, gmUser1.id);
+
+  const a1 = makeMockActor("u1", "玩家甲");
+  a1.testUserPermission = (u, lvl) => u.id === playerUser1.id && lvl <= CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+  const a2 = makeMockActor("u2", "江湖乙");
+  const a3 = makeMockActor("u3", "江湖丙");
+  const a4 = makeMockActor("u4", "江湖丁");
+
+  for (const actor of [a1, a2, a3, a4]) {
+    await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: actor.uuid }, gmUser1.id);
+  }
+  await ArenaManager.executeActionAsGM("startDrawing", { arenaId }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("gmBatchDraw", { arenaId }, gmUser1.id);
+
+  const arena = ArenaManager.getArena(arenaId);
+  const app = new XJZLArenaApp();
+
+  // GM 视角不标红/蓝个人场次，并输出缩放读数
+  game.user = gmUser1;
+  const gmCtx = app._prepareBracketContext(arena, true);
+  assert.equal(gmCtx.hasMyMatches, false);
+  assert.equal(gmCtx.showToolbar, true);
+  assert.equal(gmCtx.bracketZoom, 1);
+  assert.equal(gmCtx.zoomPercent, 100);
+
+  // 玩家视角准确命中玩家甲所在的那 1 场
+  game.user = playerUser1;
+  const playerCtx = app._prepareBracketContext(arena, false);
+  assert.equal(playerCtx.hasMyMatches, true);
+  assert.equal(playerCtx.showToolbar, true);
+  const mySlots = playerCtx.rounds[0].slots.filter(s => s.isMyMatch);
+  assert.equal(mySlots.length, 1);
+});
+
+test("权限隔离：非 GM 玩家不可进入筹备界面，首轮筹备中在大厅拦截、重抽筹备中退回对阵表", async () => {
+  resetState();
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "筹备隔离测试",
+    settings: { broadcastDraw: false, broadcastMatchResult: false, playAnimations: false }
+  }, gmUser1.id);
+
+  const a1 = makeMockActor("p1", "甲");
+  const a2 = makeMockActor("p2", "乙");
+  await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: a1.uuid }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: a2.uuid }, gmUser1.id);
+
+  // 1. 首轮筹备期：玩家在大厅看到 canEnter=false，尝试进入被拦截且保持在 lobby
+  game.user = playerUser1;
+  const playerApp = new XJZLArenaApp();
+  playerApp.render = async () => playerApp;
+  const lobbyCtx = await playerApp._prepareContext();
+  assert.equal(lobbyCtx.arenas[0].canEnter, false);
+  assert.equal(lobbyCtx.quickArena, null);
+
+  await playerApp._onEnterArena(null, { dataset: { arenaId } });
+  assert.equal(playerApp.viewMode, "lobby");
+  assert.equal(playerApp.selectedArenaId, null);
+
+  // 即使外部误置为 draft，_prepareContext 也必须重定向回 lobby 且不生成 draftCtx
+  playerApp.selectedArenaId = arenaId;
+  playerApp.viewMode = "draft";
+  const redirectedCtx = await playerApp._prepareContext();
+  assert.equal(redirectedCtx.isLobby, true);
+  assert.equal(redirectedCtx.isDraft, false);
+  assert.equal(redirectedCtx.draftCtx, null);
+
+  // 2. 开启抽签后可进入，完赛并进入第 2 轮重抽筹备时，玩家仍不可看 draft，自动保持在 bracket
+  game.user = gmUser1;
+  await ArenaManager.executeActionAsGM("startDrawing", { arenaId }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("gmBatchDraw", { arenaId }, gmUser1.id);
+  const arenaAfterDraw = ArenaManager.getArena(arenaId);
+  await ArenaManager.executeActionAsGM("setMatchWinner", {
+    arenaId,
+    roundId: arenaAfterDraw.rounds[0].id,
+    matchId: arenaAfterDraw.rounds[0].nodes[0].id,
+    winnerId: arenaAfterDraw.rounds[0].nodes[0].contestantAId
+  }, gmUser1.id);
+
+  // 加一人后重开测试：用 4 人产生第 2 轮重抽
+  const { arenaId: arena4Id } = await ArenaManager.executeActionAsGM("createArena", { name: "重抽隔离" }, gmUser1.id);
+  for (let i = 1; i <= 4; i++) {
+    const actor = makeMockActor(`r${i}`, `侠${i}`);
+    await ArenaManager.executeActionAsGM("addContestant", { arenaId: arena4Id, actorUuid: actor.uuid }, gmUser1.id);
+  }
+  await ArenaManager.executeActionAsGM("startDrawing", { arenaId: arena4Id }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("gmBatchDraw", { arenaId: arena4Id }, gmUser1.id);
+  const a4 = ArenaManager.getArena(arena4Id);
+  for (const node of a4.rounds[0].nodes) {
+    await ArenaManager.executeActionAsGM("setMatchWinner", {
+      arenaId: arena4Id,
+      roundId: a4.rounds[0].id,
+      matchId: node.id,
+      winnerId: node.contestantAId
+    }, gmUser1.id);
+  }
+  await ArenaManager.executeActionAsGM("startRedrawDraft", { arenaId: arena4Id }, gmUser1.id);
+
+  game.user = playerUser1;
+  playerApp.selectedArenaId = arena4Id;
+  playerApp.viewMode = "draft";
+  const redrawPlayerCtx = await playerApp._prepareContext();
+  assert.equal(redrawPlayerCtx.isBracket, true);
+  assert.equal(redrawPlayerCtx.activeArena.canViewDraft, false);
+  assert.equal(redrawPlayerCtx.draftCtx, null);
+});
+
+test("抽签演出防剧透与经典长尾滚轮：首帧错开目标、末段留缓冲位、揭晓面与战印默认隐藏", async () => {
+  resetState();
+  const fs = await import("node:fs");
+  const css = fs.readFileSync(new URL("../styles/components/_arena-fx.css", import.meta.url), "utf8");
+
+  // 确认揭晓面与战印在默认状态下均显式 display: none，且仅在 .is-revealed 后显示
+  assert.match(css, /\.xjzl-arena-fx-overlay\s+\.xjzl-arena-fx-reveal-face\s*\{[^}]*display:\s*none\b/);
+  assert.match(css, /\.xjzl-arena-fx-overlay\.is-revealed\s+\.xjzl-arena-fx-reveal-face\s*\{[^}]*display:\s*flex\b/);
+  assert.match(css, /\.xjzl-arena-fx-overlay\s+\.xjzl-arena-fx-clash\s*\{[^}]*display:\s*none\b/);
+  assert.match(css, /\.xjzl-arena-fx-overlay\.is-revealed\s+\.xjzl-arena-fx-clash\s*\{[^}]*display:\s*flex\b/);
+
+  const prevCreate = document.createElement;
+  const createdNodes = [];
+  document.createElement = (tag) => {
+    const classes = new Set();
+    const node = {
+      tag,
+      _className: "",
+      get className() {
+        return [...classes].join(" ");
+      },
+      set className(val) {
+        classes.clear();
+        for (const c of String(val || "").split(/\s+/).filter(Boolean)) classes.add(c);
+        this._className = [...classes].join(" ");
+      },
+      textContent: "",
+      innerHTML: "",
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        add: (...args) => args.forEach(a => classes.add(a)),
+        remove: (...args) => args.forEach(a => classes.delete(a)),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute(k, v) {
+        this[k] = v;
+      },
+      addEventListener() {},
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      remove() {}
+    };
+    createdNodes.push(node);
+    return node;
+  };
+
+  try {
+    queueArenaFx({
+      eventId: "no_spoiler_fx_1",
+      kind: "pair",
+      arenaName: "防剧透测试",
+      roundLabel: "第 1 轮",
+      drawer: { id: "c1", name: "程遗青", img: "a.png" },
+      opponent: { id: "c2", name: "刘克猎", img: "b.png" },
+      reelCandidates: [
+        { id: "c2", name: "刘克猎", img: "b.png" },
+        { id: "c3", name: "楚静尘", img: "c.png" },
+        { id: "c4", name: "沐昂", img: "d.png" }
+      ]
+    });
+
+    assert.equal(appendedOverlays.length, 1);
+    const overlay = appendedOverlays[0];
+    assert.equal(overlay.classList.contains("is-revealed"), false);
+    assert.equal(overlay.classList.contains("is-locking"), false);
+
+    // 验证中央已替换为玄机演武星盘，而非旧版竹筒
+    const astrolabe = createdNodes.find(n => n.classList.contains("xjzl-arena-fx-astrolabe"));
+    assert.ok(astrolabe, "中央应渲染玄机演武星盘徽记");
+
+    const track = createdNodes.find(n => n.classList.contains("xjzl-arena-fx-reel-track"));
+    assert.ok(track, "应构建悬念轮盘轨道");
+    assert.ok(track.children.length >= 34, "轮盘序列应包含足够多候选人与尾部缓冲格以支撑长尾减速");
+    assert.equal(track.children[0].classList.contains("is-target"), false, "轮盘起转首格不得停留在最终对手上");
+    assert.equal(track.children[track.children.length - 2].classList.contains("is-target"), true, "最终目标应位于近失项之后并保有下缘缓冲格");
+    assert.equal(track.children[track.children.length - 3].classList.contains("is-target"), false, "近失前格应为非目标对手以制造悬念");
+
+    const revealFaces = createdNodes.filter(n => n.classList.contains("xjzl-arena-fx-reveal-face"));
+    assert.equal(revealFaces.length, 1, "揭晓卡面必须仅由单一 .xjzl-arena-fx-reveal-face 统一承接");
+  } finally {
+    stopAllArenaFx();
+    document.createElement = prevCreate;
+  }
+
+  // 验证随机变速慢速段：进入慢速后可分别再滑过 0/1/2/3 人，全程单调递增且停在目标格
+  const { createReelMotionProfile, evaluateReelPosition, ARENA_FX_TIMING } = await import("../module/managers/arena-fx-manager.mjs");
+  const prevEndPositions = [];
+  for (const extra of [0, 1, 2, 3]) {
+    const profile = createReelMotionProfile(34, extra);
+    assert.equal(profile.extraSlow, extra);
+    assert.ok(profile.revealAt < ARENA_FX_TIMING.SINGLE_SUSPENSE_MS, `慢速挡位 ${extra} 必须在聊天下发前完成揭晓`);
+
+    const pStart = evaluateReelPosition(0, profile);
+    const pFastEnd = evaluateReelPosition(profile.tFast, profile);
+    const pMidSlow = evaluateReelPosition(profile.tFast + profile.tSlow * 0.5, profile);
+    const pStop = evaluateReelPosition(profile.spinDuration, profile);
+
+    assert.equal(pStart, 0);
+    assert.equal(pStop, 34);
+    assert.ok(pFastEnd < pMidSlow && pMidSlow < pStop, "进入慢速区后须持续向前爬行不可倒流或停滞");
+
+    const remainingInSlow = 34 - pFastEnd;
+    prevEndPositions.push(remainingInSlow);
+  }
+  assert.ok(prevEndPositions[0] < 1.5, "0 挡应接近立即刹停");
+  assert.ok(prevEndPositions[1] > 2 && prevEndPositions[1] < 2.6, "1 挡进入慢速后应再多走过约 1 人");
+  assert.ok(prevEndPositions[2] > 3 && prevEndPositions[2] < 3.6, "2 挡进入慢速后应再多走过约 2 人");
+  assert.ok(prevEndPositions[3] > 4 && prevEndPositions[3] < 4.8, "3 挡进入慢速后应再多走过约 3 人");
+});
+
+test("相机重定位：非 100% 旧缩放状态下新渲染画布不得因未缩放 DOM 坐标产生偏移", () => {
+  resetState();
+  const app = new XJZLArenaApp();
+  app.viewMode = "bracket";
+  app.bracketZoom = 0.55; // 模拟此前缩放比例不为 100%
+  app.bracketPan = { x: -320, y: -180 };
+
+  // 模拟新渲染后尚未应用 transform 的 DOM（getBoundingClientRect 为未缩放 1.0 尺寸）
+  const canvasEl = {
+    offsetWidth: 1600,
+    offsetHeight: 900,
+    style: {},
+    classList: { add() {}, remove() {} },
+    getBoundingClientRect: () => ({ left: 100, top: 80, width: 1600, height: 900 })
+  };
+  const round2El = {
+    offsetLeft: 300,
+    offsetTop: 220,
+    offsetWidth: 1000,
+    offsetHeight: 200,
+    clientLeft: 0,
+    clientTop: 0,
+    offsetParent: canvasEl,
+    getBoundingClientRect: () => ({ left: 400, top: 300, width: 1000, height: 200 })
+  };
+  const round1El = {
+    offsetLeft: 200,
+    offsetTop: 520,
+    offsetWidth: 1200,
+    offsetHeight: 200,
+    clientLeft: 0,
+    clientTop: 0,
+    offsetParent: canvasEl,
+    getBoundingClientRect: () => ({ left: 300, top: 600, width: 1200, height: 200 })
+  };
+  const treeEl = {
+    offsetWidth: 1600,
+    offsetHeight: 900,
+    offsetLeft: 0,
+    offsetTop: 0,
+    offsetParent: canvasEl,
+    querySelectorAll: (sel) => (sel === ".arena-round-row" ? [round1El, round2El] : []),
+    querySelector: () => null
+  };
+  const viewportEl = {
+    clientWidth: 1000,
+    clientHeight: 600,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+    classList: { add() {}, remove() {} }
+  };
+  const readoutEl = { textContent: "" };
+
+  app.element = {
+    querySelector: (sel) => {
+      if (sel === ".arena-bracket-viewport") return viewportEl;
+      if (sel === ".arena-bracket-canvas") return canvasEl;
+      if (sel === ".arena-bracket-tree") return treeEl;
+      if (sel === ".arena-zoom-readout") return readoutEl;
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+
+  app._frameInitialCamera({ fitAll: false, smooth: false });
+
+  // 正确焦点：round2El 局部中心 (300 + 500 = 800, 220 + 100 = 320)，目标缩放 (1000-88)/1000 = 0.912
+  const expectedZoom = 0.912;
+  const expectedPanX = 1000 * 0.5 - 800 * expectedZoom;
+  const expectedPanY = 600 * 0.48 - 320 * expectedZoom;
+
+  assert.equal(app.bracketZoom, expectedZoom);
+  assert.ok(Math.abs(app.bracketPan.x - expectedPanX) < 0.01, `panX=${app.bracketPan.x} 应精确居中于 ${expectedPanX}`);
+  assert.ok(Math.abs(app.bracketPan.y - expectedPanY) < 0.01, `panY=${app.bracketPan.y} 应精确居中于 ${expectedPanY}`);
+  assert.match(canvasEl.style.transform, /scale\(0\.912\)/);
 });
