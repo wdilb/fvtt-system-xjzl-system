@@ -232,8 +232,9 @@ class MockItem {
         && changed.system.quantity !== null && typeof changed.system.quantity !== "number") {
         throw new Error(`Invalid NumberField value for quantity: ${JSON.stringify(changed.system.quantity)}`);
       }
-      this.system = structuredClone(changed.system);
-      this._source.system = structuredClone(changed.system);
+      // Foundry 的默认更新会递归合并 system，省略的字段保留原值。
+      applyPatchWithDeletion(this._source.system, changed.system);
+      this.system = structuredClone(this._source.system);
     }
     return this;
   }
@@ -739,6 +740,70 @@ test("消耗品同步保留正数/0/null 数量、缺失时沿用合集默认值
   assert.equal(report.tokens[0].items[0].status, "updated");
   assert.equal(tokenMed.system.quantity, 3);
   assert.equal(tokenMed.effects[0].description, "持续止血");
+});
+
+test("八珍益母散同步将缺失和空使用脚本视为等价，并清空合集已移除的脚本", async () => {
+  resetWorld();
+  const resource = {
+    name: "八珍益母散",
+    type: "consumable",
+    system: { quantity: 1, price: 100, recovery: { hp: 100, mp: 0, rage: 0 } }
+  };
+  registerPack("consumables", "消耗品", [resource]);
+  const actor = { id: "a1", uuid: "Actor.a1", name: "携药角色", type: "character", items: new MockItemCollection() };
+  const items = [
+    { quantity: 5, usageScript: "" },
+    { quantity: 3, usageScript: "", price: 80 },
+    { quantity: 2, usageScript: "return;" }
+  ].map(system => new MockItem({
+    ...resource,
+    system: { ...resource.system, ...system }
+  }, { parent: actor }));
+  actor.items.push(...items);
+  actors.push(actor);
+
+  const report = await runResourceSync();
+  assert.deepEqual(report.actors[0].items.map(item => item.status), ["unchanged", "updated", "updated"]);
+  assert.equal(report.backup.length, 2);
+  assert.equal(items[1].system.price, 100);
+  assert.deepEqual(items.map(item => item.system.quantity), [5, 3, 2]);
+  assert.deepEqual(items.map(item => item.system.usageScript), ["", "", ""]);
+  assert.deepEqual(items.map(item => item.effects.length), [0, 0, 0]);
+
+  const repeatedReport = await runResourceSync();
+  assert.deepEqual(repeatedReport.actors[0].items.map(item => item.status), ["unchanged", "unchanged", "unchanged"]);
+  assert.equal(repeatedReport.backup.length, 0);
+});
+
+test("消耗品同步回滚时清空同步前缺失的使用脚本", async t => {
+  resetWorld();
+  t.mock.method(console, "error", () => {});
+  const resource = {
+    name: "测试药品",
+    type: "consumable",
+    system: { quantity: 1, price: 100, usageScript: "return;" },
+    effects: [{ name: "药效", transfer: false }]
+  };
+  registerPack("consumables", "消耗品", [resource]);
+  const actor = { id: "a1", uuid: "Actor.a1", name: "携药角色", type: "character", items: new MockItemCollection() };
+  const item = new MockItem({
+    name: resource.name,
+    type: resource.type,
+    system: { quantity: 5, price: 80 }
+  }, { parent: actor });
+  let scriptBeforeRollback;
+  t.mock.method(item, "createEmbeddedDocuments", async () => {
+    scriptBeforeRollback = item.system.usageScript;
+    return [];
+  });
+  actor.items.push(item);
+  actors.push(actor);
+
+  const report = await runResourceSync();
+  assert.equal(scriptBeforeRollback, resource.system.usageScript);
+  assert.equal(report.actors[0].items[0].status, "recovered");
+  assert.deepEqual(item.system, { quantity: 5, price: 80, usageScript: "" });
+  assert.deepEqual(report.backup[0].data.system, { quantity: 5, price: 80 });
 });
 
 test("旧合集伪数组 scripts: {'0': ...} 同步后经 _preUpdate 转数组，写后核验与二次同步均正常", async () => {

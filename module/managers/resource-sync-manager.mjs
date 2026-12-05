@@ -103,9 +103,17 @@ function equalData(left, right) {
   return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
 }
 
+/** 读取可写回的原始系统数据，统一消耗品无使用脚本的表示。 */
+function readItemSystem(item, type) {
+  const raw = clone(item?._source?.system || item?.system?.toObject?.() || {});
+  // Foundry 合并更新时会保留省略的字段，显式空串才能清除已有脚本。
+  if (type === "consumable") raw.usageScript ??= "";
+  return raw;
+}
+
 function sourceSystem(source, type) {
   // _source 保留合集数据库中的原始规则；DataModel 的派生属性不应被写回角色。
-  const raw = clone(source?._source?.system || source?.system?.toObject?.() || {});
+  const raw = readItemSystem(source, type);
   if (type === "wuxue") {
     const preparedMoves = source?.system?.moves || [];
     raw.moves = (raw.moves || []).map((move, index) => ({
@@ -124,7 +132,7 @@ function sourceSystem(source, type) {
 }
 
 function currentSystem(item, type) {
-  return stripRuntimeFields(clone(item?._source?.system || item?.system?.toObject?.() || {}), type);
+  return stripRuntimeFields(readItemSystem(item, type), type);
 }
 
 function preserveFields(next, current, type) {
@@ -546,7 +554,7 @@ async function replaceItemResource(item, sourceName, { desiredSystem, desiredEff
   const snapshot = {
     name: item.name,
     img: item.img,
-    system: clone(item._source?.system || item.system?.toObject?.() || {}),
+    system: readItemSystem(item, item.type),
     effects: effectSnapshots(item)
   };
   const updateOptions = { xjzlResourceSync: true };
