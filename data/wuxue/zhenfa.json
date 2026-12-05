@@ -1,0 +1,132 @@
+[
+    {
+        "name": "六合阵",
+        "type": "wuxue",
+        "img": "systems/xjzl-system/assets/icons/wuxue/江湖2.png",
+        "system": {
+            "category": "zhenfa",
+            "isOfficial": true,
+            "sect": "jianghushili",
+            "subSect": "none",
+            "tier": 2,
+            "description": "<p>江湖阵法，此阵十分复杂，进退变化均按照五行八卦的方法，又设乾、坤、生、死、水、火等六门，踩阵六人彼此呼应，轮番抵御地方进攻，互相掩护，威力不凡。</p><p><strong>布阵人数：</strong>6 人（5 个副阵眼）</p><p><strong>阵法范围：</strong>20</p><p><strong>消耗：</strong>10</p><p><strong>效果：</strong>受到的内外功伤害减免 20 点。</p><p>·当副阵眼陷入濒死时，其他友方阵眼、副阵眼获得 1 点怒气。</p>",
+            "requirements": "",
+            "moves": [
+                {
+                    "name": "六合阵（结阵）",
+                    "type": "qi",
+                    "actionType": "buff",
+                    "element": "none",
+                    "damageType": "none",
+                    "weaponType": "none",
+                    "weaponSubtype": "",
+                    "range": "20米",
+                    "targetInfo": "友方",
+                    "actionCost": "主要动作",
+                    "description": "<p>发动阵法，与范围内队友建立阵眼连结（布阵人数：6 人，5 个副阵眼；阵法范围：20）。</p><p><strong>效果：</strong>受到的内外功伤害减免 20 点。</p><p>·当副阵眼陷入濒死时，其他友方阵眼、副阵眼获得 1 点怒气。</p>",
+                    "automationNote": "【修炼与使用说明】\n1. 阵法的修为请全部投入于本招式。\n2. 战斗中选中要结阵的队友（及自己）使用本招式，自动赋予【六合阵·效果】（内外功伤害减免 20 点自动生效；角色陷入濒死时自动发送聊天卡片提醒 GM 为其他友方阵眼、副阵眼手动增加 1 点怒气）。\n3. 队友响应结阵的反应动作、阵法范围与副阵眼身份请手动核对。",
+                    "costs": {
+                        "mp": [
+                            10
+                        ],
+                        "rage": [],
+                        "hp": []
+                    },
+                    "calculation": {
+                        "base": 0,
+                        "growth": 0
+                    },
+                    "scripts": [
+                        {
+                            "label": "赋予阵法效果",
+                            "trigger": "hit",
+                            "active": true,
+                            "script": "if (!args.target) return ui.notifications.warn(\"请选择要赋予阵法效果的阵眼目标。\");\nconst eff = thisItem.effects.getName(\"六合阵·效果\");\nif (eff) {\n    const effectData = eff.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, effectData);\n    await ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\" style=\"padding: 6px 10px; border-left: 4px solid #27ae60; background: rgba(39,174,96,0.05); border-radius: 4px;\">\n            <div style=\"font-weight:bold; color:#27ae60; margin-bottom:4px;\"><i class=\"fas fa-link\"></i> 六合结阵</div>\n            <p style=\"font-size:0.9em; color:#555;\">成功为 <b>${args.target.name}</b> 赋予了【六合阵·效果】（内外功伤害减免 20 点）。</p>\n        </div>`,\n        speaker: ChatMessage.getSpeaker({ actor: actor })\n    });\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "宇内同风（战法）",
+                    "type": "qi",
+                    "actionType": "buff",
+                    "element": "taiji",
+                    "damageType": "none",
+                    "weaponType": "unarmed",
+                    "weaponSubtype": "",
+                    "requirements": "徒手",
+                    "range": "5米",
+                    "targetInfo": "范围友方",
+                    "actionCost": "反应动作",
+                    "description": "<p>当你受到内外功伤害时，可以消耗反应动作释放此招，脚踏六合，使范围内其他友方阵眼或副阵眼获得 1 点怒气。</p>",
+                    "automationNote": "使用招式后自动为选中的目标增加 1 点怒气（自动跳过自身）。受击触发时机、徒手需求、5 米范围及“其他友方阵眼/副阵眼”目标筛选请手动确认。",
+                    "progression": {
+                        "mode": "custom",
+                        "customThresholds": [
+                            0
+                        ],
+                        "mappedStage": 0
+                    },
+                    "costs": {
+                        "mp": [
+                            10
+                        ],
+                        "rage": [
+                            2
+                        ],
+                        "hp": []
+                    },
+                    "calculation": {
+                        "base": 0,
+                        "growth": 0
+                    },
+                    "scripts": [
+                        {
+                            "label": "宇内同风增怒",
+                            "trigger": "hit",
+                            "active": true,
+                            "script": "if (!args.target) return ui.notifications.warn(\"请选择范围内的其他友方阵眼或副阵眼作为目标。\");\nif (args.target.uuid === actor.uuid) {\n    ui.notifications.warn(\"宇内同风仅对其他友方阵眼或副阵眼生效，已跳过自身。\");\n    return;\n}\nconst res = await args.target.applyHealing({\n    amount: 1,\n    type: \"rage\",\n    healer: actor,\n    showScrolling: true,\n    item: args.item,\n    move: args.move,\n    source: \"move\"\n});\nconst detail = res?.isBlocked\n    ? `<b>${args.target.name}</b> 处于怒气锁定状态，未能获得怒气。`\n    : (res?.actualHeal > 0\n        ? `<b>${args.target.name}</b> 获得了 <b>${res.actualHeal}</b> 点怒气。`\n        : `<b>${args.target.name}</b> 怒气已满，未再增加。`);\nawait ChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"padding: 6px 10px; border-left: 4px solid #e67e22; background: rgba(230,126,34,0.05); border-radius: 4px;\">\n        <div style=\"font-weight:bold; color:#e67e22; margin-bottom:4px;\"><i class=\"fas fa-wind\"></i> 六合阵-宇内同风</div>\n        <p style=\"font-size:0.9em; color:#555;\">${detail}</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({ actor: actor })\n});"
+                        }
+                    ]
+                }
+            ],
+            "scripts": []
+        },
+        "effects": [
+            {
+                "name": "六合阵·效果",
+                "description": "受到的内外功伤害减免 20 点。当副阵眼陷入濒死时，其他友方阵眼、副阵眼获得 1 点怒气。",
+                "transfer": false,
+                "flags": {
+                    "xjzl-system": {
+                        "slug": "liuhe_zhenfa",
+                        "stackable": false,
+                        "scripts": [
+                            {
+                                "label": "副阵眼濒死提醒",
+                                "trigger": "damaged",
+                                "active": true,
+                                "script": "if (!args.isDying) return;\nawait ChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"padding: 6px 10px; border-left: 4px solid #c0392b; background: rgba(192,57,43,0.05); border-radius: 4px;\">\n        <div style=\"font-weight:bold; color:#c0392b; margin-bottom:4px;\"><i class=\"fas fa-exclamation-triangle\"></i> 六合阵 · 濒死提醒</div>\n        <p style=\"font-size:0.9em; color:#555;\"><b>${actor.name}</b> 陷入了濒死！</p>\n        <p style=\"font-size:0.9em; color:#8b0000; font-weight:bold;\">⚠️ GM 提醒：若其为副阵眼，请手动为其他友方阵眼、副阵眼各增加 1 点怒气。</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({ actor: actor })\n});"
+                            }
+                        ]
+                    }
+                },
+                "img": "systems/xjzl-system/assets/icons/wuxue/江湖2.png",
+                "system": {
+                    "changes": [
+                        {
+                            "key": "system.combat.resistances.waigong.mod",
+                            "value": "20",
+                            "type": "add"
+                        },
+                        {
+                            "key": "system.combat.resistances.neigong.mod",
+                            "value": "20",
+                            "type": "add"
+                        }
+                    ]
+                },
+                "showIcon": 2
+            }
+        ]
+    }
+]

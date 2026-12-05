@@ -73,6 +73,7 @@ const MULTI_FILE_CONFIG = {
 const EXTRA_FILES = [
     "qinggong", // 轻功
     "yuepu",    // 乐谱
+    "zhenfa",   // 阵法
 ];
 
 /**
