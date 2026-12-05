@@ -476,14 +476,14 @@
                     "name": "金钱镖",
                     "type": "real",
                     "element": "taiji",
-                    "damageType": "liushi",
+                    "damageType": "waigong",
                     "weaponType": "hidden",
                     "weaponSubtype": "特殊暗器",
                     "range": "10米",
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>金光灿灿，朝目标投掷若干枚金钱镖，每投掷一枚使其流失 10 点气血（外功命中可暴击），至多掷出五枚。</p><p>·若目标嗜好兵器、华服、首饰、金银财宝、古玩字画中的任意一种，此招必定命中。</p><p><strong>升级：</strong>可额外掷出 5 枚。</p>",
-                    "automationNote": "出招时弹窗询问投掷数量并计算总伤害，关闭弹窗视为取消出招（动作仍会消耗，内力消耗为0）。请玩家手动扣除相应银两。流失伤害类型不参与自动暴击判定，规则书的\"可暴击\"需手动处理。",
+                    "automationNote": "出招时弹窗询问投掷数量并计算总伤害，关闭弹窗视为取消出招（动作仍会消耗，内力消耗为0）。外功命中、外功暴击、嗜好必中与气血流失结算自动。请玩家手动扣除相应银两。",
                     "calculation": {
                         "isFixed": true,
                         "base": 0,
@@ -509,11 +509,17 @@
                             "active": true,
                             "script": "const targetShihao = args.target.system.social?.shihao || [];\nconst moneyHobbies = [\"weapon\", \"clothes\", \"jewelry\", \"money\", \"antique\"];\nconst hasHobby = targetShihao.some(h => moneyHobbies.includes(h));\nif (hasHobby) {\n    args.flags.alwaysHit = true;\n    await ChatMessage.create({\n        speaker: ChatMessage.getSpeaker({actor: actor}),\n        content: `<div class=\"xjzl-chat-card\" style=\"padding-left: 5px; border-left: 3px solid #f1c40f; background: rgba(241,196,15,0.05);\">\n            <div style=\"font-weight:bold; color:#d35400;\">见钱眼开</div>\n            <div style=\"font-size:0.9em;\">目标对财宝的贪欲使其避无可避，金钱镖必定命中。</div>\n        </div>`\n    });\n}"
                         },
-{
+                        {
                             "label": "金钱镖-固定镖数",
                             "trigger": "preAttack",
                             "active": true,
                             "script": "// 伤害按投掷数量的固定公式生成：不接受外部攻击侧数值修正（自身 attack 公式照常执行）。\nargs.allowDamageModifiers = false;"
+                        },
+                        {
+                            "label": "气血流失转换",
+                            "trigger": "preDamage",
+                            "active": true,
+                            "script": "// 外功命中与外功暴击判定完成后，将实际伤害类型转为气血流失。\nargs.config.type = \"liushi\";"
                         }
                     ]
                 }
