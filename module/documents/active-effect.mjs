@@ -530,11 +530,7 @@ export class XJZLActiveEffect extends ActiveEffect {
     this.updateSource(updates);
   }
 
-  /**
-   * 在更新写入数据库之前触发
-   * 因为FVTT 自带的AE的提交会把数组转换为对象，为了保持和我们数据文件的一致，这里把他转换回数组
-   * 拦截所有来源的更新（包括标准提交按钮、API调用），确保 scripts 是数组
-   */
+  /** 写入前按提交的 start 更新计数锚点，并还原表单提交的脚本数组。 */
   async _preUpdate(changed, options, user) {
     await super._preUpdate(changed, options, user);
 
@@ -546,21 +542,11 @@ export class XJZLActiveEffect extends ActiveEffect {
       changed.flags["xjzl-system"].effectTurnStart = baseline;
     }
 
-    // 1. 检查是否有针对我们系统的 flags 更新
     const xjzlFlags = changed.flags?.["xjzl-system"];
-
-    // 2. 只有当更新包含 scripts 字段时才介入
-    if (xjzlFlags && "scripts" in xjzlFlags) {
-
-      const incomingScripts = xjzlFlags.scripts;
-      // console.log("XJZL DEBUG | _preUpdate Check Scripts:", incomingScripts);
-
-      // 3. 检测伪数组对象 (例如 {"0": {...}, "1": {...}})
-      if (typeof incomingScripts === "object" && !Array.isArray(incomingScripts)) {
-        // 4. 强制修正为数组
-        // Object.values 会按照索引顺序提取值，生成纯净数组
-        xjzlFlags.scripts = Object.values(incomingScripts);
-      }
+    const scripts = xjzlFlags?.scripts;
+    // 表单用数字键表示数组，只转换普通对象以保留 null 和数据操作符。
+    if (foundry.utils.isPlainObject(scripts)) {
+      xjzlFlags.scripts = Object.values(scripts);
     }
   }
 
