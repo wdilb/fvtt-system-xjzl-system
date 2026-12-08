@@ -402,7 +402,7 @@
                     "targetInfo": "自身",
                     "actionCost": "次要动作",
                     "description": "<p>迅速躺倒在地，原地绕圈滚动，开启架招。只要架招未被击破，敌人攻击你就不会因为攻击倒地角色获得优势。</p><p><strong>升级：</strong>格挡值+5，内力消耗+1。</p>",
-                    "automationNote": "开启获BUFF自动(抵消倒地被击优势)。",
+                    "automationNote": "开启架招且处于倒地状态时自动抵消倒地被击优势；倒地状态及移动消耗手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 5
@@ -416,9 +416,9 @@
                     },
                     "scripts": [
                         {
-                            "label": "抵消倒地",
-                            "trigger": "attack",
-                            "script": "const eff = thisItem.effects.getName(\"懒驴打滚\").toObject();\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "label": "抵消倒地优势",
+                            "trigger": "passive",
+                            "script": "// 仅在处于倒地（prone）状态时抵消倒地赋予敌方的攻击命中优势，避免未倒地时平白给敌方施加劣势。\nconst isProne = actor.statuses?.has(\"prone\")\n  || actor.appliedEffects?.some(e => e.statuses?.has(\"prone\") || e.getFlag(\"xjzl-system\", \"slug\") === \"prone\");\nif (isProne) {\n  actor.xjzlStatuses.grantAttackLevel -= 1;\n}",
                             "active": true
                         }
                     ]
@@ -541,32 +541,7 @@
                     ]
                 }
             ]
-        },
-        "effects": [
-            {
-                "name": "懒驴打滚",
-                "description": "敌人攻击你不会因为倒地获得优势 (给予敌方劣势抵消)。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "lanludagun",
-                        "stackable": false,
-                        "tiedToStance": true
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "flags.xjzl-system.grantAttackLevel",
-                            "value": "-1",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            }
-        ]
+        }
     },
     {
         "name": "冰雪刀法",
