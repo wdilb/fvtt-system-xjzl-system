@@ -99,6 +99,12 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
         }
     }
 
+    _onClose(options) {
+        this._actionCostController?.abort();
+        this._actionCostController = null;
+        return super._onClose(options);
+    }
+
     async close(options = {}) {
         if (!options.force) {
             const dirtyEditors = Array.from(this.element?.querySelectorAll("prose-mirror") || [])
@@ -393,6 +399,179 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
                     entry.hidden = Boolean(query) && !name.toLocaleLowerCase().includes(query);
                 });
             });
+        }
+
+        this._bindActionCostComboboxes();
+    }
+
+    /**
+     * 绑定武学招式「动作消耗」可编辑下拉框，统一展示标准动作候选项并兼容等级公式输入。
+     */
+    _bindActionCostComboboxes() {
+        this._actionCostController?.abort();
+        this._actionCostController = new AbortController();
+        const { signal } = this._actionCostController;
+
+        const comboboxes = Array.from(this.element.querySelectorAll("[data-action-cost-combobox]"));
+        if (!comboboxes.length) return;
+
+        const syncSelectedOption = combobox => {
+            const input = combobox.querySelector("input");
+            const value = input?.value ?? "";
+            combobox.querySelectorAll("[data-action-cost-option]").forEach(option => {
+                const selected = (option.dataset.actionCostOption ?? "") === value;
+                option.classList.toggle("is-selected", selected);
+                option.setAttribute("aria-selected", String(selected));
+            });
+        };
+
+        const setActiveOption = (combobox, targetOption) => {
+            combobox.querySelectorAll("[data-action-cost-option]").forEach(option => {
+                option.classList.toggle("is-active", option === targetOption);
+            });
+        };
+
+        const closeCombobox = combobox => {
+            const input = combobox.querySelector("input");
+            const dropdown = combobox.querySelector(".action-cost-dropdown");
+            combobox.classList.remove("is-open");
+            if (dropdown) {
+                dropdown.hidden = true;
+                dropdown.classList.remove("open-upward");
+            }
+            input?.setAttribute("aria-expanded", "false");
+            setActiveOption(combobox, null);
+        };
+
+        const closeAllComboboxes = (except = null) => {
+            for (const combobox of comboboxes) {
+                if (combobox !== except) closeCombobox(combobox);
+            }
+        };
+
+        const openCombobox = combobox => {
+            const input = combobox.querySelector("input");
+            const dropdown = combobox.querySelector(".action-cost-dropdown");
+            if (!input || !dropdown || input.disabled || input.readOnly) return;
+
+            closeAllComboboxes(combobox);
+            syncSelectedOption(combobox);
+
+            dropdown.hidden = false;
+            dropdown.classList.remove("open-upward");
+            const scrollContainer = combobox.closest(".wuxue-move-stack");
+            const containerRect = scrollContainer
+                ? scrollContainer.getBoundingClientRect()
+                : { top: 0, bottom: window.innerHeight };
+            const boxRect = combobox.getBoundingClientRect();
+            const menuHeight = dropdown.offsetHeight || 210;
+            const spaceBelow = containerRect.bottom - boxRect.bottom;
+            const spaceAbove = boxRect.top - containerRect.top;
+            if (spaceBelow < menuHeight + 8 && spaceAbove > spaceBelow) {
+                dropdown.classList.add("open-upward");
+            }
+
+            combobox.classList.add("is-open");
+            input.setAttribute("aria-expanded", "true");
+            const selectedOption = dropdown.querySelector("[data-action-cost-option].is-selected");
+            setActiveOption(combobox, selectedOption);
+        };
+
+        const commitOption = (combobox, optionEl) => {
+            const input = combobox.querySelector("input");
+            if (!input || !optionEl || input.disabled || input.readOnly) return;
+            const nextValue = optionEl.dataset.actionCostOption ?? "";
+            closeCombobox(combobox);
+            if (input.value !== nextValue) {
+                input.value = nextValue;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        };
+
+        document.addEventListener("pointerdown", event => {
+            const hitCombobox = event.target?.closest?.("[data-action-cost-combobox]");
+            closeAllComboboxes(hitCombobox || null);
+        }, { signal });
+
+        for (const combobox of comboboxes) {
+            const input = combobox.querySelector("input");
+            const toggle = combobox.querySelector("[data-action-cost-toggle]");
+            const dropdown = combobox.querySelector(".action-cost-dropdown");
+            if (!input || !toggle || !dropdown) continue;
+
+            input.addEventListener("focus", () => openCombobox(combobox), { signal });
+            input.addEventListener("input", () => {
+                syncSelectedOption(combobox);
+                closeCombobox(combobox);
+            }, { signal });
+
+            input.addEventListener("keydown", event => {
+                const options = Array.from(dropdown.querySelectorAll("[data-action-cost-option]"));
+                const isOpen = combobox.classList.contains("is-open");
+
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    if (!isOpen) {
+                        openCombobox(combobox);
+                        if (!dropdown.querySelector(".is-active") && options.length) {
+                            setActiveOption(combobox, options[event.key === "ArrowDown" ? 0 : options.length - 1]);
+                        }
+                        return;
+                    }
+                    if (!options.length) return;
+                    const currentIdx = options.findIndex(opt => opt.classList.contains("is-active"));
+                    const delta = event.key === "ArrowDown" ? 1 : -1;
+                    const nextIdx = currentIdx < 0
+                        ? (delta > 0 ? 0 : options.length - 1)
+                        : (currentIdx + delta + options.length) % options.length;
+                    setActiveOption(combobox, options[nextIdx]);
+                    return;
+                }
+
+                if (event.key === "Enter" && isOpen) {
+                    const activeOption = dropdown.querySelector("[data-action-cost-option].is-active");
+                    if (activeOption) {
+                        event.preventDefault();
+                        commitOption(combobox, activeOption);
+                    }
+                    return;
+                }
+
+                if (event.key === "Escape" && isOpen) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeCombobox(combobox);
+                    return;
+                }
+
+                if (event.key === "Tab") {
+                    closeCombobox(combobox);
+                }
+            }, { signal });
+
+            toggle.addEventListener("mousedown", event => event.preventDefault(), { signal });
+            toggle.addEventListener("click", event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (input.disabled || input.readOnly) return;
+                if (combobox.classList.contains("is-open")) {
+                    closeCombobox(combobox);
+                } else {
+                    input.focus({ preventScroll: true });
+                    openCombobox(combobox);
+                }
+            }, { signal });
+
+            dropdown.addEventListener("mousedown", event => event.preventDefault(), { signal });
+            dropdown.addEventListener("click", event => {
+                const optionEl = event.target?.closest?.("[data-action-cost-option]");
+                if (optionEl) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    commitOption(combobox, optionEl);
+                }
+            }, { signal });
         }
     }
 
