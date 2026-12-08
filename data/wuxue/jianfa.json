@@ -4580,7 +4580,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>长剑低垂，蓦然一挑，对敌人造成伤害，若击中无架招目标，获得一层“长生气”。</p><p>若有敌人处于 5 米范围的半空中，可消耗反应动作释放此招，飞身造成伤害，将敌人挑落并倒地。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "无架招获层自动。追击手动。",
+                    "automationNote": "命中无架招自动获得[长生气]；以反应动作命中后自动施加[倒地]。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -4600,9 +4600,9 @@
                     },
                     "scripts": [
                         {
-                            "label": "命中获气",
+                            "label": "命中获气与对空击倒",
                             "trigger": "hit",
-                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    const effData = thisItem.effects.getName(\"长生气\").toObject();\n    delete effData._id;\n    effData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, effData);\n}",
+                            "script": "if (!args.isHit || !args.target) return;\nif (!args.target.system.martial?.stanceActive) {\n    const effData = thisItem.effects.getName(\"长生气\")?.toObject();\n    if (effData) {\n        delete effData._id;\n        effData.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, effData);\n    }\n}\nif (args.isReaction) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}",
                             "active": true
                         }
                     ]
@@ -7686,7 +7686,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>风清云谈，杀机四起，对目标造成伤害。</p><p>若有目标陷入地级或天级状态，可消耗反应动作释放此招，对其造成伤害。然后与目标进行一个悟性对抗，若对方失败，则目标获得的状态移除。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+4。</p>",
-                    "automationNote": "命中后弹窗确认是否作为反应动作，对抗请求自动。反应动作扣除与状态移除手动。",
+                    "automationNote": "以反应动作施展且命中时自动发起悟性对抗；目标是否处于地级或天级状态及移除状态由玩家手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -7714,7 +7714,7 @@
                             "label": "反应对抗",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.isHit) return;\nconst confirm = await foundry.applications.api.DialogV2.confirm({\n    window: { title: \"尘剑悠然\" },\n    content: \"<p>是否作为<b>反应动作</b>施展此招？(目标需处于地级/天级状态)</p>\",\n    yes: { label: \"是 (消耗反应)\", icon: \"fas fa-check\" },\n    no: { label: \"否\", icon: \"fas fa-times\" }\n});\nif (!confirm) return;\nui.notifications.info(\"已作为反应动作施展，请手动扣除反应动作。\");\n\nawait Macros.requestContest({\n    attacker: actor,\n    defender: args.target,\n    type: \"wuxing\",\n    defType: \"wuxing\",\n    label: \"尘剑悠然 - 悟性压制\",\n    outcome: {\n        win: { text: \"对抗胜利！请手动移除目标的一个地级或天级状态。\" },\n        lose: { text: \"目标固守心神，对抗失败。\" }\n    }\n});"
+                            "script": "if (!args.isHit || !args.isReaction || !args.target) return;\nawait Macros.requestContest({\n    attacker: actor,\n    defender: args.target,\n    type: \"wuxing\",\n    defType: \"wuxing\",\n    label: \"尘剑悠然 - 悟性压制\",\n    outcome: {\n        win: { text: \"对抗胜利！请手动移除目标的一个地级或天级状态。\" },\n        lose: { text: \"目标固守心神，对抗失败。\" }\n    }\n});"
                         }
                     ]
                 },

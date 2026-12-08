@@ -149,7 +149,7 @@
                     "targetInfo": "范围",
                     "actionCost": "蓄力动作",
                     "description": "<p>一曲肝肠断，减少范围内所有敌人的寿命一息，并对所有敌人进行一次[点穴]检定。</p><p>可一次性消除“起、承、转”三个状态，然后不消耗动作释放此招。</p><p><strong>升级：</strong>减少的寿命增多一息，怒气消耗-1，内力消耗+4。</p>",
-                    "automationNote": "寿命减少手动RP。点穴检定请求自动。消除状态手动。",
+                    "automationNote": "点穴检定自动；以不消耗动作施展且集齐[起][承][转]时自动移除三状态。寿命减少需手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -168,15 +168,21 @@
                     },
                     "scripts": [
                         {
-                            "label": "请求点穴检定",
-                            "trigger": "hit",
-                            "script": "await Macros.requestSave({\n    target: args.target,\n    type: \"neixi\",\n    dc: 15,\n    label: \"抵抗点穴\",\n    attacker: actor,\n    onFail: \"dianxue\"\n});",
+                            "label": "免动作起承转校验",
+                            "trigger": "preAttack",
+                            "script": "if (!args.isFreeAction) return;\nconst hasQi = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_qi\" || e.name === \"起\");\nconst hasCheng = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_cheng\" || e.name === \"承\");\nconst hasZhuan = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_zhuan\" || e.name === \"转\");\nif (hasQi && hasCheng && hasZhuan) {\n    args.scriptFlags.consumeQingpingTriad = true;\n} else {\n    ui.notifications.info(\"未集齐[起][承][转]，本次不消耗动作施展未自动移除三状态。\");\n}",
                             "active": true
                         },
                         {
-                            "label": "消除提示",
+                            "label": "消除起承转",
                             "trigger": "attack",
-                            "script": "const hasQi = actor.effects.some(e => e.name === \"起\");\nconst hasCheng = actor.effects.some(e => e.name === \"承\");\nconst hasZhuan = actor.effects.some(e => e.name === \"转\");\n\nif (hasQi && hasCheng && hasZhuan) {\n    ui.notifications.info(\"检测到[起][承][转]俱全，可手动删除以视为不消耗动作。\");\n}",
+                            "script": "if (!args.flags?.consumeQingpingTriad) return;\nconst hasQi = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_qi\" || e.name === \"起\");\nconst hasCheng = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_cheng\" || e.name === \"承\");\nconst hasZhuan = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"qingping_zhuan\" || e.name === \"转\");\nif (!hasQi || !hasCheng || !hasZhuan) return;\nawait game.xjzl.api.effects.removeEffect(actor, \"qingping_qi\", 1);\nawait game.xjzl.api.effects.removeEffect(actor, \"qingping_cheng\", 1);\nawait game.xjzl.api.effects.removeEffect(actor, \"qingping_zhuan\", 1);\nui.notifications.info(\"已消除[起][承][转]，不消耗动作释放[白发谁家翁媪]。\");",
+                            "active": true
+                        },
+                        {
+                            "label": "请求点穴检定",
+                            "trigger": "hit",
+                            "script": "await Macros.requestSave({\n    target: args.target,\n    type: \"neixi\",\n    dc: 15,\n    label: \"抵抗点穴\",\n    attacker: actor,\n    onFail: \"dianxue\"\n});",
                             "active": true
                         }
                     ]

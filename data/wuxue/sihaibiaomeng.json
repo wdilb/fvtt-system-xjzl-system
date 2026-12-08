@@ -1015,7 +1015,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>（可消耗反应动作释放此招）屈膝勾脚，拳腿交替，对目标造成 0.5 力量点外功伤害。</p><p>若自身与目标同时处于倒地状态，可消耗反应动作释放此招，且招式伤害+10。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "反应动作施放需手动执行。伤害阶段若双方均倒地，自动触发 +10 伤害加成。",
+                    "automationNote": "以反应动作施展且双方均处于倒地状态时，自动触发 +10 伤害加成。",
                     "costs": {
                         "mp": [
                             2,
@@ -1040,7 +1040,7 @@
                             "label": "倒地增伤",
                             "trigger": "preDamage",
                             "active": true,
-                            "script": "if (actor.statuses.has(\"prone\") && args.target.statuses.has(\"prone\")) {\n    args.config.amount += 10;\n    actor.showFloatyText(\"地躺增伤!\", { fill: \"#f1c40f\" });\n}"
+                            "script": "if (args.isReaction && actor.statuses.has(\"prone\") && args.target?.statuses.has(\"prone\")) {\n    args.config.amount += 10;\n    actor.showFloatyText(\"地躺增伤!\", { fill: \"#f1c40f\" });\n}"
                         }
                     ]
                 },
@@ -1411,10 +1411,10 @@
                             "label": "击倒",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.isHit) return;\nconst hasBainiao = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_bainiao_buff\");\nif (hasBainiao) {\n    // 书中击倒只属于\"敌人处于半空+反应动作\"的对空反击版本，无法自动判定，改为提示+手动添加\n    await ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div class=\"card-content-wrapper\" style=\"padding:5px; border-left:4px solid #8e44ad; background:rgba(142, 68, 173, 0.1);\"><p style=\"color:#2c3e50; margin:0;\"><i class=\"fas fa-dove\"></i> <b>百鸟加持：</b>若本次为对空反击（敌人处于半空、消耗反应动作施展），请手动为 <b>${args.target.name}</b> 添加[倒地]。</p></div></div>`,\n        speaker: ChatMessage.getSpeaker({actor: actor})\n    });\n}"
+                            "script": "if (!args.isHit || !args.isReaction || !args.target) return;\nconst hasBainiao = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_bainiao_buff\");\nif (hasBainiao) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}"
                         }
                     ],
-                    "automationNote": "对空反击需手动判断并消耗反应动作。自身有百鸟且命中时发送提示卡片；若为对空反击，击倒请手动添加。"
+                    "automationNote": "自身持有[百鸟]且以反应动作命中后自动施加[倒地]。"
                 },
                 {
                     "name": "凤凰三点头",

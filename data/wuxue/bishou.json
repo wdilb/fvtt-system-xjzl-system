@@ -1419,7 +1419,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>重笔一点，力透纸背，入木三分，造成伤害。</p><p>若有敌人处于 3 米范围内的半空中，你可以消耗反应动作释放此招，原地甩墨伤敌，同时击落目标。</p><p><strong>升级：</strong>招式伤害+5，内力消耗+1。</p>",
-                    "automationNote": "作画加命中自动。击落手动。",
+                    "automationNote": "作画加命中自动。以反应动作命中后自动击落倒地。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -1442,6 +1442,12 @@
                             "label": "作画加成",
                             "trigger": "attack",
                             "script": "const skill = actor.system.arts?.zuohua?.total || 0;\nargs.flags.bonusHit += skill;",
+                            "active": true
+                        },
+                        {
+                            "label": "对空击落",
+                            "trigger": "hit",
+                            "script": "if (args.isHit && args.isReaction && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}",
                             "active": true
                         }
                     ]
@@ -3536,7 +3542,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>造成伤害。每有一层“离恨”便获得一层“蓄劲”，至多三层，持续到战斗脱离。</p><p><strong>蓄劲：</strong>每层使你暴击骰-1。</p><p>·你可以消耗 6 层离恨，改为消耗反应动作施展此招。</p><p><strong>升级：</strong>招式伤害+20，怒气消耗-1，内力消耗+4。</p>",
-                    "automationNote": "获蓄劲自动。反应动作施展手动。",
+                    "automationNote": "以反应动作施展需消耗6层[离恨]（不足时阻止出招）。命中后按施展前持有的[离恨]层数自动获得[蓄劲]（至多3层）。",
                     "calculation": {
                         "base": 0,
                         "growth": 20,
@@ -3561,9 +3567,21 @@
                     },
                     "scripts": [
                         {
+                            "label": "反应消耗离恨校验",
+                            "trigger": "preAttack",
+                            "script": "if (!args.isReaction) return;\nconst lihen = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lihen\");\nconst stacks = lihen ? (lihen.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks < 6) {\n    args.abort = true;\n    args.abortReason = \"需要消耗 6 层[离恨]才能以反应动作施展[人入囚笼]！\";\n    return;\n}\nargs.scriptFlags.consumeLihenStacks = 6;",
+                            "active": true
+                        },
+                        {
+                            "label": "扣除离恨",
+                            "trigger": "attack",
+                            "script": "const spend = args.flags?.consumeLihenStacks || 0;\nif (!spend) return;\nconst lihen = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lihen\");\nconst stacksBefore = lihen ? (lihen.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacksBefore < spend) {\n    args.flags.abort = true;\n    args.flags.abortReason = \"[离恨]层数不足 6 层！\";\n    return;\n}\n// 按施展前持有的原始离恨层数计算蓄劲，先记入出招快照再扣层\nargs.flags.lihenStacksBeforeReaction = stacksBefore;\nawait game.xjzl.api.effects.removeEffect(actor, \"lihen\", spend);",
+                            "active": true
+                        },
+                        {
                             "label": "获得蓄劲",
                             "trigger": "hit",
-                            "script": "const lihen = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lihen\");\nconst stacks = lihen ? (lihen.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nconst cur = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"xujin\");\nconst curStacks = cur ? (cur.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nconst gain = Math.min(3, stacks, 3 - curStacks);\n\nif (gain > 0) {\n    // 蓄劲使用系统通用状态，至多三层\n    for(let i=0; i<gain; i++) {\n        await game.xjzl.api.effects.addEffect(actor, \"xujin\");\n    }\n}",
+                            "script": "const lihen = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lihen\");\nconst currentStacks = lihen ? (lihen.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nconst stacks = typeof args.scriptFlags?.lihenStacksBeforeReaction === \"number\"\n    ? args.scriptFlags.lihenStacksBeforeReaction\n    : currentStacks;\nconst cur = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"xujin\");\nconst curStacks = cur ? (cur.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nconst gain = Math.min(3, stacks, 3 - curStacks);\n\nif (gain > 0) {\n    // 蓄劲使用系统通用状态，至多三层\n    await game.xjzl.api.effects.addEffect(actor, \"xujin\", gain);\n}",
                             "active": true
                         }
                     ]

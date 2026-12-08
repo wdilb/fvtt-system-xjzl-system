@@ -2534,7 +2534,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>主要动作，呼喝跳打，棍风挥洒，对敌人造成伤害。</p><p>若有敌人在 5 米范围的半空中，可消耗反应动作施展此招，飞身（半空中）冲至目标上方，劈棍下踹，造成伤害并将敌人击倒。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "半空反应判定及击倒需手动。",
+                    "automationNote": "以反应动作命中后自动施加[倒地]。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -2551,7 +2551,15 @@
                             4,
                             6
                         ]
-                    }
+                    },
+                    "scripts": [
+                        {
+                            "label": "对空击倒",
+                            "trigger": "hit",
+                            "active": true,
+                            "script": "if (args.isHit && args.isReaction && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}"
+                        }
+                    ]
                 },
                 {
                     "name": "狂魔破阵",
@@ -3823,7 +3831,7 @@
                     "targetInfo": "自身",
                     "actionCost": "主要动作",
                     "description": "<p>主要动作，极速攒刺，枪影翻飞，热浪汹涌，你本回合内获得一个额外的反应动作，并获得“焚江煮海”，持续一回合。</p><p><strong>焚江煮海：</strong>你的次要动作可以当做反应动作使用。</p><p>·你以反应动作释放的招式伤害+10。</p><p><strong>升级：</strong>焚江煮海令反应招式伤害+10，消耗+2。</p>",
-                    "automationNote": "应用后自动获得BUFF标记。因动作类型属于玩家自行分配范畴，施展反应动作的伤害加成（+10/+20/+30）需玩家在出招时手动填入修正框内。",
+                    "automationNote": "完全自动化：使用后获得[焚江煮海]，持续期间以反应动作施展攻击招式自动加成对应伤害（+10/+20/+30）。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -3840,7 +3848,7 @@
                             "label": "施加焚江",
                             "trigger": "hit",
                             "active": true,
-                            "script": "const eff = thisItem.effects.getName(\"焚江煮海\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff);\n\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst dmgBonus = lvl >= 3 ? 30 : (lvl >= 2 ? 20 : 10);\nconst msg = `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"border-left: 3px solid #e67e22; background:rgba(230,126,34,0.1); padding:5px 8px;\"><div style=\"font-weight:bold; color:#d35400;\"><i class=\"fas fa-fire\"></i> 焚江煮海</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\"><p>你本回合获得了一个额外的反应动作。</p><p style=\"color:#c0392b;\"><b>注意：</b>持续期间你的反应招式伤害将 <b>+${dmgBonus}</b>，请在出招弹窗中手动补入此数值！</p></div></div></div>`;\nChatMessage.create({speaker: ChatMessage.getSpeaker({actor: actor}), content: msg});"
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst dmgBonus = lvl >= 3 ? 30 : (lvl >= 2 ? 20 : 10);\nconst eff = thisItem.effects.getName(\"焚江煮海\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\neff.flags = eff.flags || {};\neff.flags[\"xjzl-system\"] = eff.flags[\"xjzl-system\"] || {};\neff.flags[\"xjzl-system\"].dmgBonus = dmgBonus;\nconst applied = await game.xjzl.api.effects.addEffect(actor, eff);\nif (applied && applied.getFlag(\"xjzl-system\", \"dmgBonus\") !== dmgBonus) {\n    await applied.setFlag(\"xjzl-system\", \"dmgBonus\", dmgBonus);\n}\nconst msg = `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"border-left: 3px solid #e67e22; background:rgba(230,126,34,0.1); padding:5px 8px;\"><div style=\"font-weight:bold; color:#d35400;\"><i class=\"fas fa-fire\"></i> 焚江煮海</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\"><p>你本回合获得了一个额外的反应动作；持续期间反应攻击招式伤害自动 <b>+${dmgBonus}</b>。</p></div></div></div>`;\nChatMessage.create({speaker: ChatMessage.getSpeaker({actor: actor}), content: msg});"
                         }
                     ]
                 },
@@ -3903,7 +3911,15 @@
                 "flags": {
                     "xjzl-system": {
                         "slug": "fenjiang",
-                        "stackable": false
+                        "stackable": false,
+                        "scripts": [
+                            {
+                                "label": "焚江反应增伤",
+                                "trigger": "attack",
+                                "active": true,
+                                "script": "if (!args.isReaction || args.actionType !== \"attack\") return;\nif (args.move?.type === \"basic\" && args.move?.id !== \"opportunity-attack\") return;\nconst bonus = Number(thisEffect?.getFlag(\"xjzl-system\", \"dmgBonus\")) || 10;\nargs.flags.damageResult.damage += bonus;\nargs.flags.damageResult.breakdown += `\\n+ 焚江煮海(反应): ${bonus}`;"
+                            }
+                        ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖1.png",

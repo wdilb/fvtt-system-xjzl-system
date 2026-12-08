@@ -2922,7 +2922,7 @@
                     "actionCost": "主要动作",
                     "range": "3米",
                     "description": "<p>剑气冲霄，直刺印堂，对目标造成0.3力量+0.3内息点内功伤害。</p><p>·当有目标处于半空中时，可以消耗反应动作，原地释放此招，射出剑光直刺目标，造成伤害并使自己获得一层“化身”状态，持续到战斗脱离。</p><p>升级：招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "完全手动。系统无法判断“半空”或“反应动作”，若满足条件，请手动在特效栏添加一层“化身”。",
+                    "automationNote": "以反应动作命中后弹窗确认是否命中半空目标，确认后自动获得1层[化身]。",
                     "costs": {
                         "mp": [
                             2,
@@ -2945,7 +2945,15 @@
                         ]
                     },
                     "weaponType": "sword",
-                    "weaponSubtype": "双手剑"
+                    "weaponSubtype": "双手剑",
+                    "scripts": [
+                        {
+                            "label": "对空反应获化身",
+                            "trigger": "hit_once",
+                            "active": true,
+                            "script": "if (!args.isReaction || !(args.hitCount > 0)) return;\nconst answer = await ask({\n    title: \"天人掷电 - 半空目标确认\",\n    content: \"<p>本次反应动作是否命中了处于<b>半空中</b>的目标？</p><p>确认后将为您添加 1 层 [化身]。</p>\",\n    buttons: [\n        { action: \"airborne\", label: \"命中半空目标（获得化身）\", icon: \"fas fa-bolt\", default: true },\n        { action: \"ground\", label: \"未命中半空目标\", icon: \"fas fa-times\" }\n    ]\n});\nif (answer.status !== \"answered\" || answer.action !== \"airborne\") return;\nconst eff = thisItem.effects.getName(\"化身\");\nif (!eff) return;\nconst effData = eff.toObject();\ndelete effData._id;\neffData.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, effData, 1);"
+                        }
+                    ]
                 },
                 {
                     "name": "夜叉燎天",

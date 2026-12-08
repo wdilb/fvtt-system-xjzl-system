@@ -267,7 +267,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>提拦接转，对目标造成伤害。若目标无架招，扬棍挑飞，将其抛掷至 3 米内一处空格，对空格周围 1 米内的敌人（包括目标）造成 20 点气血流失。</p><p>·可以消耗三层“棍势”，不消耗动作施展此招。</p><p><strong>升级：</strong>招式伤害+10，气血流失+10，内力消耗+2。</p>",
-                    "automationNote": "挑飞及AOE流失需手动。消耗棍势需手动。",
+                    "automationNote": "以不消耗动作施展且持有至少3层[棍势]时自动消耗3层；挑飞及范围气血流失需手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -285,7 +285,20 @@
                             6
                         ]
                     },
-                    "scripts": []
+                    "scripts": [
+                        {
+                            "label": "免动作棍势检查",
+                            "trigger": "preAttack",
+                            "script": "if (!args.isFreeAction) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gunshi\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks >= 3) {\n    args.scriptFlags.consumeGunshiStacks = 3;\n} else {\n    ui.notifications.info(\"[棍势]不足 3 层，本次不消耗动作施展未自动扣除[棍势]。\");\n}",
+                            "active": true
+                        },
+                        {
+                            "label": "扣除棍势",
+                            "trigger": "attack",
+                            "script": "const spend = args.flags?.consumeGunshiStacks || 0;\nif (!spend) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gunshi\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks < spend) return;\nawait game.xjzl.api.effects.removeEffect(actor, \"gunshi\", spend);\nui.notifications.info(\"已消耗 3 层[棍势]释放[挑纵手]。\");",
+                            "active": true
+                        }
+                    ]
                 },
                 {
                     "name": "麒麟步",
@@ -603,7 +616,7 @@
                     "targetInfo": "范围",
                     "actionCost": "全回合动作",
                     "description": "<p>龙凤双飞，鸳鸯转刀，对周围敌人造成伤害。</p><p>·此招可移动释放，对移动路径上周围 2 米范围内的敌人造成伤害。（不会重复造成伤害）</p><p>消耗“仁者”：动作降低为蓄力动作，且招式伤害提升 20 点。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+4。</p>",
-                    "automationNote": "仁者伤害加成自动。移动释放与动作降为蓄力需手动处理。",
+                    "automationNote": "以蓄力动作施展且持有[仁者]时自动消耗1层并伤害+20；移动释放需手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -623,9 +636,15 @@
                     },
                     "scripts": [
                         {
+                            "label": "蓄力仁者检查",
+                            "trigger": "preAttack",
+                            "script": "if (args.castAction !== \"charge\") return;\nconst renzhe = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"renzhe\");\nif (renzhe) {\n    args.scriptFlags.consumeRenzhe = true;\n} else {\n    ui.notifications.info(\"未持有[仁者]状态，本次蓄力施展未额外消耗[仁者]。\");\n}",
+                            "active": true
+                        },
+                        {
                             "label": "仁者加伤",
                             "trigger": "attack",
-                            "script": "const renzhe = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"renzhe\");\nif (renzhe) {\n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"消耗仁者\" },\n        content: \"<p>是否消耗一层 [仁者]，招式降为蓄力动作并伤害+20？</p>\",\n        yes: { label: \"消耗\" }, no: { label: \"保留\" }\n    });\n    if (confirm) {\n        await game.xjzl.api.effects.removeEffect(actor, \"renzhe\", 1);\n        args.flags.damageResult.damage += 20;\n        args.flags.damageResult.breakdown += \"\\n+ 消耗仁者: 20\";\n        ui.notifications.info(\"招式伤害+20，降为蓄力动作。\");\n    }\n}",
+                            "script": "if (!args.flags?.consumeRenzhe) return;\nconst renzhe = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"renzhe\");\nif (!renzhe) return;\nawait game.xjzl.api.effects.removeEffect(actor, \"renzhe\", 1);\nargs.flags.damageResult.damage += 20;\nargs.flags.damageResult.breakdown += \"\\n+ 消耗仁者: 20\";\nui.notifications.info(\"消耗1层[仁者]，招式伤害+20。\");",
                             "active": true
                         }
                     ]

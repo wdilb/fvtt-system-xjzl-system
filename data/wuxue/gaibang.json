@@ -301,7 +301,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>（可消耗反应动作对空释放）主要动作，抬掌上击，对目标造成 0.4 力量点内功伤害，你可以消耗一层莲花真气，将其击飞 1 米。</p><p>若有人处于半空中，你可以消耗反应动作释放此招，一呼冲天，跃至半空将目标抱摔至地面，造成伤害，并使其倒地。</p><p><strong>升级：</strong>招式伤害+5，内力消耗+1。</p>",
-                    "automationNote": "命中时发送可选动作提示卡片，请根据局势手动点击消耗真气或处理对空抱摔及倒地效果。",
+                    "automationNote": "以反应动作命中后自动施加[倒地]；持有[莲花真气]命中时发送可选击飞提示卡片。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -323,10 +323,10 @@
                     },
                     "scripts": [
                         {
-                            "label": "可选效果提示",
+                            "label": "对空击倒与真气提示",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (args.isHit) {\n    const zhenqi = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'lianhuazhenqi');\n    if (zhenqi) {\n        const msg = `\n        <div class=\"xjzl-chat-card\">\n            <div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 3px solid #ff9800; background: rgba(255, 152, 0, 0.05);\">\n                <p style=\"color:#d35400; font-size:0.9em; margin: 0;\">\n                    <i class=\"fas fa-info-circle\"></i> <b>真气爆发提示：</b><br>\n                    你当前拥有 <b>[莲花真气]</b>，可选择<b>手动</b>消耗 1 层并击飞目标 1 米。<br>\n                </p>\n            </div>\n        </div>`;\n        await ChatMessage.create({ content: msg, speaker: ChatMessage.getSpeaker({actor: actor}) });\n    }\n}"
+                            "script": "if (!args.isHit || !args.target) return;\nif (args.isReaction) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}\nconst zhenqi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lianhuazhenqi\");\nif (zhenqi) {\n    const msg = `\n    <div class=\"xjzl-chat-card\">\n        <div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 3px solid #ff9800; background: rgba(255, 152, 0, 0.05);\">\n            <p style=\"color:#d35400; font-size:0.9em; margin: 0;\">\n                <i class=\"fas fa-info-circle\"></i> <b>真气爆发提示：</b><br>\n                你当前拥有 <b>[莲花真气]</b>，可选择<b>手动</b>消耗 1 层并击飞目标 1 米。<br>\n            </p>\n        </div>\n    </div>`;\n    await ChatMessage.create({ content: msg, speaker: ChatMessage.getSpeaker({actor: actor}) });\n}"
                         }
                     ]
                 },

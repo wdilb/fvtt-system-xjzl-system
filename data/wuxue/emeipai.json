@@ -1218,7 +1218,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>主要动作，撤剑玉立，一顾倾城，剑气对目标造成 0.5 内息点内功伤害；</p><p>可消耗蓄力动作释放，则释放距离+2，伤害+5。</p><p><strong>升级：</strong>招式伤害+10，蓄力伤害+5，内力消耗+2。</p>",
-                    "automationNote": "出招时弹窗询问是否蓄力释放，自动计算加成（含等级成长）并计入最终伤害。",
+                    "automationNote": "以蓄力动作施展时自动计算并附加蓄力增伤（含等级成长）；释放距离+2需手动测量。",
                     "costs": {
                         "mp": [
                             2,
@@ -1244,7 +1244,7 @@
                             "label": "蓄力释放加成",
                             "trigger": "attack",
                             "active": true,
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst bonusDmg = 5 + (lvl - 1) * 5;\nconst confirm = await foundry.applications.api.DialogV2.confirm({\n    window: { title: \"蓄力释放确认\" },\n    content: `<p>是否消耗 <b>蓄力动作</b> 释放此招？</p><p>释放距离 +2，伤害 <b>+${bonusDmg}</b></p>`,\n    yes: { label: `蓄力释放 (+${bonusDmg})`, icon: \"fas fa-fist-raised\" },\n    no: { label: \"主要动作\", icon: \"fas fa-times\" }\n});\nif (confirm) {\n    args.flags.damageResult.damage += bonusDmg;\n    args.flags.damageResult.breakdown += `\\n+ 蓄力释放: ${bonusDmg}`;\n    ui.notifications.info(`已消耗蓄力动作，招式伤害增强！`);\n}"
+                            "script": "if (args.castAction !== \"charge\") return;\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst bonusDmg = 5 + (lvl - 1) * 5;\nargs.flags.damageResult.damage += bonusDmg;\nargs.flags.damageResult.breakdown += `\\n+ 蓄力释放: ${bonusDmg}`;\nui.notifications.info(`已消耗蓄力动作，招式伤害增强！`);"
                         }
                     ]
                 },

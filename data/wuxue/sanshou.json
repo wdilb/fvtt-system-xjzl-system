@@ -900,7 +900,7 @@
                     "targetInfo": "单体",
                     "actionCost": "蓄力动作",
                     "description": "<p>掌力笼罩目标，对目标造成伤害，并获得一层“太阴之气”，至多三层，持续到战斗脱离。</p><p><strong>太阴之气：</strong>每层使《太阴伏魔掌》伤害+10。</p><p>当你陷入濒死后，自动移除所有太阴之气，每层为你回复 10 点气血。</p><p>·可以改为消耗全回合动作出招，双掌同时向目标轰出，对其造成 0.7 内息点内功伤害。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+4。</p>",
-                    "automationNote": "层数增伤自动。濒死回血自动。全回合大招模式需手动修正。",
+                    "automationNote": "层数增伤与濒死回血自动；以全回合动作施展时自动将内息倍率补足至0.7。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -919,6 +919,12 @@
                         ]
                     },
                     "scripts": [
+                        {
+                            "label": "全回合倍率补足",
+                            "trigger": "attack",
+                            "active": true,
+                            "script": "if (args.castAction !== \"full\") return;\nconst bonus = Math.floor((actor.system.stats.neixi?.total || 0) * 0.2);\nif (bonus > 0) {\n    args.flags.damageResult.damage += bonus;\n    args.flags.damageResult.breakdown += `\\n+ 全回合施展 (0.2内息): ${bonus}`;\n}"
+                        },
                         {
                             "label": "太阴增伤",
                             "trigger": "calc",
@@ -2403,7 +2409,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>掌腿连环并用，对敌人造成 0.5力量 点外功伤害，并将其击倒。</p><p>·当友方施展此招攻击距你2米范围内的敌人时，可以消耗反应动作施展此招，衔接合力，攻击同一个敌人，并为其添加“下盘不稳”，持续一回合。</p><p>·在本回合内，每有一个其他友方攻击过该敌人，你施展此招的伤害+10。</p><p>·即使你双手持握武器，依旧可以施展此招。</p><p><strong>升级：</strong>伤害加成20。</p>",
-                    "automationNote": "出招前弹窗询问友方攻击人数以计算增伤。命中后自动应用击倒。命中后弹窗询问是否为连携攻击（反应动作），若是则自动应用下盘不稳。",
+                    "automationNote": "出招前弹窗询问友方攻击人数以计算增伤。命中后自动应用击倒；以反应动作施展时自动额外施加1回合下盘不稳。",
                     "calculation": {
                         "base": 0,
                         "growth": 20,
@@ -2436,7 +2442,7 @@
                         {
                             "label": "击倒与连携",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    // 1. 击倒 (Prone)\n    const prone = game.xjzl.api.effects.getStatus('prone');\n    if (prone) {\n        await game.xjzl.api.effects.addEffect(args.target, prone);\n    }\n\n    // 2. 连携判定 (下盘不稳)\n    // 由于无法自动检测动作类型（主要/反应），需询问玩家\n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"连携判定\", icon: \"fas fa-link\" },\n        content: `<p>本次攻击是否为<b>连携攻击</b>（消耗反应动作施展）？</p><p>如果是，将额外施加 [下盘不稳]。</p>`,\n        yes: { label: \"是 (连携)\", icon: \"fas fa-check\" },\n        no: { label: \"否 (普通)\", icon: \"fas fa-times\" }\n    });\n\n    if (confirm) {\n        const unstable = game.xjzl.api.effects.getStatus('unstable');\n        if (unstable) {\n            const data = foundry.utils.deepClone(unstable);\n            data.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n            await game.xjzl.api.effects.addEffect(args.target, data);\n            ui.notifications.info(`${args.target.name} 下盘不稳 (连携效果)`);\n        }\n    }\n}",
+                            "script": "if (args.isHit && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n    if (args.isReaction) {\n        await game.xjzl.api.effects.addEffect(args.target, {\n            id: \"unstable\",\n            duration: { value: 1, units: \"rounds\", expiry: \"turnStart\" }\n        });\n        ui.notifications.info(`${args.target.name} 下盘不稳 (连携效果)`);\n    }\n}",
                             "active": true
                         }
                     ]
@@ -2451,7 +2457,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>掌腿连环并用，对敌人造成 0.5内息 点内功伤害，并将其击倒。</p><p>·当友方施展此招攻击距你2米范围内的敌人时，可以消耗反应动作施展此招，衔接合力，攻击同一个敌人，并为其添加“下盘不稳”，持续一回合。</p><p>·在本回合内，每有一个其他友方攻击过该敌人，你施展此招的伤害+10。</p><p>·即使你双手持握武器，依旧可以施展此招。</p><p><strong>升级：</strong>伤害加成20。</p>",
-                    "automationNote": "出招前弹窗询问友方攻击人数以计算增伤。命中后自动应用击倒。命中后弹窗询问是否为连携攻击（反应动作），若是则自动应用下盘不稳。",
+                    "automationNote": "出招前弹窗询问友方攻击人数以计算增伤。命中后自动应用击倒；以反应动作施展时自动额外施加1回合下盘不稳。",
                     "calculation": {
                         "base": 0,
                         "growth": 20,
@@ -2484,7 +2490,7 @@
                         {
                             "label": "击倒与连携",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    // 1. 击倒 (Prone)\n    const prone = game.xjzl.api.effects.getStatus('prone');\n    if (prone) {\n        await game.xjzl.api.effects.addEffect(args.target, prone);\n    }\n\n    // 2. 连携判定 (下盘不稳)\n    // 由于无法自动检测动作类型（主要/反应），需询问玩家\n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"连携判定\", icon: \"fas fa-link\" },\n        content: `<p>本次攻击是否为<b>连携攻击</b>（消耗反应动作施展）？</p><p>如果是，将额外施加 [下盘不稳]。</p>`,\n        yes: { label: \"是 (连携)\", icon: \"fas fa-check\" },\n        no: { label: \"否 (普通)\", icon: \"fas fa-times\" }\n    });\n\n    if (confirm) {\n        const unstable = game.xjzl.api.effects.getStatus('unstable');\n        if (unstable) {\n            const data = foundry.utils.deepClone(unstable);\n            data.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n            await game.xjzl.api.effects.addEffect(args.target, data);\n            ui.notifications.info(`${args.target.name} 下盘不稳 (连携效果)`);\n        }\n    }\n}",
+                            "script": "if (args.isHit && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n    if (args.isReaction) {\n        await game.xjzl.api.effects.addEffect(args.target, {\n            id: \"unstable\",\n            duration: { value: 1, units: \"rounds\", expiry: \"turnStart\" }\n        });\n        ui.notifications.info(`${args.target.name} 下盘不稳 (连携效果)`);\n    }\n}",
                             "active": true
                         }
                     ]

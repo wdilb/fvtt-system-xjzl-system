@@ -815,7 +815,7 @@
                     "targetInfo": "直线路径敌人",
                     "actionCost": "主要动作",
                     "description": "<p>主要动作，甩出荆棘藤蔓刺击目标，对直线路径上的敌人造成 40 点气血流失。若路径上有另一名阵眼，该阵眼可消耗[反应动作]施展本战法使藤蔓原路返回，对路径上的敌人造成 40 点气血流失，同时使其失去平衡，陷入“倒地”，持续一回合。</p><p>·倒地：移动 1 格需额外消耗 1 点速度，起身需花费 5 点速度。</p><p>·攻击倒地的目标，命中和虚招对抗具有优势。</p>",
-                    "automationNote": "半自动化。对路径上选中的目标自动造成40点可被抗性抵扣的流血伤害。队友反应动作联动与倒地状态施加需要根据战报提示手动执行。",
+                    "automationNote": "自动对选定目标造成40点气血流失；以反应动作命中后自动施加1回合[倒地]。队友消耗反应动作进行阵眼回弹需按战报提示手动触发。",
                     "progression": {
                         "mode": "custom",
                         "customThresholds": [
@@ -839,10 +839,16 @@
                     },
                     "scripts": [
                         {
+                            "label": "反应倒地",
+                            "trigger": "hit",
+                            "active": true,
+                            "script": "if (args.isHit && args.isReaction && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, {\n        id: \"prone\",\n        duration: { value: 1, units: \"rounds\", expiry: \"turnStart\" }\n    });\n}"
+                        },
+                        {
                             "label": "万藤阵眼联动",
                             "trigger": "hit_once",
                             "active": true,
-                            "script": "ChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"padding: 6px 10px; border-left: 4px solid #27ae60; background: rgba(39,174,96,0.05); border-radius: 4px;\">\n        <div style=\"font-weight:bold; color:#27ae60; margin-bottom:4px;\"><i class=\"fas fa-leaf\"></i> 万藤穿心 - 阵眼联动！</div>\n        <p style=\"font-size:0.9em; color:#555;\">若直线路径上有另一名阵眼，该阵眼可消耗 <b>[反应动作]</b> 使藤蔓原路返回，对路径上的敌人再次造成 <b>40</b> 点气血流失。</p>\n        <p style=\"font-size:0.9em; color:#8b0000; font-weight:bold;\">⚠️ 手动操作：若满足条件且队友发动了反应，请让受波及的敌人手动通过宏再承受 40 伤害，并为其添加“倒地”状态（持续1回合）。</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({actor: actor})\n});"
+                            "script": "if (args.isReaction) return;\nChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"padding: 6px 10px; border-left: 4px solid #27ae60; background: rgba(39,174,96,0.05); border-radius: 4px;\">\n        <div style=\"font-weight:bold; color:#27ae60; margin-bottom:4px;\"><i class=\"fas fa-leaf\"></i> 万藤穿心 - 阵眼联动！</div>\n        <p style=\"font-size:0.9em; color:#555;\">若直线路径上有另一名阵眼，该阵眼可选择<b>[反应动作]</b>施展本战法使藤蔓原路返回，对路径上的敌人再次造成 <b>40</b> 点气血流失并施加 1 回合[倒地]。</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({actor: actor})\n});"
                         }
                     ]
                 }
@@ -1600,7 +1606,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>主要动作，提笔下按，星汉临尘，白练冲刷，造成 0.5 内息点内功伤害，并使其倒地。若有目标在半空中，可以消耗反应动作施展此招，使其立即落地并倒地。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "没有[无垠]时阻止施展。正常伤害自动；出招时询问是否作为半空目标的反应释放，确认后自动给目标添加[倒地]。目标是否在半空及反应动作消耗由玩家确认。",
+                    "automationNote": "没有[无垠]时阻止施展。命中后自动施加[倒地]；以反应动作对半空目标施展时追加落地倒地战报，目标是否在半空由玩家确认。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -1620,16 +1626,16 @@
                     },
                     "scripts": [
                         {
-                            "label": "无垠限制与半空反应询问",
+                            "label": "无垠限制",
                             "trigger": "preAttack",
                             "active": true,
                             "script": "if (!actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_cunshan_wuyin\")) { args.abort = true; args.abortReason = \"没有[无垠]，无法施展[悬泉飞瀑]！\"; return; }"
                         },
                         {
-                            "label": "询问半空反应并倒地",
+                            "label": "命中倒地与反应落地提示",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.isHit || !args.target) return;\nconst confirmed = await foundry.applications.api.DialogV2.confirm({\n    window: { title: \"悬泉飞瀑·反应释放\" },\n    content: `<p>目标是否处于半空中？</p><p>确认后将手动视为消耗反应动作，并使目标立即落地、陷入[倒地]。</p>`,\n    yes: { label: \"反应释放\", icon: \"fas fa-check\" },\n    no: { label: \"普通命中\", icon: \"fas fa-times\" },\n    rejectClose: false\n});\nif (confirmed) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n    ChatMessage.create({speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"padding:4px 8px; border-left:3px solid #2980b9;\"><b>悬泉飞瀑·反应释放：</b>请手动扣除反应动作；目标已落地并倒地。</div>`});\n}"
+                            "script": "if (!args.isHit || !args.target) return;\nawait game.xjzl.api.effects.addEffect(args.target, \"prone\");\nif (args.isReaction) {\n    ChatMessage.create({speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"padding:4px 8px; border-left:3px solid #2980b9;\"><b>悬泉飞瀑·反应释放：</b>半空目标已立即落地并陷入[倒地]。</div>`});\n}"
                         }
                     ]
                 },

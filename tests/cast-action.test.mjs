@@ -970,3 +970,985 @@ test("攻击气招按生效模式与伤害类型统一命中规则，且送归�
     renderTemplateSpy = null;
   }
 });
+
+test("Phase 2 源数据静态校验：actionCost 修正、触发器合法、无重名顶层变量、A 类无二次动作弹窗", () => {
+  const validTriggers = new Set([
+    "passive", "calc", "preAttack", "attack", "check", "preDamage",
+    "hit", "hit_once", "avoided", "preDefense", "preTake", "dying",
+    "death", "damaged", "resourceChanged", "combatStart", "turnStart", "turnEnd"
+  ]);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const commonParams = ["args", "actor", "system", "S", "console", "game", "ui", "trigger", "Macros", "thisItem", "thisEffect", "ask"];
+  const triggerParams = {
+    passive: ["args", "actor", "system", "S", "console", "game", "ui", "trigger", "Macros", "thisItem", "thisEffect", "move"],
+    calc: ["move", "item", "baseData", "output", ...commonParams],
+    preAttack: ["move", "item", "attacker", "costConfig", "scriptFlags", "abort", "abortReason", "allowDamageModifiers", ...commonParams],
+    attack: ["move", "item", "attacker", "weapon", "actionType", "allowDamageModifiers", "damageType", "type", "element", "costConsumed", "flags", ...commonParams],
+    check: ["target", "attacker", "item", "move", "weapon", "scriptFlags", "flags", ...commonParams],
+    preDamage: ["allowDamageModifiers", "targetCount", "targets", "attacker", "target", "targetTokenUuid", "item", "move", "weapon", "scriptFlags", "element", "outcome", "targetKanpo", "config", "isManual", ...commonParams],
+    hit: ["target", "attacker", "targetTokenUuid", "item", "move", "weapon", "actionType", "damageType", "type", "element", "isHit", "isCrit", "isBroken", "hpLost", "hutiLost", "mpLost", "baseDamage", "damageConfig", "targetKanpo", "finalDamage", "isDying", "isDead", "damageResult", "scriptFlags", "isAttack", "isHeal", "isBuff", "isManual", "baseAmount", "finalAmount", "healAmount", "ignoreBlock", "ignoreDefense", "ignoreStance", "isBuffOnly", ...commonParams],
+    hit_once: ["targets", "hitCount", "attacker", "item", "move", "weapon", "actionType", "damageType", "type", "element", "baseDamage", "hasCrit", "totalHealAmount", "isHeal", "costConsumed", "isManual", "scriptFlags", ...commonParams],
+    preTake: ["attacker", "target", "targetTokenUuid", "type", "damageType", "element", "baseDamage", "calcDamage", "isCrit", "isBroken", "move", "item", "config", "output", ...commonParams]
+  };
+
+  const loadJson = rel => JSON.parse(readFileSync(resolve(root, rel), "utf8"));
+  const findMove = (rel, book, moveName) => {
+    const arr = loadJson(rel);
+    const b = arr.find(x => x.name.includes(book));
+    assert.ok(b, `missing book ${book} in ${rel}`);
+    const moves = b.system.moves.filter(m => m.name === moveName || m.name.includes(moveName));
+    assert.ok(moves.length > 0, `missing move ${moveName} in ${book}`);
+    return { book: b, moves };
+  };
+  const validateScripts = (scripts, loc) => {
+    for (const s of (scripts || [])) {
+      assert.ok(validTriggers.has(s.trigger), `${loc}: invalid trigger ${s.trigger}`);
+      const params = Array.from(new Set(triggerParams[s.trigger] || commonParams)).join(", ");
+      assert.doesNotThrow(() => {
+        if (s.trigger === "passive" || s.trigger === "calc") {
+          new Function(params, s.script || "");
+        } else {
+          new AsyncFunction(params, s.script || "");
+        }
+      }, `${loc} [${s.label}/${s.trigger}] failed sandbox compile`);
+    }
+  };
+
+  // A1 & C7 actionCost 修正
+  const { moves: hunshui } = findMove("data/wuxue/canglancaobang.json", "船拳", "浑水摸鱼");
+  assert.equal(hunshui[0].actionCost, "主要动作");
+  const { moves: guitiya } = findMove("data/wuxue/daofa.json", "三板斧", "鬼剔牙");
+  assert.equal(guitiya[0].actionCost, "主要动作");
+
+  // 全部 Phase 2 改造条目清单校验
+  const moveTargets = [
+    ["data/wuxue/canglancaobang.json", "船拳", "浑水摸鱼"],
+    ["data/wuxue/emeipai.json", "玉女剑法", "青女素娥"],
+    ["data/wuxue/gongchuagn2026.json", "皴山泼江九法", "悬泉飞瀑"],
+    ["data/wuxue/jianfa.json", "万剑诀", "尘剑悠然"],
+    ["data/wuxue/qimen.json", "天狼箭", "射天狼"],
+    ["data/wuxue/sanshou.json", "鹿衔花", "鹿衔花"],
+    ["data/wuxue/tushou.json", "空明掌法", "空空如也"],
+    ["data/wuxue/xiao.json", "越瘴羽弓", "瘴羽劲射"],
+    ["data/wuxue/qinwangfu.json", "鸳鸯双刀", "龙凤双笙"],
+    ["data/wuxue/daofa.json", "正两仪双刀", "颠倒阴阳"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破剑诀"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破索诀（失传）"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破掌诀（失传）"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破刀诀（失传）"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破枪诀（失传）"],
+    ["data/wuxue/huashanpai.json", "独孤剑诀", "破鞭诀（失传）"],
+    ["data/wuxue/qingtianmen.json", "玄铁五剑", "斩钢削铁"],
+    ["data/wuxue/other2.json", "玄蛇索魂", "地蟒翻身"],
+    ["data/wuxue/sihaibiaomeng.json", "地术拳", "海底跤龙"],
+    ["data/wuxue/tushou.json", "螳螂拳", "螳螂叩首"],
+    ["data/wuxue/xiao.json", "长生绝", "虚实相生"],
+    ["data/wuxue/bishou.json", "百笔绘", "山坠石"],
+    ["data/wuxue/bishou.json", "囚徒刺", "人入囚笼"],
+    ["data/wuxue/canglancaobang.json", "孤峰狂剑", "石破天惊"],
+    ["data/wuxue/canglancaobang.json", "破船锥法", "凿船破板"],
+    ["data/wuxue/canglancaobang.json", "破船锥法", "恶蛟索命"],
+    ["data/wuxue/canglancaobang.json", "破船锥法", "凿龙断骨"],
+    ["data/wuxue/daofa.json", "三板斧", "鬼剔牙"],
+    ["data/wuxue/fenghuayuan.json", "刃下心", "玄天引地"],
+    ["data/wuxue/gaibang.json", "莲花掌法", "藕断丝连"],
+    ["data/wuxue/gongchuagn2026.json", "四藤绞虎阵", "万藤穿心"],
+    ["data/wuxue/gunfa.json", "疯魔棍法", "疯癫乱棍"],
+    ["data/wuxue/huashanpai.json", "西岳三仙剑", "一命归阴"],
+    ["data/wuxue/jianfa.json", "仙授剑法", "白骨成丘山"],
+    ["data/wuxue/mingjiao.json", "鹰爪擒拿手", "鹰撮霆击"],
+    ["data/wuxue/qimen.json", "六合圈", "羽飞双擎"],
+    ["data/wuxue/qingtianmen.json", "神剑四式", "快势-惊雷闪电"],
+    ["data/wuxue/sihaibiaomeng.json", "百鸟朝凤枪", "鸾凤分飞"],
+    ["data/wuxue/tushou.json", "碎石脚", "碎石开山"],
+    ["data/wuxue/tushou.json", "惊涛骇浪掌", "大浪淘沙"],
+    ["data/wuxue/wanfosi.json", "八部天龙剑", "天人掷电"],
+    ["data/wuxue/xiao.json", "沧澜水刃", "浪涌穿舟"],
+    ["data/wuxue/xiao.json", "长生绝", "万象更新"],
+    ["data/wuxue/xiao.json", "七秀七绝", "梨花飘雪"],
+    ["data/wuxue/zhenwujiao.json", "太极剑法", "剑化阴阳"],
+    ["data/wuxue/zhenwujiao.json", "全真剑法", "一叶扁舟"],
+    ["data/wuxue/zhenwujiao.json", "青萍剑法", "古月沉江"],
+    ["data/wuxue/zhenwujiao.json", "太极拳", "蛟龙出海"],
+    ["data/wuxue/daofa.json", "三板斧", "掏耳朵"],
+    ["data/wuxue/sanshou.json", "太阴伏魔掌", "太阴伏魔掌"],
+    ["data/wuxue/tushou.json", "灭神掌", "苍生尽灭"],
+    ["data/wuxue/qinwangfu.json", "五郎八卦棍", "挑纵手"],
+    ["data/wuxue/yueqi.json", "清平曲", "白发谁家翁媪"],
+    ["data/wuxue/gunfa.json", "极烈神枪", "焚江"],
+    ["data/wuxue/tushou.json", "空明掌法", "司空见惯"]
+  ];
+
+  // A 类 10 项（前 10 个）须全部移除 DialogV2.confirm
+  for (let i = 0; i < moveTargets.length; i++) {
+    const [rel, book, mv] = moveTargets[i];
+    const { moves } = findMove(rel, book, mv);
+    for (const m of moves) {
+      validateScripts(m.scripts, `${book}/${m.name}`);
+      if (i < 10) {
+        for (const s of (m.scripts || [])) {
+          assert.equal(s.script.includes("DialogV2.confirm"), false, `A 类 ${book}/${m.name} 不应保留 DialogV2.confirm`);
+        }
+      }
+    }
+  }
+
+  // D 类跨物品与 AE 脚本校验
+  const gunfa = loadJson("data/wuxue/gunfa.json");
+  const fenjiangAE = gunfa.find(b => b.name.includes("极烈神枪")).effects.find(e => e.name === "焚江煮海");
+  validateScripts(fenjiangAE.flags["xjzl-system"].scripts, "焚江煮海 AE");
+
+  const blade = loadJson("data/weapons/blade.json").find(i => i.name === "绣春刀");
+  validateScripts(blade.system.scripts, "绣春刀");
+  const unarmed = loadJson("data/weapons/unarmed.json").find(i => i.name === "破云指环");
+  validateScripts(unarmed.system.scripts, "破云指环");
+  for (const [f, n] of [
+    ["data/armor/head.json", "清玉头饰"],
+    ["data/armor/top.json", "清玉上衣"],
+    ["data/armor/bottom.json", "清玉下衣"],
+    ["data/armor/shoes.json", "清玉鞋"]
+  ]) {
+    const armor = loadJson(f).find(i => i.name === n);
+    validateScripts(armor.system.scripts, n);
+  }
+  const wujue = loadJson("data/neigong/jianghushili3.json").find(i => i.name === "《五绝神典》");
+  validateScripts(wujue.system.config.stage1.scripts, "五绝神典 stage1");
+  validateScripts(wujue.system.config.stage2.scripts, "五绝神典 stage2");
+  validateScripts(wujue.system.config.stage3.scripts, "五绝神典 stage3");
+});
+
+test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙盒签名下的执行语义", async () => {
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const loadJson = rel => JSON.parse(readFileSync(resolve(root, rel), "utf8"));
+  const getMove = (rel, book, moveName, index = 0) => {
+    const b = loadJson(rel).find(x => x.name.includes(book));
+    const matches = b.system.moves.filter(m => m.name === moveName || m.name.includes(moveName));
+    return { bookData: b, moveData: matches[index] };
+  };
+
+  const makeMockEffect = (name, slug, { stacks = 1, statuses = [], flags = {} } = {}) => ({
+    name,
+    statuses: new Set(statuses),
+    flags: { "xjzl-system": { slug, stacks, ...flags } },
+    getFlag(scope, key) { return this.flags?.[scope]?.[key]; },
+    async setFlag(scope, key, val) {
+      this.flags[scope] ??= {};
+      this.flags[scope][key] = val;
+    }
+  });
+
+  const makeSandboxActor = ({ id, name, uuid, effects = [], stats = {}, stanceActive = false, stopStanceSpy = null, applyDamageSpy = null } = {}) => {
+    const actorObj = {
+      id: id ?? `a-${++sequence}`,
+      name: name ?? "测试角色",
+      uuid: uuid ?? `Actor.${id ?? sequence}`,
+      type: "character",
+      effects: [...effects],
+      statuses: new Set(effects.flatMap(e => [...(e.statuses ?? [])])),
+      system: {
+        stats: {
+          liliang: { total: 50 },
+          neixi: { total: 50 },
+          shencai: { total: 50 },
+          ...stats
+        },
+        arts: { zuohua: { total: 4 } },
+        martial: { stanceActive },
+        resources: { mp: { value: 100 }, rage: { value: 10 }, hp: { value: 100 } }
+      },
+      prototypeToken: { disposition: 1 },
+      getActiveTokens: () => [],
+      getFlag: () => undefined,
+      showFloatyText: () => {},
+      async stopStance() {
+        this.system.martial.stanceActive = false;
+        stopStanceSpy?.(this);
+      },
+      async applyDamage(data) {
+        applyDamageSpy?.(this, data);
+        return { finalDamage: data.amount };
+      }
+    };
+    return actorObj;
+  };
+
+  const makeBookItem = (bookData, ownerActor) => ({
+    id: `item-${++sequence}`,
+    uuid: `Item.${sequence}`,
+    name: bookData.name,
+    type: bookData.type,
+    img: bookData.img,
+    actor: ownerActor,
+    effects: {
+      getName: n => {
+        const raw = (bookData.effects || []).find(e => e.name === n);
+        if (!raw) return null;
+        return {
+          ...structuredClone(raw),
+          toObject: () => structuredClone(raw)
+        };
+      }
+    }
+  });
+
+  const execScripts = async (scripts, trigger, { actor, context, castAction = null, thisItem = null, thisEffect = null, askFn = null, macrosMock = null } = {}) => {
+    const ctx = { ...context };
+    if (castAction !== undefined) injectCastActionArgs(ctx, castAction);
+    const sandbox = {
+      ...ctx,
+      args: ctx,
+      actor,
+      system: actor.system,
+      S: actor.system,
+      console,
+      game: globalThis.game,
+      ui: globalThis.ui,
+      trigger,
+      Macros: macrosMock ?? { requestContest: async () => ({}), requestSave: async () => ({}) },
+      thisItem,
+      thisEffect,
+      ask: askFn ?? (async () => ({ status: "cancelled" }))
+    };
+    for (const s of (scripts || [])) {
+      if (s.trigger !== trigger || s.active === false) continue;
+      const fn = new AsyncFunction(...Object.keys(sandbox), s.script);
+      await fn(...Object.values(sandbox));
+    }
+    return ctx;
+  };
+
+  // 保存并替换可恢复的全局 mock
+  const origAddEffect = globalThis.game.xjzl.api.effects.addEffect;
+  const origRemoveEffect = globalThis.game.xjzl.api.effects.removeEffect;
+  const origGetStatus = globalThis.game.xjzl.api.effects.getStatus;
+  const origAura = globalThis.game.xjzl.aura;
+  const origFromUuid = globalThis.fromUuid;
+  const origTokenDisp = globalThis.CONST.TOKEN_DISPOSITIONS;
+  const origDialogConfirm = globalThis.foundry.applications.api.DialogV2.confirm;
+
+  const addedLog = [];
+  const removedLog = [];
+  const contestLog = [];
+  const auraCreateLog = [];
+
+  globalThis.CONST.TOKEN_DISPOSITIONS = { FRIENDLY: 1, NEUTRAL: 0, HOSTILE: -1 };
+  globalThis.game.xjzl.api.effects.addEffect = async (targetActor, effOrId, count = 1) => {
+    const slug = typeof effOrId === "string" ? effOrId : (effOrId.id || effOrId.flags?.["xjzl-system"]?.slug);
+    const name = typeof effOrId === "string" ? effOrId : (effOrId.name || slug);
+    addedLog.push({ actorId: targetActor.id, slug, count, effOrId });
+    const existing = targetActor.effects.find(e => e.getFlag("xjzl-system", "slug") === slug);
+    if (existing) {
+      existing.flags["xjzl-system"].stacks = (existing.flags["xjzl-system"].stacks || 1) + count;
+      return existing;
+    }
+    const created = makeMockEffect(name, slug, {
+      stacks: count,
+      statuses: slug === "prone" ? ["prone"] : [],
+      flags: typeof effOrId === "object" ? (effOrId.flags?.["xjzl-system"] || {}) : {}
+    });
+    targetActor.effects.push(created);
+    if (slug === "prone") targetActor.statuses.add("prone");
+    return created;
+  };
+  globalThis.game.xjzl.api.effects.removeEffect = async (targetActor, slug, amount = 1) => {
+    removedLog.push({ actorId: targetActor.id, slug, amount });
+    const idx = targetActor.effects.findIndex(e => e.getFlag("xjzl-system", "slug") === slug);
+    if (idx === -1) return;
+    const eff = targetActor.effects[idx];
+    const cur = eff.flags["xjzl-system"].stacks || 1;
+    if (cur <= amount) {
+      targetActor.effects.splice(idx, 1);
+      if (slug === "prone") targetActor.statuses.delete("prone");
+    } else {
+      eff.flags["xjzl-system"].stacks = cur - amount;
+    }
+  };
+  globalThis.game.xjzl.api.effects.getStatus = id => ({ id, name: id, flags: { "xjzl-system": { slug: id } } });
+  globalThis.game.xjzl.aura = { create: async (_a, opts) => { auraCreateLog.push(opts); return { id: "reg-1" }; }, queryTokens: async () => [] };
+  globalThis.foundry.applications.api.DialogV2.confirm = async () => { throw new Error("Unexpected DialogV2.confirm!"); };
+
+  try {
+    const resetLogs = () => {
+      addedLog.length = 0;
+      removedLog.length = 0;
+      contestLog.length = 0;
+      auraCreateLog.length = 0;
+      chatMessages.length = 0;
+    };
+    const macrosSpy = {
+      requestContest: async opts => { contestLog.push(opts); return {}; },
+      requestSave: async opts => { contestLog.push(opts); return {}; }
+    };
+
+    // 1. A1 浑水摸鱼
+    {
+      resetLogs();
+      const { bookData, moveData } = getMove("data/wuxue/canglancaobang.json", "船拳", "浑水摸鱼");
+      const actor = makeSandboxActor();
+      const target = makeSandboxActor({ effects: [makeMockEffect("下盘不稳", "unstable")] });
+      const ctxMajor = await execScripts(moveData.scripts, "check", {
+        actor, castAction: "major", thisItem: makeBookItem(bookData, actor),
+        context: { target, move: { ...moveData, computedLevel: 1 }, flags: { grantFeint: 0 } }
+      });
+      assert.equal(ctxMajor.flags.grantFeint, 0);
+      const ctxReact = await execScripts(moveData.scripts, "check", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        context: { target, move: { ...moveData, computedLevel: 1 }, flags: { grantFeint: 0 } }
+      });
+      assert.equal(ctxReact.flags.grantFeint, 1);
+    }
+
+    // 2. A2 青女素娥
+    {
+      const { bookData, moveData } = getMove("data/wuxue/emeipai.json", "玉女剑法", "青女素娥");
+      const actor = makeSandboxActor();
+      const ctxMajor = await execScripts(moveData.scripts, "attack", {
+        actor, castAction: "major", thisItem: makeBookItem(bookData, actor),
+        context: { move: { ...moveData, computedLevel: 2 }, flags: { damageResult: { damage: 20, breakdown: "" } } }
+      });
+      assert.equal(ctxMajor.flags.damageResult.damage, 20);
+      const ctxCharge = await execScripts(moveData.scripts, "attack", {
+        actor, castAction: "charge", thisItem: makeBookItem(bookData, actor),
+        context: { move: { ...moveData, computedLevel: 2 }, flags: { damageResult: { damage: 20, breakdown: "" } } }
+      });
+      assert.equal(ctxCharge.flags.damageResult.damage, 30);
+    }
+
+    // 3. A3 悬泉飞瀑 & A4 尘剑悠然
+    {
+      resetLogs();
+      const { bookData: b3, moveData: m3 } = getMove("data/wuxue/gongchuagn2026.json", "皴山泼江九法", "悬泉飞瀑");
+      const actor = makeSandboxActor();
+      const target = makeSandboxActor();
+      await execScripts(m3.scripts, "hit", {
+        actor, castAction: "major", thisItem: makeBookItem(b3, actor),
+        context: { target, isHit: true, move: { ...m3, computedLevel: 1 } }
+      });
+      assert.equal(addedLog.filter(x => x.slug === "prone").length, 1);
+      assert.equal(chatMessages.length, 0);
+
+      await execScripts(m3.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(b3, actor),
+        context: { target, isHit: true, move: { ...m3, computedLevel: 1 } }
+      });
+      assert.equal(chatMessages.length, 1);
+      assert.equal(chatMessages[0].content.includes("手动扣除反应动作"), false);
+
+      resetLogs();
+      const { bookData: b4, moveData: m4 } = getMove("data/wuxue/jianfa.json", "万剑诀", "尘剑悠然");
+      await execScripts(m4.scripts, "hit", {
+        actor, castAction: "major", thisItem: makeBookItem(b4, actor), macrosMock: macrosSpy,
+        context: { target, isHit: true, move: { ...m4, computedLevel: 1 } }
+      });
+      assert.equal(contestLog.length, 0);
+      await execScripts(m4.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(b4, actor), macrosMock: macrosSpy,
+        context: { target, isHit: true, move: { ...m4, computedLevel: 1 } }
+      });
+      assert.equal(contestLog.length, 1);
+      assert.equal(contestLog[0].type, "wuxing");
+    }
+
+    // 4. A5 射天狼
+    {
+      resetLogs();
+      const { bookData, moveData } = getMove("data/wuxue/qimen.json", "天狼箭", "射天狼");
+      assert.equal(moveData.scripts.some(s => s.trigger === "attack"), false);
+      const actor = makeSandboxActor();
+      const stopped = [];
+      const target = makeSandboxActor({ stanceActive: true, stopStanceSpy: t => stopped.push(t.id) });
+      // 常规蓄力不弹窗
+      await execScripts(moveData.scripts, "hit", {
+        actor, castAction: "charge", thisItem: makeBookItem(bookData, actor),
+        askFn: async () => { throw new Error("charge should not ask"); },
+        context: { target, isHit: true, move: { ...moveData, computedLevel: 1 } }
+      });
+      // 反应且确认半空：破架 + pofang + prone
+      await execScripts(moveData.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        askFn: async () => ({ status: "answered", action: "airborne" }),
+        context: { target, isHit: true, move: { ...moveData, computedLevel: 1 } }
+      });
+      assert.deepEqual(stopped, [target.id]);
+      assert.deepEqual(addedLog.map(x => x.slug), ["pofang", "prone"]);
+    }
+
+    // 5. A6 鹿衔花（外功与内功两版）
+    {
+      for (const idx of [0, 1]) {
+        resetLogs();
+        const { bookData, moveData } = getMove("data/wuxue/sanshou.json", "鹿衔花", "鹿衔花", idx);
+        const actor = makeSandboxActor();
+        const target = makeSandboxActor();
+        await execScripts(moveData.scripts, "hit", {
+          actor, castAction: "major", thisItem: makeBookItem(bookData, actor),
+          context: { target, isHit: true, move: { ...moveData, computedLevel: 1 } }
+        });
+        assert.deepEqual(addedLog.map(x => x.slug), ["prone"]);
+
+        resetLogs();
+        await execScripts(moveData.scripts, "hit", {
+          actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+          context: { target, isHit: true, move: { ...moveData, computedLevel: 1 } }
+        });
+        assert.deepEqual(addedLog.map(x => x.slug), ["prone", "unstable"]);
+      }
+    }
+
+    // 6. A7 空空如也 & D9 司空见惯
+    {
+      resetLogs();
+      const { bookData, moveData: kongkong } = getMove("data/wuxue/tushou.json", "空明掌法", "空空如也");
+      const { moveData: sikong } = getMove("data/wuxue/tushou.json", "空明掌法", "司空见惯");
+      const actor = makeSandboxActor();
+      const target = makeSandboxActor();
+      const atkMajor = await execScripts(kongkong.scripts, "attack", {
+        actor, castAction: "major", thisItem: makeBookItem(bookData, actor),
+        context: { move: { ...kongkong, computedLevel: 1 }, flags: { forceHit: false, damageResult: { breakdown: "" } } }
+      });
+      assert.equal(atkMajor.flags.forceHit, false);
+
+      const atkReact = await execScripts(kongkong.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        context: { move: { ...kongkong, computedLevel: 1 }, flags: { forceHit: false, damageResult: { breakdown: "" } } }
+      });
+      assert.equal(atkReact.flags.forceHit, true);
+
+      const preDmgReact = await execScripts(kongkong.scripts, "preDamage", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        context: { target, move: { ...kongkong, computedLevel: 1 }, config: { skipDamage: false } }
+      });
+      assert.equal(preDmgReact.config.skipDamage, true);
+
+      await execScripts(kongkong.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor), macrosMock: macrosSpy,
+        context: {
+          target, isHit: true, isCrit: false, isBroken: false, targetKanpo: 0,
+          move: { ...kongkong, computedLevel: 1 },
+          damageConfig: { amount: 40, type: "neigong", element: "rou" }
+        }
+      });
+      assert.equal(contestLog[0].outcome.win.targetDamage.castAction, "reaction");
+
+      resetLogs();
+      await execScripts(sikong.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor), macrosMock: macrosSpy,
+        context: {
+          target, isHit: true, isCrit: false, isBroken: false, targetKanpo: 0, baseDamage: 30,
+          move: { ...sikong, computedLevel: 1 },
+          damageConfig: { amount: 30, type: "neigong", element: "rou" }
+        }
+      });
+      assert.equal(contestLog[0].outcome.win.targetDamage.castAction, "reaction");
+    }
+
+    // 7. A8 瘴羽劲射（含无重名 target 变量回归 + 不传 castAction）
+    {
+      resetLogs();
+      const { bookData, moveData } = getMove("data/wuxue/xiao.json", "越瘴羽弓", "瘴羽劲射");
+      const actor = makeSandboxActor();
+      const dmgCalls = [];
+      const target = makeSandboxActor({ applyDamageSpy: (_t, d) => dmgCalls.push(d) });
+      const atkReact = await execScripts(moveData.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        context: { move: { ...moveData, computedLevel: 2 }, flags: { alwaysHit: false } }
+      });
+      assert.equal(atkReact.flags.alwaysHit, true);
+
+      await execScripts(moveData.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor),
+        context: { target, isHit: true, move: { ...moveData, computedLevel: 2 } }
+      });
+      assert.equal(dmgCalls.length, 1);
+      assert.equal(dmgCalls[0].amount, 20);
+      assert.equal(dmgCalls[0].type, "poison");
+      assert.equal("castAction" in dmgCalls[0], false, "A8 额外毒伤不应透传 castAction");
+      assert.ok(addedLog.some(x => x.slug === "prone"));
+    }
+
+    // 8. A9 龙凤双笙 & A10 颠倒阴阳
+    {
+      resetLogs();
+      const { bookData: b9, moveData: m9 } = getMove("data/wuxue/qinwangfu.json", "鸳鸯双刀", "龙凤双笙");
+      const actor = makeSandboxActor({ effects: [makeMockEffect("仁者", "renzhe", { stacks: 2 })] });
+      const preCtx = await execScripts(m9.scripts, "preAttack", {
+        actor, castAction: "charge", thisItem: makeBookItem(b9, actor),
+        context: { move: { ...m9, computedLevel: 1 }, scriptFlags: {} }
+      });
+      assert.equal(preCtx.scriptFlags.consumeRenzhe, true);
+      const atkCtx = await execScripts(m9.scripts, "attack", {
+        actor, castAction: "charge", thisItem: makeBookItem(b9, actor),
+        context: { move: { ...m9, computedLevel: 1 }, flags: { ...preCtx.scriptFlags, damageResult: { damage: 30, breakdown: "" } } }
+      });
+      assert.equal(atkCtx.flags.damageResult.damage, 50);
+      assert.equal(removedLog[0].slug, "renzhe");
+
+      resetLogs();
+      const { bookData: b10, moveData: m10 } = getMove("data/wuxue/daofa.json", "正两仪双刀", "颠倒阴阳");
+      const item10 = makeBookItem(b10, actor);
+      const actor10 = makeSandboxActor({ effects: [makeMockEffect("阴阳调和", "yinyangtiaohe")] });
+      const target10 = makeSandboxActor();
+      const atk10 = await execScripts(m10.scripts, "attack", {
+        actor: actor10, castAction: "charge", thisItem: item10,
+        askFn: async () => ({ status: "answered", action: "team" }),
+        context: { move: { ...m10, computedLevel: 1 }, flags: { damageResult: { damage: 40, breakdown: "" } } }
+      });
+      assert.equal(atk10.flags.damageResult.damage, 50); // + floor(50 * 0.2) = 10
+      assert.equal(atk10.flags.isTeamAttack, true);
+
+      // 非合击手动结算不应施加阴阳逆乱
+      await execScripts(m10.scripts, "hit", {
+        actor: actor10, castAction: "major", thisItem: item10,
+        context: { target: target10, isHit: true, isManual: true, move: { ...m10, computedLevel: 1 }, scriptFlags: {} }
+      });
+      assert.equal(addedLog.some(x => x.slug === "yinyangniluan"), false, "单独出招即使手动结算也不应施加阴阳逆乱");
+
+      // 自动与手动结算在持有合击标记时均应施加阴阳逆乱
+      await execScripts(m10.scripts, "hit", {
+        actor: actor10, castAction: "charge", thisItem: item10,
+        context: { target: target10, isHit: true, isManual: false, move: { ...m10, computedLevel: 1 }, scriptFlags: { isTeamAttack: true } }
+      });
+      assert.ok(addedLog.some(x => x.slug === "yinyangniluan"));
+
+      resetLogs();
+      await execScripts(m10.scripts, "hit", {
+        actor: actor10, castAction: "charge", thisItem: item10,
+        context: { target: target10, isHit: true, isManual: true, move: { ...m10, computedLevel: 1 }, scriptFlags: { isTeamAttack: true } }
+      });
+      assert.ok(addedLog.some(x => x.slug === "yinyangniluan"));
+    }
+
+    // 9. B1-B6 独孤剑诀、B7 斩钢削铁、B8 地蟒翻身、B9 海底跤龙、B10 螳螂叩首、B11 虚实相生
+    {
+      resetLogs();
+      const actor = makeSandboxActor({
+        effects: [makeMockEffect("倒地", "prone", { statuses: ["prone"] }), makeMockEffect("展翅", "zhanchi")],
+        stanceActive: true
+      });
+      const target = makeSandboxActor({ effects: [makeMockEffect("倒地", "prone", { statuses: ["prone"] })] });
+      globalThis.game.user.targets = { first: () => ({ actor: target }) };
+      try {
+        for (const mvName of ["破剑诀", "破索诀（失传）", "破掌诀（失传）", "破刀诀（失传）", "破枪诀（失传）", "破鞭诀（失传）"]) {
+          const { bookData, moveData } = getMove("data/wuxue/huashanpai.json", "独孤剑诀", mvName);
+          await execScripts(moveData.scripts, "attack", {
+            actor, castAction: "major", thisItem: makeBookItem(bookData, actor), macrosMock: macrosSpy,
+            context: { move: { ...moveData, computedLevel: 1 }, flags: {} }
+          });
+          assert.equal(contestLog.length, 0, `${mvName} 主动不应发对抗`);
+          await execScripts(moveData.scripts, "attack", {
+            actor, castAction: "reaction", thisItem: makeBookItem(bookData, actor), macrosMock: macrosSpy,
+            context: { move: { ...moveData, computedLevel: 1 }, flags: {} }
+          });
+          assert.equal(contestLog.length, 1, `${mvName} 反应应发对抗`);
+          contestLog.length = 0;
+        }
+      } finally {
+        globalThis.game.user.targets = new Set();
+      }
+
+      // B7
+      resetLogs();
+      const { bookData: b7, moveData: m7 } = getMove("data/wuxue/qingtianmen.json", "玄铁五剑", "斩钢削铁");
+      await execScripts(m7.scripts, "hit", { actor, castAction: "major", thisItem: makeBookItem(b7, actor), context: { target, isHit: true, move: m7 } });
+      assert.equal(addedLog.length, 0);
+      await execScripts(m7.scripts, "hit", { actor, castAction: "reaction", thisItem: makeBookItem(b7, actor), context: { target, isHit: true, move: m7 } });
+      assert.deepEqual(addedLog.map(x => x.slug), ["prone"]);
+
+      // B8
+      resetLogs();
+      const { bookData: b8, moveData: m8 } = getMove("data/wuxue/other2.json", "玄蛇索魂", "地蟒翻身");
+      await execScripts(m8.scripts, "attack", { actor, castAction: "charge", thisItem: makeBookItem(b8, actor), context: { move: m8, flags: {} } });
+      assert.equal(removedLog.length, 0);
+      assert.equal(auraCreateLog.length, 1);
+      await execScripts(m8.scripts, "attack", { actor, castAction: "reaction", thisItem: makeBookItem(b8, actor), context: { move: m8, flags: {} } });
+      assert.equal(removedLog[0].slug, "prone");
+      assert.equal(auraCreateLog.length, 2);
+
+      // B9
+      const { bookData: b9, moveData: m9 } = getMove("data/wuxue/sihaibiaomeng.json", "地术拳", "海底跤龙");
+      const actorProne = makeSandboxActor({ effects: [makeMockEffect("倒地", "prone", { statuses: ["prone"] })] });
+      const pre9Major = await execScripts(m9.scripts, "preDamage", {
+        actor: actorProne, castAction: "major", thisItem: makeBookItem(b9, actorProne),
+        context: { target, move: m9, config: { amount: 25 } }
+      });
+      assert.equal(pre9Major.config.amount, 25);
+      const pre9React = await execScripts(m9.scripts, "preDamage", {
+        actor: actorProne, castAction: "reaction", thisItem: makeBookItem(b9, actorProne),
+        context: { target, move: m9, config: { amount: 25 } }
+      });
+      assert.equal(pre9React.config.amount, 35);
+
+      // B10
+      resetLogs();
+      const { bookData: b10, moveData: m10 } = getMove("data/wuxue/tushou.json", "螳螂拳", "螳螂叩首");
+      const b10Item = makeBookItem(b10, actor);
+      await execScripts(m10.scripts, "hit", { actor, castAction: "major", thisItem: b10Item, context: { target, isHit: true, move: m10, scriptFlags: {} } });
+      assert.equal(addedLog.length, 0);
+      await execScripts(m10.scripts, "hit", { actor, castAction: "reaction", thisItem: b10Item, context: { target, isHit: true, move: m10, scriptFlags: {} } });
+      assert.deepEqual(addedLog.map(x => x.slug), ["cuogu"]);
+      resetLogs();
+      const atk10 = await execScripts(m10.scripts, "attack", { actor, castAction: "charge", thisItem: b10Item, context: { move: m10, flags: {} } });
+      assert.equal(atk10.flags.tanglangAirborne, true);
+      await execScripts(m10.scripts, "hit", { actor, castAction: "charge", thisItem: b10Item, context: { target, isHit: true, move: m10, scriptFlags: atk10.flags } });
+      assert.deepEqual(addedLog.map(x => x.slug), ["prone"]);
+      await execScripts(m10.scripts, "hit_once", { actor, castAction: "charge", thisItem: b10Item, context: { move: m10, scriptFlags: atk10.flags } });
+      assert.deepEqual(removedLog.map(x => x.slug), ["zhanchi"]);
+
+      // B11
+      const { bookData: b11, moveData: m11 } = getMove("data/wuxue/xiao.json", "长生绝", "虚实相生");
+      const b11Item = makeBookItem(b11, actor);
+      const ctx11Major = await execScripts(m11.scripts, "attack", { actor, castAction: "major", thisItem: b11Item, context: { move: m11, flags: { feintLevel: 0 } } });
+      assert.equal(ctx11Major.flags.feintLevel, 0);
+      const ctx11Charge = await execScripts(m11.scripts, "attack", { actor, castAction: "charge", thisItem: b11Item, context: { move: m11, flags: { feintLevel: 0 } } });
+      assert.equal(ctx11Charge.flags.feintLevel, 1);
+    }
+
+    // 10. C2 人入囚笼（恰好 6 层离恨与 5 层中止）
+    {
+      resetLogs();
+      const { bookData, moveData } = getMove("data/wuxue/bishou.json", "囚徒刺", "人入囚笼");
+      const actor5 = makeSandboxActor({ effects: [makeMockEffect("离恨", "lihen", { stacks: 5 })] });
+      const pre5 = await execScripts(moveData.scripts, "preAttack", {
+        actor: actor5, castAction: "reaction", thisItem: makeBookItem(bookData, actor5),
+        context: { move: moveData, scriptFlags: {}, abort: false }
+      });
+      assert.equal(pre5.abort, true);
+
+      const actor6 = makeSandboxActor({ effects: [makeMockEffect("离恨", "lihen", { stacks: 6 })] });
+      const item6 = makeBookItem(bookData, actor6);
+      const pre6 = await execScripts(moveData.scripts, "preAttack", {
+        actor: actor6, castAction: "reaction", thisItem: item6,
+        context: { move: moveData, scriptFlags: {}, abort: false }
+      });
+      assert.equal(pre6.abort, false);
+      assert.equal(pre6.scriptFlags.consumeLihenStacks, 6);
+      const atk6 = await execScripts(moveData.scripts, "attack", {
+        actor: actor6, castAction: "reaction", thisItem: item6,
+        context: { move: moveData, flags: { ...pre6.scriptFlags } }
+      });
+      assert.equal(removedLog[0].slug, "lihen");
+      assert.equal(removedLog[0].amount, 6);
+      assert.equal(atk6.flags.lihenStacksBeforeReaction, 6);
+      await execScripts(moveData.scripts, "hit", {
+        actor: actor6, castAction: "reaction", thisItem: item6,
+        context: { target: makeSandboxActor(), isHit: true, move: moveData, scriptFlags: atk6.flags }
+      });
+      const xujinAdd = addedLog.find(x => x.slug === "xujin");
+      assert.equal(xujinAdd?.count, 3, "恰好 6 层离恨以反应施展后仍应按原始层数获得 3 层蓄劲");
+    }
+
+    // 11. C7/C10/C15/C16/C19/C20/C21/C28/C29/C30/C31/C32
+    {
+      resetLogs();
+      const actor = makeSandboxActor({
+        effects: [
+          makeMockEffect("惊涛", "jingtao", { stacks: 1 }),
+          makeMockEffect("棍势", "gunshi", { stacks: 3 }),
+          makeMockEffect("起", "qingping_qi"),
+          makeMockEffect("承", "qingping_cheng"),
+          makeMockEffect("转", "qingping_zhuan")
+        ]
+      });
+      const target = makeSandboxActor();
+
+      const { bookData: bC7, moveData: mC7 } = getMove("data/wuxue/daofa.json", "三板斧", "鬼剔牙");
+      const ctxC7 = await execScripts(mC7.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC7, actor),
+        context: { move: { ...mC7, computedLevel: 2 }, flags: { bonusFeint: 0 } }
+      });
+      assert.equal(ctxC7.flags.bonusFeint, 2);
+
+      const { bookData: bC10, moveData: mC10 } = getMove("data/wuxue/gongchuagn2026.json", "四藤绞虎阵", "万藤穿心");
+      await execScripts(mC10.scripts, "hit", { actor, castAction: "reaction", thisItem: makeBookItem(bC10, actor), context: { target, isHit: true, move: mC10 } });
+      await execScripts(mC10.scripts, "hit_once", { actor, castAction: "reaction", thisItem: makeBookItem(bC10, actor), context: { hitCount: 1, move: mC10 } });
+      assert.ok(addedLog.some(x => x.slug === "prone"));
+      assert.equal(chatMessages.length, 0);
+
+      const { bookData: bC15, moveData: mC15 } = getMove("data/wuxue/qimen.json", "六合圈", "羽飞双擎");
+      const ctxC15 = await execScripts(mC15.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC15, actor),
+        context: { move: mC15, flags: { damageResult: { damage: 15, breakdown: "" } } }
+      });
+      assert.equal(ctxC15.flags.damageResult.damage, 25);
+
+      const { bookData: bC16, moveData: mC16 } = getMove("data/wuxue/qingtianmen.json", "神剑四式", "快势-惊雷闪电");
+      const ctxC16 = await execScripts(mC16.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC16, actor),
+        context: { move: mC16, flags: { alwaysHit: false } }
+      });
+      assert.equal(ctxC16.flags.alwaysHit, true);
+
+      // C19
+      resetLogs();
+      const { bookData: bC19, moveData: mC19 } = getMove("data/wuxue/tushou.json", "惊涛骇浪掌", "大浪淘沙");
+      const pre19 = await execScripts(mC19.scripts, "preAttack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC19, actor),
+        context: { move: mC19, scriptFlags: {}, abort: false }
+      });
+      assert.equal(pre19.abort, false);
+      await execScripts(mC19.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC19, actor),
+        context: { move: mC19, flags: { ...pre19.scriptFlags } }
+      });
+      assert.equal(removedLog[0].slug, "jingtao");
+
+      // C20 hit_once 单次 1 层
+      resetLogs();
+      const { bookData: bC20, moveData: mC20 } = getMove("data/wuxue/wanfosi.json", "八部天龙剑", "天人掷电");
+      await execScripts(mC20.scripts, "hit_once", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC20, actor),
+        askFn: async () => ({ status: "answered", action: "airborne" }),
+        context: { hitCount: 3, move: mC20 }
+      });
+      assert.equal(addedLog.length, 1);
+      assert.equal(addedLog[0].slug, "wuxue_babu_huashen");
+      assert.equal(addedLog[0].count, 1);
+
+      // C21
+      resetLogs();
+      const { bookData: bC21, moveData: mC21 } = getMove("data/wuxue/xiao.json", "沧澜水刃", "浪涌穿舟");
+      const atk21 = await execScripts(mC21.scripts, "attack", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC21, actor),
+        context: { move: { ...mC21, computedLevel: 3 }, flags: { alwaysHit: false } }
+      });
+      assert.equal(atk21.flags.alwaysHit, true);
+      await execScripts(mC21.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC21, actor),
+        context: { target, isHit: true, move: { ...mC21, computedLevel: 3 } }
+      });
+      assert.equal(addedLog[0].effOrId.duration.value, 3);
+
+      // C28
+      const { bookData: bC28, moveData: mC28 } = getMove("data/wuxue/daofa.json", "三板斧", "掏耳朵");
+      const atk28Free = await execScripts(mC28.scripts, "attack", {
+        actor, castAction: "free", thisItem: makeBookItem(bC28, actor),
+        askFn: async () => ({ status: "answered", action: "derived" }),
+        context: { move: mC28, flags: { damageResult: { damage: 20, breakdown: "" } } }
+      });
+      assert.equal(atk28Free.flags.damageResult.damage, 70);
+
+      // C29
+      const { bookData: bC29, moveData: mC29 } = getMove("data/wuxue/sanshou.json", "太阴伏魔掌", "太阴伏魔掌");
+      const atk29Full = await execScripts(mC29.scripts, "attack", {
+        actor, castAction: "full", thisItem: makeBookItem(bC29, actor),
+        context: { move: mC29, flags: { damageResult: { damage: 25, breakdown: "" } } }
+      });
+      assert.equal(atk29Full.flags.damageResult.damage, 35);
+
+      // C30
+      resetLogs();
+      const { bookData: bC30, moveData: mC30 } = getMove("data/wuxue/tushou.json", "灭神掌", "苍生尽灭");
+      const pre30Minor = await execScripts(mC30.scripts, "preDamage", {
+        actor, castAction: "minor", thisItem: makeBookItem(bC30, actor),
+        context: { target, move: mC30, config: { skipDamage: false } }
+      });
+      assert.equal(pre30Minor.config.skipDamage, true);
+      await execScripts(mC30.scripts, "hit", {
+        actor, castAction: "reaction", thisItem: makeBookItem(bC30, actor),
+        askFn: async () => ({ status: "answered", action: "airborne" }),
+        context: { target, isHit: true, move: mC30 }
+      });
+      assert.equal(chatMessages.length, 1);
+
+      // C31
+      resetLogs();
+      const { bookData: bC31, moveData: mC31 } = getMove("data/wuxue/qinwangfu.json", "五郎八卦棍", "挑纵手");
+      const pre31 = await execScripts(mC31.scripts, "preAttack", {
+        actor, castAction: "free", thisItem: makeBookItem(bC31, actor),
+        context: { move: mC31, scriptFlags: {} }
+      });
+      await execScripts(mC31.scripts, "attack", {
+        actor, castAction: "free", thisItem: makeBookItem(bC31, actor),
+        context: { move: mC31, flags: { ...pre31.scriptFlags } }
+      });
+      assert.deepEqual(removedLog, [{ actorId: actor.id, slug: "gunshi", amount: 3 }]);
+
+      // C32
+      resetLogs();
+      const { bookData: bC32, moveData: mC32 } = getMove("data/wuxue/yueqi.json", "清平曲", "白发谁家翁媪");
+      const pre32 = await execScripts(mC32.scripts, "preAttack", {
+        actor, castAction: "free", thisItem: makeBookItem(bC32, actor),
+        context: { move: mC32, scriptFlags: {} }
+      });
+      await execScripts(mC32.scripts, "attack", {
+        actor, castAction: "free", thisItem: makeBookItem(bC32, actor),
+        context: { move: mC32, flags: { ...pre32.scriptFlags } }
+      });
+      assert.deepEqual(removedLog.map(x => x.slug), ["qingping_qi", "qingping_cheng", "qingping_zhuan"]);
+    }
+
+    // 12. C23 梨花飘雪（3 米敌方去重、透传 castAction、无网格降级）
+    {
+      resetLogs();
+      const { bookData, moveData } = getMove("data/wuxue/xiao.json", "七秀七绝", "梨花飘雪");
+      assert.equal(moveData.scripts.some(s => s.trigger === "attack"), false);
+      const splashCalls = [];
+      const attacker = makeSandboxActor({
+        id: "atk-c23",
+        uuid: "Actor.atk-c23",
+        effects: [makeMockEffect("剑影", "jianying")],
+        stats: { shencai: { total: 50 } }
+      });
+      const mainTarget = makeSandboxActor({ id: "main-c23", uuid: "Actor.main-c23", applyDamageSpy: (t, d) => splashCalls.push({ t, d }) });
+      const enemyA = makeSandboxActor({ id: "enA", uuid: "Actor.enA", applyDamageSpy: (t, d) => splashCalls.push({ t, d }) });
+      const allyB = makeSandboxActor({ id: "allyB", uuid: "Actor.allyB", applyDamageSpy: (t, d) => splashCalls.push({ t, d }) });
+      const scene = {
+        grid: { isGridless: false },
+        tokens: [
+          { uuid: "Token.atk", actor: attacker, disposition: 1 },
+          { uuid: "Token.main", actor: mainTarget, disposition: -1 },
+          { uuid: "Token.enA1", actor: enemyA, disposition: -1 },
+          { uuid: "Token.enA2", actor: enemyA, disposition: -1 },
+          { uuid: "Token.allyB", actor: allyB, disposition: 1 }
+        ]
+      };
+      const mainTokenDoc = { uuid: "Token.main", parent: scene, actor: mainTarget };
+      globalThis.fromUuid = async u => (u === "Token.main" ? mainTokenDoc : null);
+      globalThis.game.xjzl.aura.queryTokens = async () => [attacker, mainTarget, enemyA, enemyA, allyB];
+
+      await execScripts(moveData.scripts, "hit", {
+        actor: attacker, castAction: "reaction", thisItem: makeBookItem(bookData, attacker),
+        context: {
+          target: mainTarget, targetTokenUuid: "Token.main", isHit: true, element: "yin",
+          move: { ...moveData, computedLevel: 2 }
+        }
+      });
+      assert.equal(splashCalls.length, 1);
+      assert.equal(splashCalls[0].t.id, "enA");
+      assert.equal(splashCalls[0].d.amount, 20);
+      assert.equal(splashCalls[0].d.castAction, "reaction");
+      assert.equal(removedLog[0].slug, "jianying");
+      assert.equal(chatMessages.length, 1);
+
+      // 无网格场景降级：不删剑影，不溅射，发手动提醒卡
+      resetLogs();
+      splashCalls.length = 0;
+      attacker.effects.push(makeMockEffect("剑影", "jianying"));
+      const gridlessTokenDoc = { uuid: "Token.gridless", parent: { grid: { isGridless: true } }, actor: mainTarget };
+      globalThis.fromUuid = async () => gridlessTokenDoc;
+      await execScripts(moveData.scripts, "hit", {
+        actor: attacker, castAction: "reaction", thisItem: makeBookItem(bookData, attacker),
+        context: {
+          target: mainTarget, targetTokenUuid: "Token.gridless", isHit: true, element: "yin",
+          move: { ...moveData, computedLevel: 2 }
+        }
+      });
+      assert.equal(splashCalls.length, 0);
+      assert.equal(removedLog.length, 0);
+      assert.equal(chatMessages.length, 1);
+      assert.ok(chatMessages[0].content.includes("未能解析主目标所在网格场景"));
+    }
+
+    // 13. D1-D8 跨物品联动
+    {
+      resetLogs();
+      // D1 极烈神枪 / 焚江（lvl=2 刷新同步 dmgBonus=20 + 攻击加成 + 治疗与普攻不加 + 趁虚而入加成）
+      const gunfa = loadJson("data/wuxue/gunfa.json");
+      const jilie = gunfa.find(b => b.name.includes("极烈神枪"));
+      const fenjiangMove = jilie.system.moves.find(m => m.name === "焚江");
+      const fenjiangAE = jilie.effects.find(e => e.name === "焚江煮海");
+      const actor = makeSandboxActor({
+        effects: [makeMockEffect("焚江煮海", "fenjiang", { flags: { dmgBonus: 10 } })]
+      });
+      await execScripts(fenjiangMove.scripts, "hit", {
+        actor, castAction: "major", thisItem: makeBookItem(jilie, actor),
+        context: { target: actor, isHit: true, move: { ...fenjiangMove, computedLevel: 2 } }
+      });
+      const updatedAE = actor.effects.find(e => e.getFlag("xjzl-system", "slug") === "fenjiang");
+      assert.equal(updatedAE.getFlag("xjzl-system", "dmgBonus"), 20, "刷新既有焚江煮海时也应同步最新 dmgBonus");
+
+      const aeScripts = fenjiangAE.flags["xjzl-system"].scripts;
+      const d1Atk = await execScripts(aeScripts, "attack", {
+        actor, castAction: "reaction", thisEffect: updatedAE,
+        context: { actionType: "attack", move: { type: "real", id: "m1" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d1Atk.flags.damageResult.damage, 30);
+      const d1Heal = await execScripts(aeScripts, "attack", {
+        actor, castAction: "reaction", thisEffect: updatedAE,
+        context: { actionType: "heal", move: { type: "qi", actionType: "heal" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d1Heal.flags.damageResult.damage, 10, "反应治疗气招不应误加焚江伤害");
+      const d1Basic = await execScripts(aeScripts, "attack", {
+        actor, castAction: "reaction", thisEffect: updatedAE,
+        context: { actionType: "attack", move: { type: "basic", id: "basic-attack" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d1Basic.flags.damageResult.damage, 10);
+      const d1Opp = await execScripts(aeScripts, "attack", {
+        actor, castAction: "reaction", thisEffect: updatedAE,
+        context: { actionType: "attack", move: { type: "basic", id: "opportunity-attack" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d1Opp.flags.damageResult.damage, 30);
+
+      // D2 绣春刀
+      const xiuchun = loadJson("data/weapons/blade.json").find(i => i.name === "绣春刀");
+      const d2Wuxue = await execScripts(xiuchun.system.scripts, "preAttack", {
+        actor, castAction: "reaction",
+        context: { item: { type: "wuxue" }, costConfig: { mp: 3 } }
+      });
+      assert.equal(d2Wuxue.costConfig.mp, 0);
+      const d2Major = await execScripts(xiuchun.system.scripts, "preAttack", {
+        actor, castAction: "major",
+        context: { item: { type: "wuxue" }, costConfig: { mp: 8 } }
+      });
+      assert.equal(d2Major.costConfig.mp, 8);
+
+      // D3 破云指环
+      const poyun = loadJson("data/weapons/unarmed.json").find(i => i.name === "破云指环");
+      const d3Atk = await execScripts(poyun.system.scripts, "attack", {
+        actor, castAction: "reaction",
+        context: { actionType: "attack", move: { type: "real" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d3Atk.flags.damageResult.damage, 30);
+      const d3Heal = await execScripts(poyun.system.scripts, "attack", {
+        actor, castAction: "reaction",
+        context: { actionType: "heal", move: { type: "qi" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
+      });
+      assert.equal(d3Heal.flags.damageResult.damage, 10);
+
+      // D4-D7 清玉套装 4 件叠加
+      const qingyuScripts = [
+        loadJson("data/armor/head.json").find(i => i.name === "清玉头饰").system.scripts,
+        loadJson("data/armor/top.json").find(i => i.name === "清玉上衣").system.scripts,
+        loadJson("data/armor/bottom.json").find(i => i.name === "清玉下衣").system.scripts,
+        loadJson("data/armor/shoes.json").find(i => i.name === "清玉鞋").system.scripts
+      ].flat();
+      const d4React = await execScripts(qingyuScripts, "preTake", {
+        actor, castAction: "reaction", context: { output: { damage: 35 } }
+      });
+      assert.equal(d4React.output.damage, 0);
+      const d4Major = await execScripts(qingyuScripts, "preTake", {
+        actor, castAction: "major", context: { output: { damage: 35 } }
+      });
+      assert.equal(d4Major.output.damage, 35);
+
+      // D8 五绝神典（一/二阶无此脚本，圆满阶段覆盖武学/气招攻击/趁虚而入，排除普攻/反击/精神伤害）
+      const wujue = loadJson("data/neigong/jianghushili3.json").find(i => i.name === "《五绝神典》");
+      assert.equal(wujue.system.config.stage1.scripts.some(s => s.trigger === "preDamage"), false);
+      assert.equal(wujue.system.config.stage2.scripts.some(s => s.trigger === "preDamage"), false);
+      const stage3Scripts = wujue.system.config.stage3.scripts;
+      for (const [label, castAction, move, type, isCrit, expected] of [
+        ["武学实招反应暴击", "reaction", { type: "real", id: "m1" }, "waigong", true, true],
+        ["攻击气招反应暴击", "reaction", { type: "qi", actionType: "attack", id: "m2" }, "neigong", true, true],
+        ["趁虚而入反应暴击", "reaction", { type: "basic", id: "opportunity-attack" }, "waigong", true, true],
+        ["普攻反应暴击不生效", "reaction", { type: "basic", id: "basic-attack" }, "waigong", true, false],
+        ["反击反应暴击不生效", "reaction", { type: "counter", id: "m3" }, "waigong", true, false],
+        ["精神伤害不需命中检定不生效", "reaction", { type: "real", id: "m4" }, "mental", true, false],
+        ["主要动作暴击不生效", "major", { type: "real", id: "m1" }, "waigong", true, false]
+      ]) {
+        const res = await execScripts(stage3Scripts, "preDamage", {
+          actor, castAction,
+          context: { move, outcome: { isCrit }, config: { type, applyCritDamage: false } }
+        });
+        assert.equal(res.config.applyCritDamage, expected, label);
+      }
+    }
+  } finally {
+    globalThis.game.xjzl.api.effects.addEffect = origAddEffect;
+    globalThis.game.xjzl.api.effects.removeEffect = origRemoveEffect;
+    globalThis.game.xjzl.api.effects.getStatus = origGetStatus;
+    globalThis.game.xjzl.aura = origAura;
+    globalThis.fromUuid = origFromUuid;
+    globalThis.CONST.TOKEN_DISPOSITIONS = origTokenDisp;
+    globalThis.foundry.applications.api.DialogV2.confirm = origDialogConfirm;
+  }
+});

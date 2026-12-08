@@ -20,7 +20,7 @@
                     "targetInfo": "周围敌人",
                     "actionCost": "蓄力动作",
                     "description": "<p>蓄力动作，运功向空中挥洒剑气，对周围敌方造成 0.3 内息点内功伤害。<br>若有敌人处于半空中，可消耗反应动作释放此招，立于原地挥剑，攻击空中目标并将其击倒。</p><p>升级:招式伤害+5，内力消耗+2。</p>",
-                    "automationNote": "伤害计算自动化。反应动作、攻击空中目标及击倒效果需手动处理。",
+                    "automationNote": "伤害计算自动；以反应动作命中后自动施加[倒地]（仅对空中目标施放由玩家确认）。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -37,7 +37,15 @@
                             4,
                             6
                         ]
-                    }
+                    },
+                    "scripts": [
+                        {
+                            "label": "对空击倒",
+                            "trigger": "hit",
+                            "active": true,
+                            "script": "if (args.isHit && args.isReaction && args.target) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}"
+                        }
+                    ]
                 },
                 {
                     "name": "虚实分时",
@@ -1684,7 +1692,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>（可消耗反应动作释放）飞射剑气对目标造成 0.5 内息点内功伤害，若目标无架招，将其击倒。</p><p>若有敌人处于半空中，可消耗反应动作原地释放，剑气射敌于空，造成伤害并将其击倒。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+2。</p>",
-                    "automationNote": "命中无架招自动击倒。半空判定为环境判断，请手动处理额外击倒情况。",
+                    "automationNote": "命中无架招目标，或以反应动作命中后自动施加[倒地]。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -1704,9 +1712,9 @@
                     },
                     "scripts": [
                         {
-                            "label": "无架招击倒",
+                            "label": "无架招或反应击倒",
                             "trigger": "hit",
-                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    const prone = game.xjzl.api.effects.getStatus('prone');\n    if (prone) await game.xjzl.api.effects.addEffect(args.target, prone);\n}",
+                            "script": "if (args.isHit && args.target && (!args.target.system.martial?.stanceActive || args.isReaction)) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}",
                             "active": true
                         }
                     ]
@@ -2208,7 +2216,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>挽剑直刺，剑气对目标造成伤害，若目标无架招，可将其击飞 1 米。</p><p>若有敌人处于半空中，可以消耗反应动作释放此招，蹬地而起，腾空直刺，造成伤害并将其击倒。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+4。</p>",
-                    "automationNote": "击飞、击倒手动。",
+                    "automationNote": "以反应动作命中后自动施加[倒地]；常规命中无架招目标发送击飞1米提示。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -2233,9 +2241,9 @@
                     },
                     "scripts": [
                         {
-                            "label": "状态效果提示",
+                            "label": "状态效果与对空击倒",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    if (!args.target.system.martial.stanceActive) {\n        ui.notifications.info(`${args.target.name} 被击飞1米`);\n    }\n}",
+                            "script": "if (!args.isHit || !args.target) return;\nif (args.isReaction) {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n    return;\n}\nif (!args.target.system.martial?.stanceActive) {\n    ui.notifications.info(`${args.target.name} 被击飞1米`);\n}",
                             "active": true
                         }
                     ]
@@ -2582,7 +2590,7 @@
                     "targetInfo": "范围",
                     "actionCost": "蓄力动作",
                     "description": "<p>龙腾出海，气劲喷薄，对周围敌人造成伤害，并添加“下盘不稳”，持续一回合。</p><p>若有人处于半空中，你可以消耗反应动作，站在原地释放此招，伤敌并将他们击落倒地。</p><p><strong>升级：</strong>招式伤害+10，内力消耗+8。</p>",
-                    "automationNote": "命中施加下盘不稳自动。击落倒地手动。",
+                    "automationNote": "命中自动施加1回合[下盘不稳]；以反应动作命中后弹窗确认目标是否处于半空，确认后自动施加[倒地]。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -2607,9 +2615,9 @@
                     },
                     "scripts": [
                         {
-                            "label": "下盘不稳",
+                            "label": "下盘不稳与对空击落",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    const eff = game.xjzl.api.effects.getStatus('unstable');\n    if(eff) {\n       const data = foundry.utils.deepClone(eff);\n       data.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n       await game.xjzl.api.effects.addEffect(args.target, data);\n    }\n}",
+                            "script": "if (!args.isHit || !args.target) return;\nawait game.xjzl.api.effects.addEffect(args.target, {\n    id: \"unstable\",\n    duration: { value: 1, units: \"rounds\", expiry: \"turnStart\" }\n});\nif (!args.isReaction) return;\nconst answer = await ask({\n    title: \"蛟龙出海 - 对空击落确认\",\n    content: `<p>目标 <b>${args.target.name}</b> 是否处于<b>半空中</b>？</p><p>确认后将为其施加 [倒地]。</p>`,\n    buttons: [\n        { action: \"airborne\", label: \"处于半空（击落倒地）\", icon: \"fas fa-arrow-down\", default: true },\n        { action: \"ground\", label: \"不在半空\", icon: \"fas fa-times\" }\n    ]\n});\nif (answer.status === \"answered\" && answer.action === \"airborne\") {\n    await game.xjzl.api.effects.addEffect(args.target, \"prone\");\n}",
                             "active": true
                         }
                     ]
