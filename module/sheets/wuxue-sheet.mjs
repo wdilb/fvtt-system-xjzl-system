@@ -208,6 +208,7 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
         };
 
         context.isJianghuShiLi = this.document.system.sect === "jianghushili";
+        context.actionCostChoices = CONFIG.XJZL?.actionCostChoices || XJZL.actionCostChoices;
 
         // 触发器下拉选项
         context.scriptTriggerChoices = {};

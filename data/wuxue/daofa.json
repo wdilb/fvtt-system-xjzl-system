@@ -4761,16 +4761,16 @@
                 {
                     "name": "雷劈五岳",
                     "type": "qi",
-                    "actionType": "attack",
+                    "actionType": "buff",
                     "element": "yang",
-                    "damageType": "waigong",
+                    "damageType": "none",
                     "weaponType": "blade",
                     "weaponSubtype": "单刀",
                     "range": "@{3 + @up|3}米",
                     "targetInfo": "范围",
                     "actionCost": "次要动作",
                     "description": "<p>一口气劈出 5 道刀气，击飞周围 @{3 + @up|3} 米内所有敌人 5 米，每击飞 1 人，获得 1 层“雷霆”状态，此招一次最多获得 2 层雷霆。</p><p><strong>升级：</strong>招式范围+1 米，最多获得的“雷霆”状态+1 层，内力消耗+4。</p>",
-                    "automationNote": "雷霆增伤自动。击飞手动。获雷霆自动。",
+                    "automationNote": "击飞手动；应用效果时按选中有效目标自动获得对应层数[雷霆]（空放不获层）。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -4785,16 +4785,10 @@
                     },
                     "scripts": [
                         {
-                            "label": "雷霆增伤",
-                            "trigger": "calc",
-                            "active": true,
-                            "script": "const thunder = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"leiting\");\nif (thunder) {\n    const stacks = thunder.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    const bonus = stacks * 10;\n    args.output.damage += bonus;\n    args.output.bonusDesc.push(`雷霆增伤 +${bonus}`);\n}"
-                        },
-                        {
                             "label": "命中获雷霆",
                             "trigger": "hit_once",
                             "active": true,
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst limit = 2 + (lvl - 1);\nconst gain = Math.min(args.hitCount, limit);\nif (gain > 0) {\n    const eff = thisItem.effects.getName(\"雷霆\").toObject();\n    for(let i=0; i<gain; i++) {\n        await game.xjzl.api.effects.addEffect(actor, eff);\n    }\n    ui.notifications.info(`雷劈五岳：获得 ${gain} 层 [雷霆]`);\n}"
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst limit = 2 + (lvl - 1);\nconst validTargets = Array.isArray(args.targets)\n    ? args.targets.filter(t => t.target && t.target.uuid !== actor.uuid)\n    : [];\nconst gain = Math.min(validTargets.length, limit);\nif (gain > 0) {\n    const eff = thisItem.effects.getName(\"雷霆\").toObject();\n    delete eff._id;\n    eff.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, eff, gain);\n    ui.notifications.info(`雷劈五岳：获得 ${gain} 层 [雷霆]`);\n}"
                         }
                     ]
                 },

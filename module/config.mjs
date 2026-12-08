@@ -25,6 +25,28 @@ XJZL.moveTypes = {
   // ultimate: "XJZL.Wuxue.Type.ultimate"  把绝招从招式类型中移除
 };
 
+// 3.1 施展动作枚举（运行期稳定英文 key -> 本地化键）
+XJZL.castActions = {
+  swift: "XJZL.ActionCost.Swift",
+  minor: "XJZL.ActionCost.Minor",
+  major: "XJZL.ActionCost.Major",
+  charge: "XJZL.ActionCost.Charge",
+  full: "XJZL.ActionCost.Full",
+  reaction: "XJZL.ActionCost.Reaction",
+  free: "XJZL.ActionCost.Free"
+};
+
+// 3.2 武学编辑器动作消耗标准候选项（兼容等级公式输入）
+XJZL.actionCostChoices = [
+  "简要动作",
+  "次要动作",
+  "主要动作",
+  "蓄力动作",
+  "全回合动作",
+  "反应动作",
+  "无"
+];
+
 // 4. 属性 (通用)
 XJZL.elements = {
   none: "XJZL.Elements.None",

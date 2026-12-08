@@ -9,7 +9,14 @@ import { queueUltimateEffect } from "../managers/ultimate-fx-manager.mjs";
 import { unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
 import { XJZLActiveEffect } from "./active-effect.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
-import { buildWeaponSnapshot, injectWeaponArg } from "../utils/utils.mjs";
+import {
+  buildWeaponSnapshot,
+  getCastActionChoices,
+  getCastActionLabel,
+  injectCastActionArgs,
+  injectWeaponArg,
+  normalizeCastAction
+} from "../utils/utils.mjs";
 import { TargetManager } from "../managers/target-manager.mjs";
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
@@ -1659,7 +1666,7 @@ export class XJZLItem extends Item {
    * 步骤 0: 动态配置弹窗
    * 根据招式类型显示不同的输入框
    */
-  async _promptRollConfiguration(move, effectiveMode = "attack") {
+  async _promptRollConfiguration(move, effectiveMode = "attack", options = {}) {
     if (move.type === "stance") return {};
 
     const formId = `roll-config-${foundry.utils.randomID()}`;
@@ -1668,11 +1675,20 @@ export class XJZLItem extends Item {
     const isHeal = effectiveMode === "heal";
     const isAttack = effectiveMode === "attack";
     const currentDamageType = move.damageType || "waigong";
+    const moveActionType = move.actionType || "buff";
+    const defaultCastAction = options.defaultCastAction ?? normalizeCastAction(move.actionCost, "major");
+    const initialCastAction = options.initialCastAction
+      ? normalizeCastAction(options.initialCastAction, defaultCastAction)
+      : defaultCastAction;
 
-    // 初始显隐逻辑
-    const needsAttack = isAttack && move.type !== "counter" && ["waigong", "neigong"].includes(currentDamageType);
-    const needsDamage = isHeal || isAttack;
-    const canCrit = isAttack && move.type !== "counter";
+    const isPureBuffQi = move.type === "qi" && moveActionType === "buff";
+
+    // 初始显隐逻辑：生效模式为 attack 且非反击、伤害类型为内/外功时显示命中区；纯 Buff 气招仅保留招式类型、施展动作与无消耗出招；
+    // 纯 Buff/治疗气招只初始隐藏暴击区，canCrit 默认勾选仍由非反击 + 非反应动作决定，以便临时切为实招/虚招时保留正确默认值。
+    const needsAttack = isAttack && (move.type !== "counter") && ["waigong", "neigong"].includes(currentDamageType);
+    const needsDamage = !isPureBuffQi && (isHeal || isAttack);
+    const showCritSection = isAttack && (move.type !== "counter");
+    const canCrit = (move.type !== "counter") && (initialCastAction !== "reaction");
 
     // 准备下拉框选项
     const moveTypes = {
@@ -1692,11 +1708,19 @@ export class XJZLItem extends Item {
       damageTypes: damageTypes,
       currentMoveType: move.type,
       currentDamageType: currentDamageType,
+      actionType: moveActionType,
+      // 施展动作
+      showCastAction: true,
+      castActionChoices: getCastActionChoices(defaultCastAction),
+      currentCastAction: initialCastAction,
       // 初始状态控制 (用于 Handlebars 里的 display: none)
+      hideDamageType: isPureBuffQi,
+      hideDesperate: isPureBuffQi,
       needsAttack: needsAttack,
       isFeint: move.type === "feint",
       needsDamage: needsDamage,
       isHeal: isHeal,
+      showCritSection: showCritSection,
       canCrit: canCrit
     };
 
@@ -1714,6 +1738,10 @@ export class XJZLItem extends Item {
         const refreshUI = () => {
           const mType = root.querySelector('[name="overrideMoveType"]').value;
           const dType = root.querySelector('[name="overrideDamageType"]').value;
+          const isQi = mType === "qi";
+          const isPureBuff = isQi && moveActionType === "buff";
+          const isHealMode = isQi && moveActionType === "heal";
+          const isEffectiveAttack = !isPureBuff && !isHealMode;
 
           // 辅助函数：强制设置显示/隐藏，防止 CSS !important 干扰
           const setVisible = (el, isVisible, displayType = "block") => {
@@ -1726,23 +1754,53 @@ export class XJZLItem extends Item {
             }
           };
 
+          // 0. 伤害类型字段: 纯 Buff 气招隐藏
+          const damageTypeField = root.querySelector('[data-field="damageType"]');
+          setVisible(damageTypeField, !isPureBuff, "block");
+
           // 1. 虚招板块: 只有类型是 feint 才显示
           const feintSection = root.querySelector('[data-section="feint"]');
           setVisible(feintSection, mType === "feint", "block");
 
-          // 2. 攻击板块: 只有是外功/内功且不是反击 才显示
-          const needsAtk = (mType !== "counter") && ["waigong", "neigong"].includes(dType);
+          // 2. 攻击板块: 生效模式为攻击、非反击且为外功/内功才显示（包含攻击型气招）
+          const needsAtk = isEffectiveAttack && (mType !== "counter") && ["waigong", "neigong"].includes(dType);
           const atkSection = root.querySelector('[data-section="attack"]');
           setVisible(atkSection, needsAtk, "block");
 
-          // 3. 暴击板块: 反击不能暴击
+          // 3. 伤害板块: 纯 Buff 气招隐藏
+          const dmgSection = root.querySelector('[data-section="damage"]');
+          setVisible(dmgSection, !isPureBuff, "block");
+
+          // 4. 暴击板块: 仅攻击生效模式且非反击可配置暴击
           const critSection = root.querySelector('[data-section="crit"]');
-          setVisible(critSection, mType !== "counter", "flex");
+          setVisible(critSection, isEffectiveAttack && (mType !== "counter"), "flex");
+
+          // 5. 濒死一击: 纯 Buff 气招隐藏
+          const desperateSection = root.querySelector('[data-section="desperate"]');
+          setVisible(desperateSection, !isPureBuff, "block");
         };
 
         // 绑定 Change 事件
         root.querySelector('[name="overrideMoveType"]').addEventListener("change", refreshUI);
         root.querySelector('[name="overrideDamageType"]').addEventListener("change", refreshUI);
+
+        // 施展动作切入/切出 reaction 时自动取消/恢复 canCrit，尊重玩家后续手动勾选
+        const castActionSelect = root.querySelector('[name="castAction"]');
+        if (castActionSelect) {
+          let prevAction = castActionSelect.value;
+          castActionSelect.addEventListener("change", () => {
+            const nextAction = castActionSelect.value;
+            const canCritInput = root.querySelector('[name="canCrit"]');
+            if (canCritInput) {
+              if (nextAction === "reaction" && prevAction !== "reaction") {
+                canCritInput.checked = false;
+              } else if (prevAction === "reaction" && nextAction !== "reaction") {
+                canCritInput.checked = true;
+              }
+            }
+            prevAction = nextAction;
+          });
+        }
         // -------------------------
         refreshUI();
         // 点击计数器事件委托
@@ -1781,6 +1839,7 @@ export class XJZLItem extends Item {
             // 获取覆写的值
             overrideMoveType: getVal("overrideMoveType"),
             overrideDamageType: getVal("overrideDamageType"),
+            castAction: getVal("castAction"),
 
             bonusAttack: parseInt(getVal("bonusAttack")) || 0,
             bonusFeint: parseInt(getVal("bonusFeint")) || 0,
@@ -1842,14 +1901,34 @@ export class XJZLItem extends Item {
         else initialEffectiveMode = "buff"; //兜底
       }
 
+      // 解析招式默认动作与预选动作（严禁覆写 move.actionCost）
+      const defaultCastAction = normalizeCastAction(originalMove.actionCost, "major");
+      const initialCastAction = options.castAction
+        ? normalizeCastAction(options.castAction, defaultCastAction)
+        : defaultCastAction;
+
       // === 玩家配置弹窗 (Dialog) ===
-      let config = { bonusAttack: 0, bonusFeint: 0, bonusDamage: 0, canCrit: true, manualAttackLevel: 0, manualFeintLevel: 0, isFree: false, isDesperate: false, alwaysHit: false };
-      // 架招不需要弹窗，Buff类气招如果没选目标也不弹窗
-      // 但如果是 heal/attack 类气招，即使没选目标也可能需要弹窗调数值
-      const needsDialog = initialEffectiveMode !== "buff";
+      let config = {
+        bonusAttack: 0,
+        bonusFeint: 0,
+        bonusDamage: 0,
+        canCrit: true,
+        manualAttackLevel: 0,
+        manualFeintLevel: 0,
+        manualCritMod: 0,
+        isFree: false,
+        isDesperate: false,
+        alwaysHit: false,
+        castAction: initialCastAction
+      };
+      // 纯 Buff 气招改走精简配置弹窗，架招保持不弹窗
+      const needsDialog = move.type !== "stance";
 
       if (!options.skipDialog && needsDialog) {
-        const dialogResult = await this._promptRollConfiguration(move, initialEffectiveMode);
+        const dialogResult = await this._promptRollConfiguration(move, initialEffectiveMode, {
+          defaultCastAction,
+          initialCastAction
+        });
         if (!dialogResult) return;
         config = dialogResult;
 
@@ -1857,7 +1936,15 @@ export class XJZLItem extends Item {
         // 如果弹窗返回了新的类型，覆盖当前副本的属性
         if (config.overrideMoveType) move.type = config.overrideMoveType;
         if (config.overrideDamageType) move.damageType = config.overrideDamageType;
+      } else {
+        config.canCrit = (move.type !== "counter") && (initialCastAction !== "reaction");
       }
+
+      const effectiveCastAction = normalizeCastAction(config.castAction, initialCastAction);
+      const isCastActionOverridden = Boolean(
+        effectiveCastAction && defaultCastAction && effectiveCastAction !== defaultCastAction
+      );
+      const castActionLabel = getCastActionLabel(effectiveCastAction);
 
       // 重新定义 damageType，确保后续逻辑使用的是覆写后的值
       const damageType = move.damageType || "waigong";
@@ -1980,6 +2067,7 @@ export class XJZLItem extends Item {
       };
 
       // 异步执行
+      injectCastActionArgs(preAttackContext, effectiveCastAction);
       await actor.runScripts(SCRIPT_TRIGGERS.PRE_ATTACK, preAttackContext, move);
       if (preAttackContext.abort) {
         if (preAttackContext.abortReason) ui.notifications.warn(preAttackContext.abortReason);
@@ -2052,9 +2140,9 @@ export class XJZLItem extends Item {
         });
       }
 
-      // 读取招式配置的 actionCost (比如 "主要动作")
-      if (move.actionCost) {
-        ActionTracker.consumeAction(actor, move.actionCost);
+      // 按实际施展动作消耗 ActionTracker（free / 无 / 不消耗动作 会自动跳过）
+      if (effectiveCastAction) {
+        ActionTracker.consumeAction(actor, effectiveCastAction);
       }
 
       // =====================================================
@@ -2179,6 +2267,7 @@ export class XJZLItem extends Item {
       // 只读武器快照：脚本按 args.weapon?.subtype 做子类型判断。
       // 不可枚举注入，避免沙盒顶层 weapon 与既有脚本的 const weapon 冲突。
       injectWeaponArg(attackContext, weaponSnapshot);
+      injectCastActionArgs(attackContext, effectiveCastAction);
       await actor.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, move);
 
       // 检查阻断
@@ -2226,7 +2315,10 @@ export class XJZLItem extends Item {
           system: this.system,
           isStance: true, // [NEW] 标记为架招，供模板变色
           hasTargets: false,
-          detailsLocked: Boolean(detailAccess)
+          detailsLocked: Boolean(detailAccess),
+          isCastActionOverridden,
+          castActionKey: effectiveCastAction,
+          castActionLabel
         };
 
         const content = await renderTemplate("systems/xjzl-system/templates/chat/move-card.hbs", templateData);
@@ -2243,6 +2335,8 @@ export class XJZLItem extends Item {
               moveType: "stance",
               itemId: this.id,
               moveId: move.id,
+              castAction: effectiveCastAction,
+              defaultCastAction,
               costConsumed: costConsumed, // 架招也要记录消耗
               ...(detailAccess ? { detailAccess } : {}) // 随消息持久化，刷新后仍保持锁定状态
             }
@@ -2312,6 +2406,7 @@ export class XJZLItem extends Item {
           // 即使是治疗，也跑一遍 CHECK 脚本 (脚本自己决定要不要对友方生效)
           // 与 attack 阶段同一份武器快照，不可枚举注入（契约见 utils.mjs injectWeaponArg）。
           injectWeaponArg(checkContext, weaponSnapshot);
+          injectCastActionArgs(checkContext, effectiveCastAction);
           await actor.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
 
           // 最终状态 = 攻击者自身被动 OR 脚本临时赋予
@@ -2372,15 +2467,13 @@ export class XJZLItem extends Item {
       // 初始化 targetsResults，防止 ReferenceError
       const targetsResults = {};
       // 判定是否需要命中检定
-      // 规则: 
-      // 1. 治疗模式 -> False
-      // 2. 气招(即使是Attack模式) -> False (除非未来有特殊需求，目前精神伤害等无需检定)
-      // 3. 虚招、实招且伤害类型为内/外 -> True
-      // 4. 反击 -> False
-      // 如果全局 forceHit 为 true，则 needsHitCheck 强制为 false (跳过投掷)
+      // 规则:
+      // 1. 治疗 / 纯 Buff 模式 (effectiveMode !== "attack") -> False
+      // 2. 反击 (counter) 或全局必中 (forceHit) -> False
+      // 3. 生效模式为 attack 且伤害类型为内功/外功（含攻击型气招） -> True
+      // 4. none、精神、流失等非内/外功伤害类型 -> False（免骰，仍走攻击流程）
       const isGlobalForceHit = attackContext.flags.forceHit;
-      if (effectiveMode === "attack" && move.type !== "qi" && move.type !== "counter" && !isGlobalForceHit) {
-        // 如果选了 'none' 或 'mental'，这里就会是 False，完美符合逻辑
+      if (effectiveMode === "attack" && move.type !== "counter" && !isGlobalForceHit) {
         if (["waigong", "neigong"].includes(damageType)) {
           needsHitCheck = true;
         }
@@ -2640,7 +2733,10 @@ export class XJZLItem extends Item {
         hasTargets: Object.keys(targetsResults).length > 0,
         showFeintBtn: showFeintBtn,
         autoApplied: isAutoApplied,
-        detailsLocked: Boolean(detailAccess)
+        detailsLocked: Boolean(detailAccess),
+        isCastActionOverridden,
+        castActionKey: effectiveCastAction,
+        castActionLabel
       };
 
       let content = await renderTemplate(
@@ -2672,6 +2768,8 @@ export class XJZLItem extends Item {
             itemId: this.id,           // 武学 Item ID
             moveId: move.id,           // 招式 ID
             moveType: move.type,       // 招式类型
+            castAction: effectiveCastAction,
+            defaultCastAction,
             ...(detailAccess ? { detailAccess } : {}), // 锁定状态只在发卡时按来源阵营计算一次
             costConsumed: costConsumed,// 记录消耗
             // 攻击侧数值修正资格：preAttack 声明后核心固定的布尔值，聊天结算层的 preDamage 按它重建只读上下文

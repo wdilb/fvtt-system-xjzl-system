@@ -1,3 +1,5 @@
+import { normalizeCastAction } from "../utils/utils.mjs";
+
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 export class ActionTracker extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -144,30 +146,31 @@ export class ActionTracker extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /**
      * 根据招式类型自动消耗动作
-     * @param {Actor} actor 
-     * @param {String} actionCostStr (如 "主要动作", "蓄力动作")
+     * @param {Actor} actor
+     * @param {String} actionCostStrOrKey (如 "major" / "主要动作" / "free" / "无")
      */
-    static async consumeAction(actor, actionCostStr) {
-        if (!actor || !actionCostStr) return;
+    static async consumeAction(actor, actionCostStrOrKey) {
+        if (!actor || !actionCostStrOrKey) return;
         if (!game.settings.get("xjzl-system", "enableActionTracker")) return;
+
+        const actionKey = normalizeCastAction(actionCostStrOrKey, null);
+        if (!actionKey || actionKey === "free") return;
 
         const current = actor.getFlag("xjzl-system", "actions") || {
             major: true, minor: true, reaction: true, swift: true
         };
         const updates = { ...current };
 
-        const firstChar = actionCostStr.trim().charAt(0);
-
-        switch (firstChar) {
-            case '主': updates.major = false; break;
-            case '次': updates.minor = false; break;
-            case '反': updates.reaction = false; break;
-            case '简': updates.swift = false; break;
-            case '蓄':
+        switch (actionKey) {
+            case "major": updates.major = false; break;
+            case "minor": updates.minor = false; break;
+            case "reaction": updates.reaction = false; break;
+            case "swift": updates.swift = false; break;
+            case "charge":
                 updates.major = false;
                 updates.minor = false;
                 break;
-            case '全':
+            case "full":
                 updates.major = false;
                 updates.minor = false;
                 updates.reaction = false;

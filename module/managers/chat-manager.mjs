@@ -4,7 +4,12 @@
  */
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import * as MacrosModule from "../utils/macros.mjs";
-import { rollDisabilityTable, injectWeaponArg } from "../utils/utils.mjs";
+import {
+    injectCastActionArgs,
+    injectWeaponArg,
+    normalizeCastAction,
+    rollDisabilityTable
+} from "../utils/utils.mjs";
 import { ActiveEffectManager } from "./active-effect-manager.mjs";
 import { xjzlSocket } from "../socket.mjs";
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
@@ -348,6 +353,23 @@ export class ChatCardManager {
     /* -------------------------------------------- */
 
     /**
+     * 解析聊天卡记录的实际施展动作，并为缺失 castAction 的旧聊天卡提供历史兜底映射。
+     * @param {Object|null|undefined} flags 消息 flags["xjzl-system"]
+     * @param {Object|null} [move=null] 已解析的招式对象
+     * @returns {String|null} 标准施展动作枚举 key，或无动作来源时返回 null
+     */
+    static resolveCardCastAction(flags, move = null) {
+        if (flags?.castAction === null) return null;
+        if (typeof flags?.castAction === "string" && flags.castAction.trim() !== "") {
+            return normalizeCastAction(flags.castAction, null);
+        }
+        if (flags?.moveId === "creature-attack") return null;
+        if (flags?.moveId === "opportunity-attack") return "reaction";
+        if (flags?.moveId === "basic-attack") return "minor";
+        return normalizeCastAction(move?.actionCost, "major");
+    }
+
+    /**
      * 辅助：解析命中结果 (含 CHECK 脚本和补骰)
      * 特性：检测是否需要补骰 -> 弹窗让玩家投 -> 更新消息 -> 返回结果
      */
@@ -483,8 +505,10 @@ export class ChatCardManager {
             }; //换成优劣势计数
 
             if (!isCreatureAttack) {
+                const cardCastAction = ChatCardManager.resolveCardCastAction(flags, move);
                 // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
                 injectWeaponArg(checkContext, flags.weapon ?? null);
+                injectCastActionArgs(checkContext, cardCastAction);
                 await attacker.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
             }
 
@@ -1452,6 +1476,7 @@ export class ChatCardManager {
         // 2. 虚招“漏网之鱼”检查
         // 检查是否有：目标开了架招 && 是虚招攻击 && 还没有对抗结果 && 被命中
         const move = item.system.moves.find(m => m.id === (flags.moveId || "basic-attack"));
+        const cardCastAction = ChatCardManager.resolveCardCastAction(flags, move);
         const moveElement = move ? (move.element || "none") : "none";
         const feintResults = flags.feintResults || {};
         const isFeintMove = move?.type === "feint";
@@ -1653,6 +1678,7 @@ export class ChatCardManager {
                 });
                 // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
                 injectWeaponArg(preDamageContext, flags.weapon ?? null);
+                injectCastActionArgs(preDamageContext, cardCastAction);
 
                 // 执行脚本
                 await attacker.runScripts(SCRIPT_TRIGGERS.PRE_DAMAGE, preDamageContext, move);
@@ -1717,6 +1743,7 @@ export class ChatCardManager {
                 element: damageConfig.element,
                 move: move,
                 item: item,
+                castAction: cardCastAction,
                 source: damageSource       // 注入来源标识
             });
 
@@ -1840,6 +1867,7 @@ export class ChatCardManager {
             // 无论命中与否都执行，脚本内自己判断 if (args.isHit)
             // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
             injectWeaponArg(hitContext, flags.weapon ?? null);
+            injectCastActionArgs(hitContext, cardCastAction);
             if (!isCreatureAttack) await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -1934,6 +1962,7 @@ export class ChatCardManager {
         };
         // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
+        injectCastActionArgs(globalContext, cardCastAction);
 
         if (!isCreatureAttack) await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
     }
@@ -2305,6 +2334,7 @@ export class ChatCardManager {
         const summary = [];
         let hitCount = 0;
         const move = item.system.moves.find(m => m.id === (flags.moveId || "basic-attack"));
+        const cardCastAction = ChatCardManager.resolveCardCastAction(flags, move);
         const moveElement = move ? (move.element || "none") : "none";
 
         for (const target of targets) {
@@ -2372,6 +2402,7 @@ export class ChatCardManager {
                 });
                 // 与自动结算一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
                 injectWeaponArg(preDamageContext, flags.weapon ?? null);
+                injectCastActionArgs(preDamageContext, cardCastAction);
                 await attacker.runScripts(SCRIPT_TRIGGERS.PRE_DAMAGE, preDamageContext, move);
             }
 
@@ -2430,6 +2461,7 @@ export class ChatCardManager {
                 element: damageConfig.element,
                 move: move,
                 item: item,
+                castAction: cardCastAction,
                 source: damageSource       // 注入来源标识
             });
 
@@ -2519,6 +2551,7 @@ export class ChatCardManager {
             };
             // 与自动结算一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
             injectWeaponArg(hitContext, flags.weapon ?? null);
+            injectCastActionArgs(hitContext, cardCastAction);
             await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -2557,6 +2590,7 @@ export class ChatCardManager {
         };
         // 与自动结算一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
+        injectCastActionArgs(globalContext, cardCastAction);
         await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
     }
 
@@ -2829,6 +2863,7 @@ export class ChatCardManager {
                                 element: damageConfig.element || "none",
                                 ignoreMinDamage: damageConfig.ignoreMinDamage === true,
                                 // 延期原攻击的显式映射；无来源请求不覆盖 applyDamage 缺省值
+                                ...(damageConfig.castAction ? { castAction: damageConfig.castAction } : {}),
                                 ...(flags.source ? { source: flags.source } : {}),
                                 ...(flags.isBroken ? { isBroken: true } : {}),
                                 ...(flags.isSkill === false ? { isSkill: false } : {}),
@@ -3367,6 +3402,7 @@ export class ChatCardManager {
                 ignoreStance: resourceConfig.ignoreStance === true,
                 element: resourceConfig.element || "none",
                 ignoreMinDamage: resourceConfig.ignoreMinDamage === true,
+                ...(resourceConfig.castAction ? { castAction: resourceConfig.castAction } : {}),
                 ...sourceParams
             });
 
@@ -3411,6 +3447,7 @@ export class ChatCardManager {
         // 从 flags 中读取“面板数值”。对于 Buff 招式，这里可能是 0。
         const baseAmount = flags.damage || 0;
         const move = item.system.moves.find(m => m.id === (flags.moveId || "basic-attack"));
+        const cardCastAction = ChatCardManager.resolveCardCastAction(flags, move);
 
         // 检查动作类型
         const isBuffType = flags.actionType === "buff";
@@ -3451,8 +3488,9 @@ export class ChatCardManager {
                 // 这样可以在脚本里检查 baseAmount > 0，来判断是否有 Buff 作用
             }
 
-            // B. 记录结果
+            // B. 记录结果（保留 target Actor 引用供 hit_once 区分实际目标与隐式自身回退）
             summaryData.push({
+                target: targetActor,
                 name: displayName,
                 amount: finalRealHeal, // 显示实际值
                 baseAmount: baseAmount, // (可选) 保留原始值备查
@@ -3511,6 +3549,7 @@ export class ChatCardManager {
             //  D.无论有没有数值，都执行 HIT 脚本
             // 与攻击卡一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
             injectWeaponArg(hitContext, flags.weapon ?? null);
+            injectCastActionArgs(hitContext, cardCastAction);
             await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -3537,6 +3576,7 @@ export class ChatCardManager {
         };
         // 与攻击卡一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
+        injectCastActionArgs(globalContext, cardCastAction);
         await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
         // =====================================================
         // 4. 发送汇总卡片

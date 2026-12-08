@@ -81,6 +81,135 @@ export function injectWeaponArg(context, snapshot) {
   return context;
 }
 
+const CAST_ACTION_ALIASES = Object.freeze({
+  swift: "swift",
+  "简要": "swift",
+  "简要动作": "swift",
+  "简": "swift",
+  minor: "minor",
+  "次要": "minor",
+  "次要动作": "minor",
+  "次": "minor",
+  major: "major",
+  "主要": "major",
+  "主要动作": "major",
+  "主": "major",
+  charge: "charge",
+  "蓄力": "charge",
+  "蓄力动作": "charge",
+  "蓄": "charge",
+  full: "full",
+  "全回合": "full",
+  "全回合动作": "full",
+  "全": "full",
+  reaction: "reaction",
+  "反应": "reaction",
+  "反应动作": "reaction",
+  "反": "reaction",
+  free: "free",
+  "无": "free",
+  "不消耗": "free",
+  "不消耗动作": "free",
+  "免费": "free",
+  "自由": "free",
+  "自由动作": "free"
+});
+
+const CAST_ACTION_PREFIXES = Object.freeze([
+  ["简要", "swift"],
+  ["次要", "minor"],
+  ["主要", "major"],
+  ["蓄力", "charge"],
+  ["全回合", "full"],
+  ["反应", "reaction"],
+  ["不消耗", "free"],
+  ["免费", "free"],
+  ["自由", "free"]
+]);
+
+/**
+ * 将招式动作文本或枚举 key 归一化为 7 项标准施展动作枚举之一。
+ * 支持英文标准 key、中文标准名及常见简称；空值或无法识别（含未解析的等级公式）时返回 fallback。
+ * @param {String|null|undefined} value 输入动作文本或枚举 key
+ * @param {String|null} [fallback="major"] 无法识别时的回退值
+ * @returns {String|null} 标准枚举 key（swift/minor/major/charge/full/reaction/free）或 fallback
+ */
+export function normalizeCastAction(value, fallback = "major") {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+
+  const lower = trimmed.toLowerCase();
+  if (Object.hasOwn(XJZL.castActions, lower)) return lower;
+  if (Object.hasOwn(CAST_ACTION_ALIASES, trimmed)) return CAST_ACTION_ALIASES[trimmed];
+
+  for (const [prefix, actionKey] of CAST_ACTION_PREFIXES) {
+    if (trimmed.startsWith(prefix)) return actionKey;
+  }
+  return fallback;
+}
+
+/**
+ * 获取标准施展动作枚举对应的本地化显示文案；未知 key 返回空串。
+ * @param {String|null|undefined} actionKey 标准施展动作枚举 key
+ * @returns {String} 本地化显示文案或空串
+ */
+export function getCastActionLabel(actionKey) {
+  if (typeof actionKey !== "string") return "";
+  const labelKey = XJZL.castActions[actionKey];
+  return labelKey ? game.i18n.localize(labelKey) : "";
+}
+
+/**
+ * 按标准 7 项顺序构造出招配置弹窗的施展动作下拉选项，仅对 defaultActionKey 项追加「（默认）」后缀。
+ * @param {String|null|undefined} defaultActionKey 默认动作标准 key（或可归一化文本）
+ * @returns {Object<String, String>} { key: label }
+ */
+export function getCastActionChoices(defaultActionKey) {
+  const normalizedDefault = normalizeCastAction(defaultActionKey, null);
+  const suffix = game.i18n.localize("XJZL.UI.RollConfig.DefaultSuffix");
+  const choices = {};
+
+  for (const [key, labelKey] of Object.entries(XJZL.castActions)) {
+    const label = game.i18n.localize(labelKey);
+    choices[key] = key === normalizedDefault ? `${label}${suffix}` : label;
+  }
+  return choices;
+}
+
+/**
+ * 向脚本上下文注入只读、不可枚举的施展动作属性（args.castAction / args.isReaction / args.isFreeAction）。
+ * 必须以 enumerable: false 定义：脚本沙盒会展开上下文可枚举顶层键作为函数参数，
+ * 不可枚举可避免与用户脚本中的局部声明（如 const isReaction = ...）发生 SyntaxError 冲突。
+ * @param {Object} context 脚本上下文对象
+ * @param {String|null|undefined} castAction 实际施展动作枚举或文本；无招式动作来源时传 null
+ * @returns {Object} 原上下文对象
+ */
+export function injectCastActionArgs(context, castAction) {
+  const normalized = castAction ? normalizeCastAction(castAction, null) : null;
+  const isReaction = normalized === "reaction";
+  const isFreeAction = normalized === "free";
+
+  Object.defineProperties(context, {
+    castAction: {
+      get: () => normalized,
+      enumerable: false,
+      configurable: true
+    },
+    isReaction: {
+      get: () => isReaction,
+      enumerable: false,
+      configurable: true
+    },
+    isFreeAction: {
+      get: () => isFreeAction,
+      enumerable: false,
+      configurable: true
+    }
+  });
+  return context;
+}
+
 /* -------------------------------------------- */
 /*  残疾表系统 (Disability Logic)               */
 /* -------------------------------------------- */

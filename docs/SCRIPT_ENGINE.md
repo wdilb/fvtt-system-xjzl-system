@@ -66,7 +66,7 @@
 
 ### `args` 与同名顶层变量
 
-阶段上下文通常也提供同名顶层变量。例如 `args.target` 存在时，脚本也能读取顶层 `target`。武器快照统一通过 `args.weapon` 读取。
+阶段上下文通常也提供同名顶层变量。例如 `args.target` 存在时，脚本也能读取顶层 `target`。例外见[出招武器快照](#出招武器快照)与[施展动作上下文](#施展动作上下文)。
 
 但是：
 
@@ -200,6 +200,20 @@ if (args.move.type === 'basic' && args.move.id !== 'opportunity-attack') return;
 
 效果取决于实际使用的武器时，读取 `args.weapon?.subtype`。效果取决于招式分类时，读取 `args.move?.weaponSubtype`，例如 `calc` 中的笔法、腿法加伤。
 
+### 施展动作上下文
+
+`preAttack`、`attack`、`check`、`preDamage`、`hit`、`hit_once`、`avoided`、`preDefense`、`preTake`、`damaged` 以**只读、不可枚举属性**提供本次出招的实际施展动作字段：
+
+| `args` 字段 | 类型 | 访问 | 含义 |
+|---|---|---|---|
+| `castAction` | `string` / `null` | 只读 | 本次实际施展动作标准枚举：`swift`（简要）、`minor`（次要）、`major`（主要）、`charge`（蓄力）、`full`（全回合）、`reaction`（反应）、`free`（不消耗动作）；无招式动作来源（如野兽攻击、环境/独立 `applyDamage`）时为 `null`。 |
+| `isReaction` | `boolean` | 只读 | 等价于 `args.castAction === "reaction"`。 |
+| `isFreeAction` | `boolean` | 只读 | 等价于 `args.castAction === "free"`。 |
+
+通过 `args.*` 读取这些字段。它们不会作为顶层变量展开。`move.actionCost` 始终保留招式定义的动作（等级公式解析后）。
+
+`args.isFreeAction` 表示跳过动作扣减。武学出招配置中的「无消耗出招」免除基础资源消耗，两项独立。
+
 ### `passive`（同步）
 
 **时机：**角色完成第一轮派生计算后；所有 `passive` 完成后，系统再执行一次 `system.recalculate()`。
@@ -262,6 +276,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `costConfig.mp` | `number` | **可写** | 本次内力消耗。 |
 | `costConfig.hp` | `number` | **可写** | 本次气血消耗。 |
 | `costConfig.rage` | `number` | **可写** | 本次怒气消耗。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `allowDamageModifiers` | `boolean` | **可写** | 默认 `true`。确需固定后果、不接受后续外部数值修正时，在本招式自身脚本设为 `false`；详见[攻击侧数值修正](#攻击侧数值修正)。 |
 | `scriptFlags` | `Object` | **可写** | 本次出招的自定义选择；系统会在进入 `attack` 时将其合并到 `args.flags`，并随攻击卡传给后续阶段。 |
 | `abort` | `boolean` | **可写** | 设为 `true` 会在扣除资源前中止出招。 |
@@ -277,6 +293,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 |---|---|---|---|
 | `move` / `item` / `attacker` | `Object` / `Item` / `Actor` | 只读 | 当前招式、所属武学和出招者。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `actionType` | `string` | 只读 | 动作类型，例如 `attack`、`heal` 或 `buff`。 |
 | `allowDamageModifiers` | `boolean` | 只读 | 本招式在 `preAttack` 声明的值；人物普攻固定为 `true`。详见[攻击侧数值修正](#攻击侧数值修正)。 |
 | `damageType` / `type` | `string` | 只读 | 原始伤害类型；两者同义。 |
@@ -306,6 +324,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `attacker` | `Actor` | 只读 | 出招者。 |
 | `item` / `move` | `Item` / `Object` | 只读 | 所属武学和当前招式。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `scriptFlags` | `Object` | 只读 | `preAttack` 与 `attack` 阶段写入的出招标记快照；掷骰时与手动补算新目标时均提供。 |
 | `flags.grantLevel` / `flags.grantFeintLevel` | `number` | **可写** | 仅针对当前目标的命中/虚招优劣势计数。 |
 | `flags.targetKanpoLevel` | `number` | **可写** | 当前动作给予目标本次看破检定的优劣势计数；会随攻击卡固化，正数为优势，负数为劣势。 |
@@ -328,6 +348,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `targetTokenUuid` | `string` / `null` | 条件提供 | 实际受击 Token 的 UUID；无法确定具体 Token 时为 `null`。 |
 | `item` / `move` | `Item` / `Object` | 只读 | 所属武学和当前招式。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `scriptFlags` | `Object` | 只读 | `preAttack` 与 `attack` 阶段写入的出招标记快照；每张攻击卡独立。 |
 | `element` | `string` | 只读 | 招式原始属性。 |
 | `outcome.isHit` / `.isCrit` / `.isBroken` | `boolean` | 只读 | 攻击方已确定的命中、暴击和破架结果。 |
@@ -369,6 +391,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `baseDamage` | `number` | 只读 | 原始面板伤害。 |
 | `isCrit` | `boolean` | 只读 | 调用方传入的暴击意图；即使未命中也会保留。 |
 | `move` / `item` | `Object` / `Item` / `null` | 只读 | 系统能够确定时提供的招式和物品来源。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 攻击方是否为反应动作 / 不消耗动作。 |
 | `outcome.isHit` / `.isBroken` | `boolean` | 只读 | 未命中和破架结果快照。 |
 
 ### `preDefense`（异步，防御者侧）
@@ -384,6 +408,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `baseDamage` | `number` | 只读 | 原始面板伤害。 |
 | `isBroken` | `boolean` | 只读 | 本次伤害携带的破架标记。 |
 | `move` / `item` | `Object` / `Item` / `null` | 只读 | 招式和物品来源。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 攻击方是否为反应动作 / 不消耗动作。 |
 | `output.damage` | `number` | **可写** | 暴击与防御/格挡/抗性结算前的伤害基准值，初始等于 `baseDamage`；改写后暴击倍率按新值计算。适用于"受到X类型伤害时+Y"类附加效果。 |
 | `config.ignoreBlock` / `.ignoreDefense` / `.ignoreStance` | `boolean` | **可写** | 穿透配置。 |
 | `config.isCrit` | `boolean` | **可写** | 防御侧最终暴击状态。 |
@@ -404,6 +430,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `calcDamage` | `number` | 只读 | 系统完成减伤后的理论值。 |
 | `isCrit` / `isBroken` | `boolean` | 只读 | 最终暴击和破架状态。 |
 | `move` / `item` | `Object` / `Item` / `null` | 只读 | 招式和物品来源。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 攻击方是否为反应动作 / 不消耗动作。 |
 | `config` | `Object` | 只读 | 最终防御配置；可用于 `Macros.checkStance(actor, args)` 等判断。 |
 | `output.damage` | `number` | **可写** | 即将进入资源分配的最终伤害。 |
 | `output.abort` | `boolean` | **可写** | 设为 `true` 会完全免疫本次伤害。 |
@@ -452,6 +480,8 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `isDying` / `isDead` | `boolean` | 只读 | 本次结算是否进入濒死或死亡。 |
 | `source` | `string` | 只读 | 伤害来源标识：`move`、`basic`、`both`、`dot` 或 `extra`；用于区分“被攻击”与 dot 等非攻击性伤害。 |
 | `move` / `item` | `Object` / `Item` / `null` | 只读 | 招式和物品来源。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 攻击方是否为反应动作 / 不消耗动作。 |
 | `config` | `Object` | 只读 | 最终防御配置；可检查 `ignoreStance`、`isCrit` 等字段。 |
 
 `finalDamage` 与 `hpLost/mpLost/hutiLost` 含义不同：前者是资源分配前的伤害值，后者是实际差值。以上标准防御触发器均不适用于 `creature` 的独立体力伤害分支。
@@ -508,6 +538,8 @@ await actor.applyHealing({
 | `targetTokenUuid` | `string` / `null` | 条件提供 | 实际目标 Token 的 UUID；无法确定具体 Token 时为 `null`。 |
 | `item` / `move` | `Item` / `Object` | 只读 | 所属武学和当前招式。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `actionType` | `string` | 只读 | `attack`、`heal` 或 `buff`。 |
 | `damageType` / `type` | `string` | 只读 | 攻击保留招式原始伤害类型；治疗/Buff 为 `none`。 |
 | `element` | `string` | 只读 | 招式原始属性。 |
@@ -551,6 +583,8 @@ await actor.applyHealing({
 | `hitCount` | `number` | 只读 | 命中目标数；治疗/Buff 视为全部命中。 |
 | `attacker` / `item` / `move` | `Actor` / `Item` / `Object` | 只读 | 出招者、所属武学和当前招式。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
+| `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
+| `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
 | `actionType` | `string` | 只读 | `attack`、`heal` 或 `buff`。 |
 | `damageType` / `type` | `string` | 只读 | 攻击保留原始伤害类型；治疗/Buff 为 `none`。 |
 | `element` | `string` | 只读 | 招式原始属性。 |
@@ -565,7 +599,9 @@ await actor.applyHealing({
 `targets` 的元素结构：
 
 - 攻击：`target`、`isHit`、`isCrit`、`isBroken`、`baseDamage`、`finalDamage`、`hpLost`、`hutiLost`、`mpLost`、`isDying`、`isDead`、`damageResult`。
-- 治疗/Buff：`name`、`amount`、`baseAmount`、`isHeal`、`isBlocked`。当前汇总项不包含目标 Actor；需要逐目标 Actor 时应在 `hit` 中处理。
+- 治疗/Buff：`target`、`name`、`amount`、`baseAmount`、`isHeal`、`isBlocked`。
+
+`targets[].target` 是目标 Actor。需要 GM 权限代理的逐目标操作应在 `hit` 中通过 `args.target` 执行。
 
 `hit` 和 `hit_once.targets[].isCrit` 保留攻击方判定的暴击状态。如果目标的 `preDefense` 改写了 `config.isCrit`，最终防御侧暴击状态应从 `damaged` 读取。
 
@@ -626,6 +662,7 @@ const result = await args.target.applyDamage({
 | `targetKanpo` | `number`，默认 `0` | 战斗统计使用的看破值。 |
 | `isSkill` | `boolean`，默认 `true` | 是否按招式伤害计入技能抗性。 |
 | `move` / `item` | `Object` / `Item`，默认 `null` | 造成这次伤害的招式和物品，用于后续脚本与统计。 |
+| `castAction` | `string` / `null`，默认 `null` | 透传本次攻击的施展动作枚举（如 `"reaction"`），供防御侧脚本读取 `args.castAction` / `args.isReaction` / `args.isFreeAction`。 |
 | `source` | `string`，默认 `extra` | 常用值：`move`、`basic`、`both`、`dot`、`extra`；影响部分后效。 |
 
 返回 `Promise<object>`，普通角色的常规结果包含 `finalDamage`、`hpLost`、`hutiLost`、`mpLost`、`tiliLost`、`isDying`、`isDead`、`rageGained`、`isHit`；未命中、免疫或其他提前返回路径可能只返回部分字段。容器 Actor 不受伤害，只返回 `{ finalDamage: 0 }`。
@@ -1098,6 +1135,7 @@ await Macros.requestContest({
 | `ignoreBlock` / `ignoreDefense` / `ignoreStance` | `false` | 是否忽略格挡、防御或架招。 |
 | `element` | `none` | 伤害属性。 |
 | `ignoreMinDamage` | `false` | 是否取消内外功最低 1 点伤害保底。 |
+| `castAction` | `null` | 本笔伤害的施展动作。延期结算原攻击伤害时，可传入 `args.castAction`，供防御侧脚本读取。 |
 
 结果伤害默认命中，按正常防御、抗性、护体和受击脚本结算。合法的零伤害输入也会调用一次 `applyDamage`；零资源流失不产生变化。无伤害的分支不配置伤害后果，不用零值模拟取消提交。
 

@@ -12,7 +12,14 @@ import { AuraManager } from "../region/xjzl-aura-manager.mjs";
 import { ActionTracker } from "../applications/action-tracker.mjs";
 import { TargetManager } from "../managers/target-manager.mjs";
 import { XJZLResourceCommitError, unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
-import { buildWeaponSnapshot, injectWeaponArg } from "../utils/utils.mjs";
+import {
+  buildWeaponSnapshot,
+  getCastActionChoices,
+  getCastActionLabel,
+  injectCastActionArgs,
+  injectWeaponArg,
+  normalizeCastAction
+} from "../utils/utils.mjs";
 import { DEFAULT_CONTAINER_IMAGES } from "../data/actor/container.mjs";
 import {
   enterSyncScriptContext,
@@ -2558,6 +2565,8 @@ export class XJZLActor extends Actor {
       source = "extra"    // 伤害来源标识 (move, basic, both, dot, extra)，默认是extra也就是额外伤害，用来处理哪些伤害应该触发濒死、易伤等问题
     } = data;
 
+    const castAction = data.castAction ? normalizeCastAction(data.castAction, null) : null;
+
     // 仅当本次确实破架且传入了有效架招快照时补收原架招受击脚本；
     // 不挂 Actor 状态，确保多段后续跳与嵌套反伤不会重复触发。
     const effectiveBrokenStance = (isBroken && brokenStance?.itemId && brokenStance?.moveId)
@@ -2602,6 +2611,7 @@ export class XJZLActor extends Actor {
         outcome: { isHit: false, isBroken: isBroken } // 只读结果
       };
 
+      injectCastActionArgs(avoidContext, castAction);
       await this._runDamageScripts(SCRIPT_TRIGGERS.AVOIDED, avoidContext, { committed: false });
 
       // 飘字：闪避
@@ -2633,6 +2643,7 @@ export class XJZLActor extends Actor {
       config: config
     };
 
+    injectCastActionArgs(preDefContext, castAction);
     await this._runDamageScripts(SCRIPT_TRIGGERS.PRE_DEFENSE, preDefContext, { committed: false, brokenStance: effectiveBrokenStance });
 
     // PRE_DEFENSE 允许脚本修改效果和战斗属性；此处重新读取，避免后续减伤沿用旧快照。
@@ -2739,6 +2750,7 @@ export class XJZLActor extends Actor {
       }
     };
 
+    injectCastActionArgs(takeContext, castAction);
     await this._runDamageScripts(SCRIPT_TRIGGERS.PRE_TAKE, takeContext, { committed: false, brokenStance: effectiveBrokenStance });
 
     // 脚本可能强行中止 (如无敌)
@@ -2972,6 +2984,7 @@ export class XJZLActor extends Actor {
       item: item
     };
 
+    injectCastActionArgs(damagedContext, castAction);
     await this._runDamageScripts(SCRIPT_TRIGGERS.DAMAGED, damagedContext, { committed: mainResourceCommitted, resourceChanges: resourceTransaction.changes, brokenStance: effectiveBrokenStance });
 
     await this._dispatchResourceChanges(resourceTransaction.changes, {
@@ -3771,27 +3784,55 @@ export class XJZLActor extends Actor {
     const baseDamage = options.baseDamage ?? (weapon ? (weapon.system.damage || 0) : 0); // 徒手基础伤害通常为0
 
     // 2. 弹窗配置 (Dialog)
-    // 普攻需要选择：伤害类型 (内功/外功)、手动修正
+    // 普攻需要选择：伤害类型 (内功/外功)、施展动作、手动修正
+    const defaultCastAction = isCreatureAttack ? null : (isOpportunity ? "reaction" : "minor");
+    const initialCastAction = isCreatureAttack
+      ? null
+      : (options.castAction ? normalizeCastAction(options.castAction, defaultCastAction) : defaultCastAction);
+
     let config = {
       damageType: options.damageType || "waigong",
       bonusAttack: 0,
       bonusDamage: 0,
-      canCrit: true, // 普攻默认可暴击
       manualAttackLevel: 0,
+      manualCritMod: 0,
       alwaysHit: false //必定命中，默认否
     };
 
+    let explicitCanCrit = undefined;
     // options.config：外部面板（野兽特性使用面板）已收集完整攻击配置，跳过弹窗直接使用
     if (options.config) {
+      if (typeof options.config.canCrit === "boolean") explicitCanCrit = options.config.canCrit;
       config = { ...config, ...options.config };
     } else if (!options.skipDialog) {
-      const dialogResult = await this._promptBasicAttackConfig(weaponName, options);
+      const dialogResult = await this._promptBasicAttackConfig(weaponName, {
+        ...options,
+        defaultCastAction,
+        initialCastAction
+      });
       if (!dialogResult) return; // 用户取消
+      if (typeof dialogResult.canCrit === "boolean") explicitCanCrit = dialogResult.canCrit;
       config = { ...config, ...dialogResult };
     }
 
-    // 野兽攻击永不暴击：强制关闭，并经由 chat flag neverCrit 抑制 isCrit 状态
-    if (isCreatureAttack) config.canCrit = false;
+    const effectiveCastAction = isCreatureAttack
+      ? null
+      : normalizeCastAction(config.castAction ?? options.castAction, defaultCastAction);
+
+    // 野兽攻击永不暴击：强制关闭，并经由 chat flag neverCrit 抑制 isCrit 状态；
+    // 其余情况若未显式传入布尔值 canCrit，则按最终施展动作自动判定（反应动作默认不允许暴击伤害）
+    if (isCreatureAttack) {
+      config.canCrit = false;
+    } else if (typeof explicitCanCrit === "boolean") {
+      config.canCrit = explicitCanCrit;
+    } else {
+      config.canCrit = effectiveCastAction !== "reaction";
+    }
+
+    const isCastActionOverridden = Boolean(
+      effectiveCastAction && defaultCastAction && effectiveCastAction !== defaultCastAction
+    );
+    const castActionLabel = getCastActionLabel(effectiveCastAction);
 
     // 3. 构建“虚拟招式”对象 (Virtual Move)
     // 这是一个临时对象，结构模仿 Item 中的 move，以便兼容脚本引擎和聊天模板
@@ -3885,8 +3926,8 @@ export class XJZLActor extends Actor {
     if (isOpportunity) await this.processRegen("Attack");
     // TODO 暂时来说没有普通攻击触发的，以后会有吗？
 
-    // 野兽特性不进入人物动作追踪；人物普攻仍沿用原有次要动作消耗。
-    if (!isCreatureAttack) ActionTracker.consumeAction(this, "次要动作");
+    // 野兽特性不进入人物动作追踪；人物普攻与趁虚而入按实际施展动作消耗 ActionTracker
+    if (!isCreatureAttack && effectiveCastAction) ActionTracker.consumeAction(this, effectiveCastAction);
 
     // =====================================================
     // 4·5 提前计算基础伤害
@@ -3948,6 +3989,7 @@ export class XJZLActor extends Actor {
     // 只读武器快照：徒手为 null；脚本按 args.weapon?.subtype 做子类型判断。
     // 不可枚举注入，避免沙盒顶层 weapon 与既有脚本的 const weapon 冲突。
     injectWeaponArg(attackContext, weaponSnapshot);
+    injectCastActionArgs(attackContext, effectiveCastAction);
     if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
     // 获取全局必中状态
     const isGlobalForceHit = attackContext.flags.forceHit || false;
@@ -4012,6 +4054,7 @@ export class XJZLActor extends Actor {
       // 野兽攻击隔离人物脚本；人物普攻仍触发原有 CHECK 脚本。
       // 与 attack 阶段同一份武器快照，不可枚举注入（契约见 utils.mjs injectWeaponArg）。
       injectWeaponArg(checkContext, weaponSnapshot);
+      injectCastActionArgs(checkContext, effectiveCastAction);
       if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, virtualMove);
 
       const tStatus = targetActor.xjzlStatuses || {};
@@ -4222,7 +4265,10 @@ export class XJZLActor extends Actor {
       cardModifiers: cardModifiers,
       hasTargets: Object.keys(targetsResults).length > 0,
       showFeintBtn: false, // 普攻不显示虚招
-      autoApplied: isAutoApplied
+      autoApplied: isAutoApplied,
+      isCastActionOverridden,
+      castActionKey: effectiveCastAction,
+      castActionLabel
     };
 
     const content = await renderTemplate(
@@ -4242,6 +4288,8 @@ export class XJZLActor extends Actor {
           itemId: "basic",
           moveId: virtualMove.id, // 区分 ID
           moveType: "basic",
+          castAction: effectiveCastAction,
+          defaultCastAction,
           scriptBonusHit: scriptBonusHit,
           critThresholdMod: attackContext.flags.critThresholdMod || 0,
           forceCrit: attackContext.flags.forceCrit || false,
@@ -4767,6 +4815,14 @@ export class XJZLActor extends Actor {
     const isOpportunity = options.mode === "opportunity"; // 判断是否趁虚而入
     // 野兽攻击：隐藏暴击区、对所有伤害类型都显示命中区
     const isCreatureAttack = options.isCreatureAttack === true;
+    const defaultCastAction = isCreatureAttack
+      ? null
+      : (options.defaultCastAction ?? (isOpportunity ? "reaction" : "minor"));
+    const initialCastAction = isCreatureAttack
+      ? null
+      : (options.initialCastAction
+        ? normalizeCastAction(options.initialCastAction, defaultCastAction)
+        : (options.castAction ? normalizeCastAction(options.castAction, defaultCastAction) : defaultCastAction));
     // 2. 准备基础数据
     // 必须提供 selectOptions 所需的列表，否则 Handlebars 会报错
     const moveTypes = {
@@ -4787,13 +4843,21 @@ export class XJZLActor extends Actor {
       currentMoveType: "real",    // 普攻默认为实招
       currentDamageType: options.defaultDamageType || "waigong", // 默认外功（野兽取特性上的类型）
 
+      // 施展动作
+      showCastAction: !isCreatureAttack,
+      castActionChoices: isCreatureAttack ? {} : getCastActionChoices(defaultCastAction),
+      currentCastAction: initialCastAction || "",
+
       // 初始显隐控制
+      hideDamageType: false,
+      hideDesperate: false,
       needsAttack: true,  // 实招默认显示攻击
       isFeint: false,     // 实招默认不显示虚招
       needsDamage: true,  // 普攻需要伤害
       isHeal: false,
-      // 野兽攻击永不暴击 → 隐藏暴击区；趁虚而入默认不勾选暴击，普攻默认勾选
-      canCrit: isCreatureAttack ? false : (!isOpportunity),
+      // 野兽攻击永不暴击 → 隐藏暴击区；反应动作默认不勾选暴击伤害，其余默认勾选
+      showCritSection: !isCreatureAttack,
+      canCrit: isCreatureAttack ? false : (initialCastAction !== "reaction"),
 
       // 额外标记
       weaponName: weaponName
@@ -4850,6 +4914,23 @@ export class XJZLActor extends Actor {
         root.querySelector('[name="overrideMoveType"]').addEventListener("change", refreshUI);
         root.querySelector('[name="overrideDamageType"]').addEventListener("change", refreshUI);
 
+        const castActionSelect = root.querySelector('[name="castAction"]');
+        if (castActionSelect && !isCreatureAttack) {
+          let prevAction = castActionSelect.value;
+          castActionSelect.addEventListener("change", () => {
+            const nextAction = castActionSelect.value;
+            const canCritInput = root.querySelector('[name="canCrit"]');
+            if (canCritInput) {
+              if (nextAction === "reaction" && prevAction !== "reaction") {
+                canCritInput.checked = false;
+              } else if (prevAction === "reaction" && nextAction !== "reaction") {
+                canCritInput.checked = true;
+              }
+            }
+            prevAction = nextAction;
+          });
+        }
+
         // 初始化一次 UI 状态
         refreshUI();
 
@@ -4891,6 +4972,7 @@ export class XJZLActor extends Actor {
           return {
             // 从 HBS 的新字段 overrideDamageType 获取值，并赋给 damageType
             damageType: getVal("overrideDamageType"),
+            castAction: isCreatureAttack ? null : getVal("castAction"),
 
             bonusAttack: parseInt(getVal("bonusAttack")) || 0,
             bonusDamage: parseInt(getVal("bonusDamage")) || 0,
