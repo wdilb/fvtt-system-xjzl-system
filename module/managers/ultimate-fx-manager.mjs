@@ -3,6 +3,7 @@
  * 只接收已经通过出招检查的视觉请求，不等待演出，也不参与资源和伤害事务。
  */
 import { ULTIMATE_PRESETS, UltimatePresentation } from "../animations/ultimate-presentation.mjs";
+import { hasClientViewCapability, invokeClientView, invokeRegisteredClientView, isClientViewActive } from "../utils/client-view-adapter.mjs";
 
 const SETTING = "enableUltimateEffects";
 const MAX_PENDING = 3;
@@ -52,17 +53,27 @@ export function registerUltimateFxSetting() {
  * @param {object} move - 本次出招副本；isUltimate 必须为 true
  * @param {object} socket - 已初始化的 socketlib 系统连接
  */
-export function queueUltimateEffect(actor, move, socket) {
+export function queueUltimateEffect(actor, move, socket, { targets = [] } = {}) {
   try {
     if (!move?.isUltimate || actor?.type === "container" || !canvas?.ready || !socket?.executeForEveryone) return;
     const candidates = actor.isToken ? [actor.token?.object] : actor.getActiveTokens?.() || [];
     const token = candidates.find(t => t?.controlled && t.document?.parent === canvas.scene)
       ?? candidates.find(t => t?.renderable && t.document?.parent === canvas.scene);
     if (!token) return;
+    const targetTokenUuids = [];
+    const seenTargets = new Set();
+    for (const target of Array.isArray(targets) ? targets : []) {
+      const uuid = target?.document?.uuid || target?.uuid;
+      if (typeof uuid !== "string" || !uuid || uuid.length > 256 || seenTargets.has(uuid)) continue;
+      seenTargets.add(uuid);
+      targetTokenUuids.push(uuid);
+      if (targetTokenUuids.length >= 64) break;
+    }
     const payload = {
       eventId: foundry.utils.randomID(),
       actorUuid: actor.uuid,
       tokenUuid: token.document.uuid,
+      targetTokenUuids,
       sceneId: canvas.scene.id,
       moveName: String(move.name || "").slice(0, 96),
       preset: ULTIMATE_PRESETS[Math.floor(Math.random() * ULTIMATE_PRESETS.length)].id,
@@ -96,6 +107,7 @@ export function renderUltimateEffect(payload = {}) {
 export function stopAllUltimateEffects() {
   generation++;
   pending.length = 0;
+  invokeRegisteredClientView("stopUltimateEffects");
   const previous = active;
   active = null;
   previous?.stop();
@@ -188,9 +200,13 @@ export async function openUltimatePreview() {
 
 /** 校验网络字段和样式白名单，不把任意输入写进 CSS 或插入 HTML。 */
 function isValidPayload(payload) {
+  const validTargets = payload?.targetTokenUuids === undefined
+    || (Array.isArray(payload.targetTokenUuids)
+      && payload.targetTokenUuids.every(u => typeof u === "string" && u.length > 0 && u.length <= 256));
   return payload && ["eventId", "actorUuid", "tokenUuid", "sceneId", "moveName"].every(key =>
     typeof payload[key] === "string" && payload[key].length > 0 && payload[key].length <= 256)
     && payload.moveName.length <= 96
+    && validTargets
     && Boolean(presetFor(payload.preset))
     && Number.isInteger(payload.seed) && payload.seed >= 0 && payload.seed < 0x100000000
     && Number.isFinite(payload.startedAt);
@@ -232,9 +248,47 @@ async function drainQueue() {
       const preset = presetFor(payload.preset);
       // 网络迟到只微调第一场的时间，排队的演出从头播放，避免连续绝招互相叠加。
       const offset = payload.queued ? 0 : Math.max(0, Math.min(700, game.time.serverTime - payload.startedAt));
+      const reduced = canvas.photosensitiveMode === true || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (isClientViewActive() && hasClientViewCapability("playUltimateEffect")) {
+        const targetTokens = [];
+        if (Array.isArray(payload.targetTokenUuids) && payload.targetTokenUuids.length > 0) {
+          const resolvedTargets = await Promise.all(
+            payload.targetTokenUuids.slice(0, 64).map(uuid => fromUuid(uuid).catch(() => null))
+          );
+          if (epoch !== generation || !isEnabled() || !canvas.ready || canvas.scene !== scene) return;
+          if (!token.renderable || token.destroyed || (!token.visible && !game.user.isGM)) continue;
+          for (const targetDoc of resolvedTargets) {
+            const targetObj = targetDoc?.object ?? null;
+            if (targetDoc?.parent === scene && targetObj?.renderable && !targetObj.destroyed && (targetObj.visible || game.user.isGM)) {
+              targetTokens.push(targetObj);
+            }
+          }
+        }
+        if (isClientViewActive()) {
+          let handled = false;
+          try {
+            handled = (await invokeClientView("playUltimateEffect", {
+              token,
+              targetTokens,
+              moveName: payload.moveName,
+              preset,
+              seed: payload.seed,
+              offset,
+              reduced,
+              payload
+            })) === true;
+          } catch (error) {
+            console.warn("XJZL | 客户端视图绝招接管失败，已回退原全屏演出。", error);
+            handled = false;
+          }
+          if (epoch !== generation || !isEnabled() || !canvas.ready || canvas.scene !== scene) return;
+          if (!token.renderable || token.destroyed || (!token.visible && !game.user.isGM)) continue;
+          if (handled) continue;
+        }
+      }
       const presentation = new UltimatePresentation({
         token, moveName: payload.moveName, preset, seed: payload.seed,
-        reduced: canvas.photosensitiveMode === true || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+        reduced,
         onClose: stopAllUltimateEffects,
         onFinish: () => {
           if (active !== presentation) return;

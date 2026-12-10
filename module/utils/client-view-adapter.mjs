@@ -60,6 +60,9 @@ export function createClientViewAdapterApi({ getAuraVisual = null } = {}) {
     isActive() {
       return Boolean(resolveProvider(true));
     },
+    hasCapability(capability) {
+      return typeof resolveProvider(true)?.[capability] === "function";
+    },
     invoke(capability, ...args) {
       return invoke(capability, args, true);
     },
@@ -87,6 +90,14 @@ export function invokeClientView(capability, ...args) {
 export function isClientViewActive() {
   const api = globalThis.game?.xjzl?.api?.viewAdapter;
   return api?.version === 1 && api.isActive?.() === true;
+}
+
+/** 查询当前激活的客户端视图提供者是否声明了指定能力。 */
+export function hasClientViewCapability(capability) {
+  const api = globalThis.game?.xjzl?.api?.viewAdapter;
+  if (api?.version !== 1) return false;
+  if (typeof api.hasCapability === "function") return api.hasCapability(capability) === true;
+  return api.isActive?.() === true;
 }
 
 /** 在视图关闭后也执行必要的视觉清理。 */

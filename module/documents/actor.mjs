@@ -8,6 +8,7 @@ import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
 import { ScriptInteractionManager } from "../managers/script-interaction-manager.mjs";
 import { isScriptAbortError, INTERACTION_DECISION, resolveInteractionDecision, XJZLScriptInteractionForbiddenError } from "../utils/script-interaction-policy.mjs";
 import { queueHitEffect } from "../managers/combat-fx-manager.mjs";
+import { queueActionEffect } from "../managers/action-fx-manager.mjs";
 import { AuraManager } from "../region/xjzl-aura-manager.mjs";
 import { ActionTracker } from "../applications/action-tracker.mjs";
 import { TargetManager } from "../managers/target-manager.mjs";
@@ -4000,6 +4001,13 @@ export class XJZLActor extends Actor {
       return;
     }
 
+    queueActionEffect(this, {
+      kind: "attack",
+      moveType: isCreatureAttack ? "creature" : "basic",
+      moveName: virtualMove.name,
+      targets
+    }, xjzlSocket);
+
     // 出招阶段 flags 快照：attack 脚本写入的自定义键可被本卡的 check/hit/hit_once 读取（与武学招式一致）
     const attackFlagsSnapshot = foundry.utils.deepClone(attackContext.flags);
 
@@ -4492,6 +4500,12 @@ export class XJZLActor extends Actor {
     // 直接附加状态不经过攻击/豁免管线，适用于咆哮、开屏等明确“直接生效”的特性。
     // 目标选择仍交给玩家，避免引入野兽专用范围扫描和友敌判断。
     if (!ability.isAttack && !check && directEffects.length > 0) {
+      queueActionEffect(this, {
+        kind: "cast",
+        moveType: "creature",
+        moveName: ability.name || "",
+        targets
+      }, xjzlSocket);
       const effects = buildCreatureEffectConfigs(directEffects, {
         stackable: ability.directEffectStackable === true,
         count: ability.directEffectCount,
@@ -4553,8 +4567,18 @@ export class XJZLActor extends Actor {
         targets
       });
       if (!attackMessage) return; // 攻击段被系统拦截中止（晕眩/取消/脚本 abort 均返回 undefined）
-    } else if (check?.requireHit === true) {
-      recipients = await this._rollCreatureAbilityHitCheck(label, targets, panel.hit);
+    } else {
+      if (check) {
+        queueActionEffect(this, {
+          kind: check.requireHit === true ? "attack" : "cast",
+          moveType: "creature",
+          moveName: ability.name || "",
+          targets
+        }, xjzlSocket);
+      }
+      if (check?.requireHit === true) {
+        recipients = await this._rollCreatureAbilityHitCheck(label, targets, panel.hit);
+      }
     }
 
     // 延后检定只有攻击型特性存在“实际伤害后”这一结算点；旧数据即使残留

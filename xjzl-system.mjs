@@ -73,6 +73,7 @@ import { AuraManager } from "./module/region/xjzl-aura-manager.mjs";
 import { registerAuraQuick, openAuraQuick, placeAura } from "./module/region/xjzl-aura-quick.mjs";
 import { registerAuraFxSetting } from "./module/region/xjzl-aura-fx.mjs";
 import { registerCombatFxSetting } from "./module/managers/combat-fx-manager.mjs";
+import { registerActionFxHooks } from "./module/managers/action-fx-manager.mjs";
 import { registerUltimateFxSetting, openUltimatePreview, playUltimatePreview, stopAllUltimateEffects } from "./module/managers/ultimate-fx-manager.mjs";
 import { parseBackgroundAssets, resolveBackgroundItems, grantAndTrack, revokeBackgroundGrants, grantSectAssets, revokeAllSectGrants } from "./module/utils/background-assets.mjs";
 import { EncounterRuntimeApp } from "./module/applications/encounter-runtime.mjs";
@@ -117,6 +118,8 @@ Hooks.once("init", async function () {
   registerAuraFxSetting();
   // 受击视觉反馈：每位玩家独立控制，开关切换无需刷新页面。
   registerCombatFxSetting();
+  // 2.5D 战斗动作视觉清理钩子
+  registerActionFxHooks();
   // 绝招演出独立于受击反馈，客户端可随时关闭，不参与战斗事务。
   registerUltimateFxSetting();
 

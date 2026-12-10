@@ -6,6 +6,7 @@ import { wrapResourceSocketError, wrapResourceSocketResult } from "./utils/resou
 import { assertNoSyncScriptWrite } from "./utils/sync-script-guard.mjs";
 import { AuraLedger } from "./region/xjzl-aura-ledger.mjs";
 import { renderHitEffect } from "./managers/combat-fx-manager.mjs";
+import { renderActionEffect } from "./managers/action-fx-manager.mjs";
 import { renderUltimateEffect } from "./managers/ultimate-fx-manager.mjs";
 import { ArenaManager } from "./managers/arena-manager.mjs";
 import { cancelArenaFx, queueArenaFx } from "./managers/arena-fx-manager.mjs";
@@ -77,6 +78,7 @@ export function setupSocket() {
     xjzlSocket.register("showScrollingText", _socketShowScrollingText);
     // 受击特效只在各客户端本地渲染，不参与权限结算。
     xjzlSocket.register("playHitEffect", _socketPlayHitEffect);
+    xjzlSocket.register("playActionEffect", renderActionEffect);
     xjzlSocket.register("playUltimateEffect", renderUltimateEffect);
     xjzlSocket.register("arenaPlayFx", _socketArenaPlayFx);
     xjzlSocket.register("arenaCancelFx", _socketArenaCancelFx);
