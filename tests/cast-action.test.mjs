@@ -202,11 +202,13 @@ const stubs = new Map([
     }
   }],
   ["module/managers/target-manager.mjs", {
+    getTargetSelectionMode: options => Object.prototype.hasOwnProperty.call(options ?? {}, "targets") ? "explicit" : options?.skipDialog ? "current" : "interactive",
     TargetManager: {
       resolveActionTargets: async ({ options }) => ({
         targets: options?.targets ?? [],
         resolved: false
-      })
+        }),
+        syncTargets: async () => {}
     }
   }],
   ["module/data/actor/container.mjs", { DEFAULT_CONTAINER_IMAGES: {} }],
@@ -765,6 +767,45 @@ test("rollBasicAttack 与 applyDamage 全链路正确消费动作、联动暴击
   assert.equal(defender.system.resources.hp.value, 85);
 });
 
+test("瞄准确认后新中的晕眩会阻止普攻与野兽直接状态", async () => {
+  const targetManager = stubs.get(resolve(root, "module/managers/target-manager.mjs")).TargetManager;
+  const originalResolve = targetManager.resolveActionTargets;
+  const originalSync = targetManager.syncTargets;
+  const target = { actor: {} };
+  let syncCalls = 0;
+  let actorToStun = null;
+  try {
+    targetManager.resolveActionTargets = async () => ({ targets: [target], resolved: true });
+    targetManager.syncTargets = async () => {
+      syncCalls += 1;
+      actorToStun.xjzlStatuses.stun = true;
+    };
+
+    const attacker = makeTestActor({ id: "stunned-after-targeting" });
+    attacker.system.resources.morale.value = 12;
+    actorToStun = attacker;
+    const initialMessages = chatMessages.length;
+    const initialActions = consumedActionCalls.length;
+    await attacker.rollBasicAttack({ mode: "opportunity" });
+    assert.equal(syncCalls, 1);
+    assert.equal(chatMessages.length, initialMessages);
+    assert.equal(consumedActionCalls.length, initialActions);
+    assert.equal(attacker.system.resources.morale.value, 12);
+
+    syncCalls = 0;
+    const beast = makeTestActor({ id: "beast-stunned-after-targeting" });
+    actorToStun = beast;
+    beast.system.abilities = [{ name: "咆哮", isAttack: false, directEffects: [{}] }];
+    const messagesBeforeBeast = chatMessages.length;
+    await beast.useCreatureAbility(0);
+    assert.equal(syncCalls, 1);
+    assert.equal(chatMessages.length, messagesBeforeBeast);
+  } finally {
+    targetManager.resolveActionTargets = originalResolve;
+    targetManager.syncTargets = originalSync;
+  }
+});
+
 /* -------------------------------------------- */
 /*  7. 攻击气招命中规则与三组审阅招式修正回归      */
 /* -------------------------------------------- */
@@ -802,6 +843,43 @@ test("攻击气招按生效模式与伤害类型统一命中规则，且送归�
     });
     return item;
   };
+
+  // F. 武学在瞄准中打开配置后结束会话，配置窗应关闭并释放出招锁。
+  const targetManager = stubs.get(resolve(root, "module/managers/target-manager.mjs")).TargetManager;
+  const originalResolveTargets = targetManager.resolveActionTargets;
+  const originalDialogWait = globalThis.foundry.applications.api.DialogV2.wait;
+  let signalDialogReady;
+  let registeredDialog = null;
+  let closeCount = 0;
+  const dialogReady = new Promise(resolve => { signalDialogReady = resolve; });
+  const interruptedMove = makeWuxueItem("item-interrupted-config", [{
+    id: "move-interrupted-config", name: "中断测试", type: "real", damageType: "waigong",
+    weaponType: "unarmed", actionCost: "主要动作", currentCost: { mp: 0, rage: 0, hp: 0 }, scripts: []
+  }]);
+  try {
+    targetManager.resolveActionTargets = async ({ onConfigure }) => {
+      const configuration = onConfigure({}, { setEditor: editor => { registeredDialog = editor; } });
+      await dialogReady;
+      assert.ok(registeredDialog);
+      await registeredDialog.close();
+      assert.equal(await configuration, null);
+      return null;
+    };
+    globalThis.foundry.applications.api.DialogV2.wait = options => new Promise(resolve => {
+      const dialog = { close: async () => { closeCount += 1; resolve(null); } };
+      options.render?.({}, dialog);
+      signalDialogReady(dialog);
+    });
+    const rolling = interruptedMove.roll("move-interrupted-config");
+    await dialogReady;
+    assert.equal(interruptedMove._rolling, true);
+    await rolling;
+    assert.equal(interruptedMove._rolling, false);
+    assert.equal(closeCount, 1);
+  } finally {
+    targetManager.resolveActionTargets = originalResolveTargets;
+    globalThis.foundry.applications.api.DialogV2.wait = originalDialogWait;
+  }
 
   // A. 攻击型气招 + 内功（如《血遁》）：正常掷命中骰、不耗士气，且 ChatCardManager._applyDamage 正常复核不报错
   const qiAttackItem = makeWuxueItem("item-qi-atk", [

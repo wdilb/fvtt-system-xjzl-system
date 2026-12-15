@@ -69,6 +69,89 @@ export function isSelectableTarget(token, scene) {
 export class TargetManager {
     static _initialized = false;
     static _activeSelection = null;
+    static _selectionSequence = 0;
+    static _selectionSubscribers = new Set();
+
+    /** 为 HUD 暴露可见目标摘要，并把输入交回当前会话校验。 */
+    static subscribeSelection(listener) {
+        if (typeof listener !== "function") throw new TypeError("XJZL | 目标会话订阅需要函数接收器。");
+        this._selectionSubscribers.add(listener);
+        const state = this._activeSelection;
+        try { listener(state ? this._selectionSnapshot(state) : null); }
+        catch (error) { console.error("XJZL | 目标会话订阅者初始化失败：", error); }
+        return () => this._selectionSubscribers.delete(listener);
+    }
+
+    /** 通过会话 ID 和场景 Token UUID 处理侧卡点选。 */
+    static selectSessionTarget(sessionId, tokenUuid) {
+        const state = this._activeSelection;
+        if (!state || state.settled || state.editing || state.id !== sessionId) return false;
+        const token = state.candidates.find(candidate => candidate.document.uuid === tokenUuid);
+        if (!token || !isSelectableTarget(token, state.scene)) return false;
+        this._toggleSelectionToken(state, token);
+        return true;
+    }
+
+    /** 通过会话 ID 更新可见候选的悬停状态。 */
+    static hoverSessionTarget(sessionId, tokenUuid = null) {
+        const state = this._activeSelection;
+        if (!state || state.settled || state.editing || state.id !== sessionId) return false;
+        const token = tokenUuid ? state.candidates.find(candidate => candidate.document.uuid === tokenUuid) : null;
+        state.hudHovered = token && isSelectableTarget(token, state.scene) ? token : null;
+        state.hovered = state.hudHovered;
+        this._notifySelection(state);
+        this._drawPreview(state);
+        return true;
+    }
+
+    /** 取消仍然活动的指定会话，忽略过期输入。 */
+    static cancelSelectionSession(sessionId) {
+        const state = this._activeSelection;
+        if (!state || state.id !== sessionId || state.settled) return false;
+        void this._finishSelection(state, null);
+        return true;
+    }
+
+    static _selectionSnapshot(state) {
+        const summarize = token => ({ uuid: token.document.uuid, name: token.name || token.actor?.name || "" });
+        const candidates = state.candidates.filter(token => isSelectableTarget(token, state.scene));
+        // 平面格距只供参考。缓存同一位置的结果，悬停变化不重复测量整队。
+        const distances = {};
+        if (state.sourceToken?.center && !isClientViewActive() && canvas.grid?.measurePath) {
+            const source = state.sourceToken.center;
+            state.distanceCache ??= new WeakMap();
+            for (const token of candidates) {
+                if (!token.center || token === state.sourceToken) continue;
+                const key = [source.x, source.y, token.center.x, token.center.y].join(",");
+                let entry = state.distanceCache.get(token);
+                if (entry?.key !== key) {
+                    const { distance } = canvas.grid.measurePath([source, token.center]);
+                    entry = { key, label: Number.isFinite(distance) ? Number(distance.toFixed(1)) + (state.scene.grid?.units || "") : "" };
+                    state.distanceCache.set(token, entry);
+                }
+                distances[token.document.uuid] = entry.label;
+            }
+        }
+        return Object.freeze({
+            distances,
+            id: state.id,
+            phase: state.editing ? "editing" : "targeting",
+            mode: state.mode,
+            enteredMulti: state.enteredMulti,
+            selected: state.selected.filter(token => isSelectableTarget(token, state.scene)).map(summarize),
+            candidates: candidates.map(summarize),
+            hovered: state.hovered && isSelectableTarget(state.hovered, state.scene) ? summarize(state.hovered) : null
+        });
+    }
+
+    static _notifySelection(state) {
+        if (!this._selectionSubscribers.size) return;
+        const snapshot = state ? this._selectionSnapshot(state) : null;
+        for (const listener of [...this._selectionSubscribers]) {
+            try { listener(snapshot); }
+            catch (error) { console.error("XJZL | 目标会话订阅者更新失败：", error); }
+        }
+    }
 
     /**
      * 当前客户端是否正在进行系统目标选择。
@@ -104,7 +187,7 @@ export class TargetManager {
      * @param {object} params - actor/sourceToken/display/options 等上下文
      * @returns {Promise<{targets: object[], resolved: boolean}|null>} null 表示取消或中止
      */
-    static async resolveActionTargets({ actor, sourceToken = null, display = {}, options = {}, move = null } = {}) {
+    static async resolveActionTargets({ actor, sourceToken = null, display = {}, options = {}, move = null, onConfigure = null, deferSync = false } = {}) {
         const mode = getTargetSelectionMode(options, move);
 
         if (mode === "explicit") {
@@ -115,13 +198,13 @@ export class TargetManager {
             return { targets: this.getCurrentTargets(), resolved: false };
         }
         if (mode === "skip") {
-            await this.syncTargets([]);
+            if (!deferSync) await this.syncTargets([]);
             return { targets: [], resolved: true };
         }
 
-        const targets = await this.selectTargets({ actor, sourceToken, ...display });
+        const targets = await this.selectTargets({ actor, sourceToken, ...display, onConfigure });
         if (targets === null) return null;
-        await this.syncTargets(targets);
+        if (!deferSync) await this.syncTargets(targets);
         return { targets, resolved: true };
     }
 
@@ -146,7 +229,7 @@ export class TargetManager {
      * @param {object} params - 展示信息与来源 Actor/Token
      * @returns {Promise<object[]|null>} 确认目标、明确空数组，或取消的 null
      */
-    static async selectTargets({ actor, sourceToken = null, name = "", range = "", targetInfo = "", description = "" } = {}) {
+    static async selectTargets({ actor, sourceToken = null, name = "", range = "", targetInfo = "", description = "", settings = null, onConfigure = null } = {}) {
         if (this._activeSelection) {
             ui.notifications.warn(game.i18n.localize("XJZL.TargetSelection.Busy"));
             return null;
@@ -157,6 +240,7 @@ export class TargetManager {
         }
 
         const state = {
+            id: `target-${++this._selectionSequence}-${foundry.utils.randomID()}`,
             actor,
             scene: canvas.scene,
             sceneId: canvas.scene.id,
@@ -164,6 +248,9 @@ export class TargetManager {
             name,
             range,
             targetInfo,
+            onConfigure: typeof onConfigure === "function" ? onConfigure : null,
+            editing: false,
+            settings,
             selected: [],
             mode: "single",
             enteredMulti: false,
@@ -244,6 +331,11 @@ export class TargetManager {
         root.className = "xjzl-target-selection";
         root.setAttribute("role", "dialog");
         root.setAttribute("aria-label", game.i18n.localize("XJZL.TargetSelection.Title"));
+        root.addEventListener("change", event => {
+            if (!event.target.matches("[data-cast-action]") || state.settled || state.editing) return;
+            state.settings?.().changeAction?.(event.target.value);
+            this._renderSelection(state);
+        });
         root.addEventListener("click", event => {
             const button = event.target.closest("[data-target-action]");
             if (!button) return;
@@ -279,12 +371,14 @@ export class TargetManager {
             const uuid = doc?.uuid;
             if (!uuid) return;
             state.candidates = state.candidates.filter(target => target.document.uuid !== uuid);
+            if (state.hudHovered?.document.uuid === uuid) state.hudHovered = null;
             if (state.hovered?.document.uuid === uuid) state.hovered = null;
             if (state.sourceToken?.document?.uuid === uuid) {
                 void this._finishSelection(state, null);
                 return;
             }
-            if (state.selected.some(target => target.document.uuid === uuid)) {
+            if (!state.selected.some(target => target.document.uuid === uuid)) this._notifySelection(state);
+            else {
                 state.selected = state.selected.filter(target => target.document.uuid !== uuid);
                 ui.notifications.warn(game.i18n.localize("XJZL.TargetSelection.TargetRemoved"));
                 this._renderSelection(state);
@@ -292,9 +386,29 @@ export class TargetManager {
             }
         };
         if (typeof Hooks?.on === "function") {
+            const refresh = () => {
+                if (state.settled || !canvas.ready) return;
+                state.candidates = this._getCandidates(state.scene);
+                if (state.hudHovered && !state.candidates.includes(state.hudHovered)) state.hudHovered = null;
+                const valid = state.selected.filter(token => state.candidates.includes(token));
+                if (valid.length !== state.selected.length) {
+                    state.selected = valid;
+                    ui.notifications.warn(game.i18n.localize("XJZL.TargetSelection.TargetRemoved"));
+                    this._renderSelection(state);
+                } else this._notifySelection(state);
+            };
+            const refreshPosition = (token, flags) => {
+                if (state.refreshFrame != null || !(flags.refreshPosition || flags.refreshVisibility)) return;
+                state.refreshFrame = requestAnimationFrame(() => {
+                    state.refreshFrame = null;
+                    refresh();
+                });
+            };
+            Hooks.on("refreshToken", refreshPosition);
             Hooks.on("canvasReady", canvasReady);
             Hooks.on("canvasTearDown", canvasTearDown);
             Hooks.on("deleteToken", deleteToken);
+            state.hookHandlers.push(["refreshToken", refreshPosition]);
             state.hookHandlers.push(["canvasReady", canvasReady], ["canvasTearDown", canvasTearDown], ["deleteToken", deleteToken]);
         }
     }
@@ -302,7 +416,9 @@ export class TargetManager {
     /** 会话中左键更新候选；右键单击取消，右键拖拽交给 Foundry 平移画布。 */
     static _onPointerDown(event) {
         const state = this._activeSelection;
+        if (state?.editing) return;
         if (state && !state.settled) {
+            if (this._isSelectionHudEvent(event, state)) return;
             if (event.button === 2) {
                 const token = state.candidates
                     ? this._tokenAtPoint({ x: event.clientX, y: event.clientY }, state.candidates)
@@ -353,6 +469,8 @@ export class TargetManager {
 
     static _onSelectionPointerUp(event) {
         const state = this._activeSelection;
+        if (state?.editing) return;
+        if (state && this._isSelectionHudEvent(event, state)) return;
         if (state && !state.settled && event.button === 2 && state.rightPointer) {
             const onClientView = isClientViewActive() && invokeClientView("isCanvasTarget", event.target) === true;
             const moved = state.rightPointer.moved
@@ -383,7 +501,9 @@ export class TargetManager {
     }
 
     static _onSelectionClick(event) {
+        if (this._activeSelection?.editing) return;
         if (!this._activeSelection && Date.now() >= (this._suppressClickUntil ?? 0)) return;
+        if (this._activeSelection && this._isSelectionHudEvent(event, this._activeSelection)) return;
         if (event.target?.closest?.(".xjzl-target-selection")) return;
         if (event.button !== 0) return;
         event.preventDefault();
@@ -391,7 +511,9 @@ export class TargetManager {
     }
 
     static _onSelectionDoubleClick(event) {
+        if (this._activeSelection?.editing) return;
         if (!this._activeSelection && Date.now() >= (this._suppressClickUntil ?? 0)) return;
+        if (this._activeSelection && this._isSelectionHudEvent(event, this._activeSelection)) return;
         if (event.target?.closest?.(".xjzl-target-selection")) return;
         if (event.button !== 0) return;
         event.preventDefault();
@@ -400,6 +522,7 @@ export class TargetManager {
 
     /** 右键单击退出；右键拖拽只吃掉后续 contextmenu，避免打开 Token HUD 或浏览器菜单。 */
     static _onSelectionContextMenu(event) {
+        if (this._activeSelection?.editing) return;
         if (!this._activeSelection && Date.now() >= (this._suppressContextMenuUntil ?? 0)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -414,7 +537,7 @@ export class TargetManager {
     /** 只在画布上保留鼠标引导，并计算屏幕边缘的连续滚屏方向。 */
     static _onSelectionPointerMove(event) {
         const state = this._activeSelection;
-        if (!state || state.settled || !state.candidates) return;
+        if (!state || state.settled || state.editing || !state.candidates) return;
         if (state.rightPointer && (event.buttons === undefined || (event.buttons & 2))) {
             const dx = event.clientX - state.rightPointer.x;
             const dy = event.clientY - state.rightPointer.y;
@@ -422,9 +545,11 @@ export class TargetManager {
         }
         if (!this._isCanvasEvent(event)) {
             state.pointer = null;
+            if (!this._isSelectionHudEvent(event, state)) state.hudHovered = null;
             state.edgeScroll = { x: 0, y: 0 };
             return;
         }
+        state.hudHovered = null;
         state.pointer = { x: event.clientX, y: event.clientY };
         const rect = isClientViewActive()
             ? invokeClientView("getCanvasRect")
@@ -477,11 +602,24 @@ export class TargetManager {
         return event.target === canvas.app?.view || event.target?.id === "board";
     }
 
+    static _isSelectionHudEvent(event, state) {
+        const card = event.target?.closest?.("[data-xjzl-target-session]");
+        return Boolean(card && card.dataset.xjzlTargetSession === state?.id);
+    }
+
     static _onSelectionKeyDown(event) {
         const state = this._activeSelection;
-        if (!state || this._isTextInput(event)) return;
+        if (!state || state.editing || (this._isTextInput(event) && !event.target?.matches?.("[data-cast-action]"))) return;
         if (event.isComposing || event.keyCode === 229) return;
 
+        if (event.key === "Tab" && state.onConfigure) {
+            event.preventDefault();
+            event.stopPropagation();
+            void this._openSelectionConfiguration(state);
+            return;
+        }
+
+        if (event.target?.matches?.("[data-cast-action]")) return;
         if (event.key === "Shift") {
             if (event.repeat) return;
             const before = state.shiftCodes.size;
@@ -494,6 +632,7 @@ export class TargetManager {
         if (event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
+            if (event.repeat) return;
             this._confirmSelection(state, false);
             return;
         }
@@ -524,7 +663,7 @@ export class TargetManager {
     }
 
     static _onOverlayAction(state, action, uuid) {
-        if (state.settled) return;
+        if (state.settled || state.editing) return;
         switch (action) {
             case "mode":
                 this._toggleMode(state);
@@ -548,13 +687,65 @@ export class TargetManager {
             case "cancel":
                 void this._finishSelection(state, null);
                 break;
+            case "configure":
+                void this._openSelectionConfiguration(state);
+                break;
             default:
                 break;
         }
     }
 
+    /** 暂停画布输入并复用调用方配置表单，取消编辑后返回当前瞄准状态。 */
+    static async _openSelectionConfiguration(state) {
+        if (!state?.onConfigure || state.editing || state.settled) return;
+        state.editing = true;
+        state.pointer = state.hudHovered = null;
+        state.hovered = null;
+        state.shiftCodes.clear();
+        state.edgeScroll = { x: 0, y: 0 };
+        state.overlay?.classList.add("is-editing");
+        state.previewSignature = "";
+        this._drawPreview(state);
+        this._notifySelection(state);
+        try {
+            const update = await state.onConfigure(this._selectionSnapshot(state), {
+                setEditor: editor => {
+                    if (!editor || typeof editor.close !== "function") return;
+                    if (state.settled) {
+                        void editor.close().catch(error => console.warn("XJZL | 关闭瞄准配置窗口失败：", error));
+                    }
+                    else state.editor = editor;
+                }
+            });
+            if (state.settled) return;
+            if (update && typeof update === "object") {
+                for (const key of ["name", "range", "targetInfo", "description"]) {
+                    if (Object.prototype.hasOwnProperty.call(update, key)) state[key] = update[key] ?? "";
+                }
+                state.descriptionHtml = await this._enrichDescription(state.description);
+            }
+        } catch (error) {
+            console.error("XJZL | 瞄准中的配置编辑失败：", error);
+            ui.notifications.error(game.i18n.localize("XJZL.TargetSelection.ConfigFailed"));
+        } finally {
+            state.editor = null;
+            if (!state.settled) {
+                state.editing = false;
+                state.overlay?.classList.remove("is-editing");
+                state.previewSignature = "";
+                this._renderSelection(state);
+                this._drawPreview(state);
+            }
+        }
+    }
+
     static _toggleSelectionToken(state, token) {
-        if (!state.candidates.includes(token)) return;
+        if (!state.candidates.includes(token) || !isSelectableTarget(token, state.scene)) return;
+        if (state.actor && state.actor.isOwner === false) {
+            ui.notifications.warn(game.i18n.localize("XJZL.TargetSelection.PermissionLost"));
+            void this._finishSelection(state, null);
+            return;
+        }
         if (state.mode === "multi") {
             const uuid = token.document.uuid;
             const exists = state.selected.some(target => target.document.uuid === uuid);
@@ -610,8 +801,45 @@ export class TargetManager {
         return null;
     }
 
+    /** 只展示已保存的本次配置。所有值均经转义，面板预估不触发出招。 */
+    static _settingsMarkup(settings) {
+        if (!settings) return "";
+        const { config = {}, type, action, choices, values = {}, cost = {}, check } = settings;
+        const esc = value => this._escape(String(value));
+        const label = key => esc(game.i18n.localize("XJZL.TargetSelection.Settings." + key));
+        const parts = [];
+        const add = (key, value = "") => parts.push(`<span>${label(key)} <b>${esc(value)}</b></span>`);
+        for (const key of [CONFIG.XJZL.moveTypes[type], CONFIG.XJZL.damageTypes[config.damageType]]) {
+            if (key) parts.push(`<strong>${esc(game.i18n.localize(key))}</strong>`);
+        }
+        if (choices) {
+            const options = Object.entries(choices).map(([key, name]) =>
+                `<option value="${esc(key)}" ${key === config.castAction ? "selected" : ""}>${esc(name)}</option>`);
+            parts.push(`<select data-cast-action aria-label="${label("cast")}">${options.join("")}</select>`);
+        } else if (action) parts.push(`<strong>${esc(action)}</strong>`);
+        for (const [key, value] of Object.entries(values)) if (Number.isFinite(value)) add(key, value);
+        for (const key of ["mp", "rage", "hp", "morale"]) if (cost[key]) add(key, cost[key]);
+        const signed = value => value > 0 ? "+" + value : value;
+        if (config.alwaysHit) add("always");
+        if (config.bonusAttack || (config.bonusAttack === 0 && values.hitTotal == null)) add("hit", signed(config.bonusAttack));
+        for (const [field, key] of Object.entries({bonusDamage:"power", bonusFeint:"feint", manualAttackLevel:"hitLevel", manualFeintLevel:"feintLevel", manualCritMod:"critMod"})) {
+            if (config[field]) add(key, signed(config[field]));
+        }
+        if (typeof config.canCrit === "boolean") add(config.canCrit ? "crit" : "noCrit");
+        if (config.isFree) add("free");
+        if (config.isDesperate) add("desperate");
+        for (const key of ["dc", "level", "bonus", "attBonus", "defBonus", "defAttr"]) {
+            if (check?.[key] == null) continue;
+            const attr = check[key];
+            const name = key === "defAttr" && (CONFIG.XJZL.attributes?.[attr] || CONFIG.XJZL.skills?.[attr] || CONFIG.XJZL.arts?.[attr]);
+            add(key, name ? game.i18n.localize(name) : attr);
+        }
+        return parts.length ? `<div class="xjzl-cast-summary">${parts.join("")}</div>` : "";
+    }
+
     /** 更新招式题签和已选目标操作条；不触碰当前用户的原生目标。 */
     static _renderSelection(state) {
+        this._notifySelection(state);
         if (!state.overlay) return;
         const detailsOpen = state.overlay.querySelector("details")?.open ?? false;
         const focus = state.overlay.contains(document.activeElement) ? document.activeElement?.dataset : null;
@@ -630,6 +858,9 @@ export class TargetManager {
             ? `<details class="xjzl-target-selection-description" ${detailsOpen ? "open" : ""}><summary>${label("Description")}<i class="fas fa-angle-down" aria-hidden="true"></i></summary><div>${state.descriptionHtml}</div></details>`
             : "";
         const instruction = state.mode === "single" && !state.enteredMulti ? "SingleHint" : "MultiHint";
+        const configure = state.onConfigure
+            ? `<button type="button" data-target-action="configure" title="${label("AdjustHint")}">${label("Adjust")}<kbd>Tab</kbd></button>`
+            : "";
         state.overlay.innerHTML = `
             <div class="xjzl-target-selection-console">
             <header class="xjzl-target-selection-head">
@@ -641,6 +872,7 @@ export class TargetManager {
                     <span class="xjzl-target-selection-source"><img src="${portrait(state.sourceToken)}" alt="">${esc(state.sourceToken?.name || state.actor?.name || "")}</span>
                     ${meta}${description}
                 </div>
+                ${this._settingsMarkup(state.settings?.())}
             </header>
             <footer class="xjzl-target-selection-dock">
                 <div class="xjzl-target-selection-picked"><span>${label("Selected")}<b>${state.selected.length}</b></span><div aria-live="polite">${chips}</div>
@@ -650,23 +882,32 @@ export class TargetManager {
                     <button type="button" class="xjzl-target-selection-mode" data-target-action="mode" aria-pressed="${state.mode === "multi"}" aria-label="${label("SwitchMode")}"><i class="fas fa-${state.mode === "single" ? "crosshairs" : "layer-group"}" aria-hidden="true"></i>${label(state.mode === "single" ? "Single" : "Multi")}<kbd>Shift</kbd></button>
                     <span class="xjzl-target-selection-instruction">${label(instruction)}</span>
                     <button type="button" data-target-action="empty">${label("NoTarget")}</button>
+                    ${configure}
                     <button type="button" class="primary" data-target-action="confirm" ${state.selected.length ? "" : "disabled"}>${label("Confirm")}<i class="fas fa-arrow-right" aria-hidden="true"></i></button>
                 </div>
                 <div class="xjzl-target-selection-shortcuts"><span><kbd>Enter</kbd>${label("ConfirmKey")}</span><span><i class="fas fa-computer-mouse" aria-hidden="true"></i>${label("RightCancel")}<kbd>Esc</kbd></span></div>
             </footer>
             </div>`;
-        // 替换内容后恢复同一操作的键盘焦点，避免切换模式或移除目标打断 Tab 操作。
+        // 替换内容后恢复操作控件的键盘焦点，避免重绘打断键盘操作。
         if (focus?.targetAction) {
             const buttons = state.overlay.querySelectorAll("[data-target-action]");
             [...buttons].find(button => button.dataset.targetAction === focus.targetAction
                 && button.dataset.uuid === focus.uuid)?.focus({ preventScroll: true });
+        }
+        if (focus?.castAction !== undefined) {
+            state.overlay.querySelector("[data-cast-action]")?.focus({ preventScroll: true });
         }
     }
 
     /** 绘制屏幕上的来源标记、全部已选箭头与悬停引导；坐标未变化时不重建 SVG。 */
     static _drawPreview(state) {
         if (!state.preview) return;
-        state.hovered = this._tokenAtPoint(state.pointer, state.candidates);
+        state.hovered = state.editing ? null : state.hudHovered ?? this._tokenAtPoint(state.pointer, state.candidates);
+        const hoveredUuid = state.hovered?.document?.uuid ?? null;
+        if (state.publishedHoverUuid !== hoveredUuid) {
+            state.publishedHoverUuid = hoveredUuid;
+            this._notifySelection(state);
+        }
         const source = state.sourceToken && isSelectableTarget(state.sourceToken, state.scene)
             ? this._getScreenBounds(state.sourceToken) : null;
         const targets = state.selected.filter(token => isSelectableTarget(token, state.scene))
@@ -825,13 +1066,25 @@ export class TargetManager {
     static async _finishSelection(state, result) {
         if (!state || state.settled) return;
         state.settled = true;
+        state.result = result;
+        const editor = state.editor;
+        state.editor = null;
+        if (editor) {
+            try {
+                await editor.close();
+            } catch (error) {
+                console.warn("XJZL | 关闭瞄准配置窗口失败：", error);
+            }
+        }
         if (state.frame !== null) cancelAnimationFrame(state.frame);
+        if (state.refreshFrame != null) cancelAnimationFrame(state.refreshFrame);
         for (const [hookName, handler] of state.hookHandlers) Hooks.off?.(hookName, handler);
         state.preview?.remove();
         state.backdrop?.remove();
         state.overlay?.remove();
         state.sheet?.element?.classList.remove("xjzl-target-source-sheet-suspended");
         if (this._activeSelection === state) this._activeSelection = null;
+        this._notifySelection(null);
         state.resolve?.(result);
     }
 

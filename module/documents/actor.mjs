@@ -11,7 +11,7 @@ import { queueHitEffect } from "../managers/combat-fx-manager.mjs";
 import { queueActionEffect } from "../managers/action-fx-manager.mjs";
 import { AuraManager } from "../region/xjzl-aura-manager.mjs";
 import { ActionTracker } from "../applications/action-tracker.mjs";
-import { TargetManager } from "../managers/target-manager.mjs";
+import { TargetManager, getTargetSelectionMode } from "../managers/target-manager.mjs";
 import { XJZLResourceCommitError, unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
 import {
   buildWeaponSnapshot,
@@ -3801,11 +3801,13 @@ export class XJZLActor extends Actor {
     };
 
     let explicitCanCrit = undefined;
+    const targetMode = getTargetSelectionMode(options);
+    const configureDuringTargeting = !options.config && !options.skipDialog && !isCreatureAttack && targetMode === "interactive";
     // options.config：外部面板（野兽特性使用面板）已收集完整攻击配置，跳过弹窗直接使用
     if (options.config) {
       if (typeof options.config.canCrit === "boolean") explicitCanCrit = options.config.canCrit;
       config = { ...config, ...options.config };
-    } else if (!options.skipDialog) {
+    } else if (!options.skipDialog && !configureDuringTargeting) {
       const dialogResult = await this._promptBasicAttackConfig(weaponName, {
         ...options,
         defaultCastAction,
@@ -3816,24 +3818,7 @@ export class XJZLActor extends Actor {
       config = { ...config, ...dialogResult };
     }
 
-    const effectiveCastAction = isCreatureAttack
-      ? null
-      : normalizeCastAction(config.castAction ?? options.castAction, defaultCastAction);
-
-    // 野兽攻击永不暴击：强制关闭，并经由 chat flag neverCrit 抑制 isCrit 状态；
-    // 其余情况若未显式传入布尔值 canCrit，则按最终施展动作自动判定（反应动作默认不允许暴击伤害）
-    if (isCreatureAttack) {
-      config.canCrit = false;
-    } else if (typeof explicitCanCrit === "boolean") {
-      config.canCrit = explicitCanCrit;
-    } else {
-      config.canCrit = effectiveCastAction !== "reaction";
-    }
-
-    const isCastActionOverridden = Boolean(
-      effectiveCastAction && defaultCastAction && effectiveCastAction !== defaultCastAction
-    );
-    const castActionLabel = getCastActionLabel(effectiveCastAction);
+    config.canCrit = !isCreatureAttack && (explicitCanCrit ?? (initialCastAction !== "reaction"));
 
     // 3. 构建“虚拟招式”对象 (Virtual Move)
     // 这是一个临时对象，结构模仿 Item 中的 move，以便兼容脚本引擎和聊天模板
@@ -3854,7 +3839,40 @@ export class XJZLActor extends Actor {
     const targetResolution = await TargetManager.resolveActionTargets({
       actor: this,
       options,
+      deferSync: configureDuringTargeting,
+      onConfigure: configureDuringTargeting ? async (_snapshot, { setEditor } = {}) => {
+        const dialogResult = await this._promptBasicAttackConfig(weaponName, {
+          ...options,
+          defaultDamageType: config.damageType,
+          defaultCastAction,
+          initialCastAction: config.castAction ?? initialCastAction,
+          initialConfig: config,
+          onDialog: setEditor
+        });
+        if (!dialogResult) return null;
+        if (typeof dialogResult.canCrit === "boolean") explicitCanCrit = dialogResult.canCrit;
+        config = { ...config, ...dialogResult };
+        virtualMove.damageType = config.damageType;
+        return { name: virtualMove.name, range: options.range || "", targetInfo: options.targetInfo || "", description: virtualMove.description };
+      } : null,
       display: {
+        settings: configureDuringTargeting ? () => ({
+          config: { ...config, castAction: config.castAction ?? initialCastAction },
+          values: {
+            base: Number(baseDamage),
+            hitTotal: (config.damageType === "waigong" ? this.system.combat.hitWaigongTotal : this.system.combat.hitNeigongTotal) + config.bonusAttack
+          },
+          cost: isOpportunity ? { morale: this.system.resources.morale.value } : {},
+          action: getCastActionLabel(initialCastAction),
+          choices: isOpportunity ? null : getCastActionChoices(defaultCastAction),
+          changeAction(action) {
+            if (isOpportunity || !Object.hasOwn(getCastActionChoices(defaultCastAction), action)) return;
+            if (action === "reaction" || (config.castAction ?? initialCastAction) === "reaction") {
+              explicitCanCrit = config.canCrit = action !== "reaction";
+            }
+            config.castAction = action;
+          }
+        }) : null,
         name: virtualMove.name,
         range: options.range || "",
         targetInfo: options.targetInfo || "",
@@ -3864,6 +3882,30 @@ export class XJZLActor extends Actor {
     if (!targetResolution) return;
     const targets = targetResolution.targets;
     const targetSelectionResolved = targetResolution.resolved === true;
+    if (this.xjzlStatuses?.stun) {
+      ui.notifications.warn(`${this.name} 处于晕眩状态，无法行动！`);
+      return;
+    }
+    if (configureDuringTargeting && targetSelectionResolved) {
+      await TargetManager.syncTargets(targets);
+      if (this.xjzlStatuses?.stun) {
+        ui.notifications.warn(`${this.name} 处于晕眩状态，无法行动！`);
+        return;
+      }
+    }
+
+    const effectiveCastAction = isCreatureAttack
+      ? null
+      : normalizeCastAction(config.castAction ?? options.castAction, defaultCastAction);
+    if (isCreatureAttack) {
+      config.canCrit = false;
+    } else if (typeof explicitCanCrit === "boolean") {
+      config.canCrit = explicitCanCrit;
+    } else {
+      config.canCrit = effectiveCastAction !== "reaction";
+    }
+    const isCastActionOverridden = Boolean(effectiveCastAction && defaultCastAction && effectiveCastAction !== defaultCastAction);
+    const castActionLabel = getCastActionLabel(effectiveCastAction);
 
     // 资源处理 (趁虚而入特供)
     const resourceUpdates = {};
@@ -4402,9 +4444,8 @@ export class XJZLActor extends Actor {
    * 角色卡按钮与 Token HUD 等所有发起入口都应调用本方法，保证融合语义一致：
    * 1. 普通调用进入统一目标选择；显式 options.targets、skipTargetSelection 与 skipDialog
    *    分别保留程序调用、无需 Token 招式和无人值守调用的既有语义；
-   * 2. 无攻击/检定但配置 directEffects 时直接对玩家选定目标施加状态；否则弹出
-   *    野兽特性专用面板（_promptCreatureAbilityPanel），按配置显示攻击段 /
-   *    命中段 / 检定段的临场参数（DC、加值、优劣势等）；取消即整体中止；
+   * 2. 纯 directEffects 特性直接对最终目标施加状态。攻击或检定特性可在瞄准中编辑临场参数，
+   *    取消编辑保留已保存值。独立配置窗取消时中止本次使用。
    * 3. 配置了攻击段时走 rollBasicAttack 管线（d20 命中 + 攻击卡，配置由面板注入）；
    *    纯检定 + 需要命中时走轻量命中判定（无攻击弹窗与攻击卡）；
    * 4. 检定发起对象：requireHit=仅命中的目标，否则全部瞄准目标；
@@ -4446,53 +4487,88 @@ export class XJZLActor extends Actor {
       return ui.notifications.warn(`${this.name} 处于晕眩状态，无法行动！`);
     }
 
-    // 有数值参数的特性先完成配置，再进入统一目标选择；面板中的目标仅作预览，
-    // 不会把当前原生瞄准带入新的选择会话。
-    const previewTargets = options.skipDialog === true
-      ? TargetManager.getCurrentTargets()
-      : [];
-    let panel = null;
-    if (ability.isAttack || check) {
-      panel = options.skipDialog === true
-        ? {
-            attack: ability.isAttack ? {
-              damageType: ability.damageType || "waigong",
-              bonusAttack: 0,
-              bonusDamage: 0,
-              manualAttackLevel: 0,
-              alwaysHit: false
-            } : null,
-            hit: !ability.isAttack && check?.requireHit === true ? { bonus: 0, level: 0 } : null,
-            check: check
-              ? (check.mode === "contest"
-                ? {
-                    defAttr: check.contest?.defAttr,
-                    attBonus: check.contest?.attBonus ?? 0,
-                    defBonus: check.contest?.defBonus ?? 0
-                  }
-                : {
-                    dc: check.save?.dc ?? 0,
-                    level: check.save?.level ?? 0,
-                    bonus: check.save?.bonus ?? 0
-                  })
-              : null
-          }
-        : await this._promptCreatureAbilityPanel(ability, previewTargets);
-      if (!panel) return;
-    }
-
-    const targetResolution = await TargetManager.resolveActionTargets({
-      actor: this,
-      options,
-      display: {
-        name: ability.name || game.i18n.localize("XJZL.Creature.Check.DefaultLabel"),
-        range: ability.range || "",
-        targetInfo: ability.targetInfo || "",
-        description: ability.description || automationNote
-      }
+    const targetMode = getTargetSelectionMode(options);
+    const configureDuringTargeting = targetMode === "interactive";
+    const display = {
+      name: ability.name || game.i18n.localize("XJZL.Creature.Check.DefaultLabel"),
+      range: ability.range || "",
+      targetInfo: ability.targetInfo || "",
+      description: ability.description || automationNote
+    };
+    const createDefaultPanel = () => ({
+      attack: ability.isAttack ? {
+        damageType: ability.damageType || "waigong",
+        bonusAttack: 0,
+        bonusDamage: 0,
+        manualAttackLevel: 0,
+        alwaysHit: false
+      } : null,
+      hit: !ability.isAttack && check?.requireHit === true ? { bonus: 0, level: 0 } : null,
+      check: check
+        ? (check.mode === "contest"
+          ? {
+              defAttr: check.contest?.defAttr,
+              attBonus: check.contest?.attBonus ?? 0,
+              defBonus: check.contest?.defBonus ?? 0
+            }
+          : {
+              dc: check.save?.dc ?? 0,
+              level: check.save?.level ?? 0,
+              bonus: check.save?.bonus ?? 0
+            })
+        : null
     });
+    let panel = null;
+    let targetResolution;
+    if (configureDuringTargeting) {
+      if (ability.isAttack || check) {
+        panel = createDefaultPanel();
+        display.settings = () => ({
+          config: panel.attack ?? { bonusAttack: panel.hit?.bonus, manualAttackLevel: panel.hit?.level },
+          values: ability.isAttack ? { base: Number(ability.damage || 0) } : {},
+          check: panel.check
+        });
+      }
+      targetResolution = await TargetManager.resolveActionTargets({
+        actor: this,
+        options,
+        deferSync: configureDuringTargeting,
+        display,
+        onConfigure: ability.isAttack || check ? async (snapshot, { setEditor } = {}) => {
+          const selectedTargets = snapshot.selected
+            .map(target => canvas.tokens.placeables.find(token => token.document.uuid === target.uuid))
+            .filter(Boolean);
+          const updatedPanel = await this._promptCreatureAbilityPanel(ability, selectedTargets, panel, setEditor);
+          if (!updatedPanel) return null;
+          panel = updatedPanel;
+          return display;
+        } : null
+      });
+      if (!targetResolution) return;
+    } else {
+      const previewTargets = options.skipDialog === true ? TargetManager.getCurrentTargets() : [];
+      if (ability.isAttack || check) {
+        panel = options.skipDialog === true
+          ? createDefaultPanel()
+          : await this._promptCreatureAbilityPanel(ability, previewTargets);
+        if (!panel) return;
+      }
+      targetResolution = await TargetManager.resolveActionTargets({ actor: this, options, display });
+      if (!targetResolution) return;
+    }
     if (!targetResolution) return;
     const targets = targetResolution.targets;
+    if (this.xjzlStatuses?.stun) {
+      ui.notifications.warn(`${this.name} 处于晕眩状态，无法行动！`);
+      return;
+    }
+    if (configureDuringTargeting && targetResolution.resolved) {
+      await TargetManager.syncTargets(targets);
+      if (this.xjzlStatuses?.stun) {
+        ui.notifications.warn(`${this.name} 处于晕眩状态，无法行动！`);
+        return;
+      }
+    }
     if (targets.length === 0 && (ability.isAttack || check || directEffects.length > 0)) {
       return ui.notifications.warn(game.i18n.localize("XJZL.Creature.Check.NoTarget"));
     }
@@ -4652,14 +4728,19 @@ export class XJZLActor extends Actor {
    * 面板值仅作用于本次使用，不写回 Actor。
    * @param {Object} ability 特性数据
    * @param {Token[]} targets 瞄准目标（用于目标预览）
+   * @param {Object|null} initialConfig 上次保存的草稿，取消本次编辑时原值不变
    * @returns {Promise<Object|null>} { attack, hit, check } 各段配置；
    *   未配置的段为 null；关闭/取消返回 null
    */
-  async _promptCreatureAbilityPanel(ability, targets) {
+  async _promptCreatureAbilityPanel(ability, targets, initialConfig = null, onDialog = null) {
     const check = ability.check?.enabled ? ability.check : null;
     const showAttack = ability.isAttack === true;
     const showHit = !showAttack && check?.requireHit === true;
     const showCheck = !!check;
+    const initialAttack = initialConfig?.attack ?? {};
+    const initialHit = initialConfig?.hit ?? {};
+    const initialCheck = initialConfig?.check ?? {};
+    const inputValue = (value, fallback = 0) => foundry.utils.escapeHTML(String(value ?? fallback));
 
     const num = (fd, key, fallback) => {
       const raw = fd.get(key);
@@ -4674,11 +4755,11 @@ export class XJZLActor extends Actor {
     if (showAttack) {
       const hasDamage = Number(ability.damage || 0) > 0;
       const damageTypes = Object.entries(CONFIG.XJZL.damageTypes)
-        .map(([k, key]) => `<option value="${k}" ${k === ability.damageType ? "selected" : ""}>${game.i18n.localize(key)}</option>`)
+        .map(([k, key]) => `<option value="${k}" ${k === (initialAttack.damageType || ability.damageType) ? "selected" : ""}>${game.i18n.localize(key)}</option>`)
         .join("");
       const damageBonusControl = hasDamage
-        ? `<input type="number" name="attackDamageBonus" value="0" />`
-        : `<input type="number" name="attackDamageBonus" value="0" disabled />
+        ? `<input type="number" name="attackDamageBonus" value="${inputValue(initialAttack.bonusDamage)}" />`
+        : `<input type="number" name="attackDamageBonus" value="${inputValue(initialAttack.bonusDamage)}" disabled />
            <small>${game.i18n.localize("XJZL.Creature.Check.AttackDamageBonusDisabled")}</small>`;
       sectionsHtml += `
         <div class="panel-section">
@@ -4690,7 +4771,7 @@ export class XJZLActor extends Actor {
                 </div>
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.AttackBonus")}</label>
-                    <input type="number" name="attackBonus" value="0" />
+                    <input type="number" name="attackBonus" value="${inputValue(initialAttack.bonusAttack)}" />
                 </div>
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.AttackDamageBonus")}</label>
@@ -4698,11 +4779,11 @@ export class XJZLActor extends Actor {
                 </div>
                 <div class="edit-field">
                     <label data-tooltip="${game.i18n.localize("XJZL.Creature.Check.LevelHint")}">${game.i18n.localize("XJZL.Creature.Check.AttackLevel")}</label>
-                    <input type="number" name="attackLevel" value="0" />
+                    <input type="number" name="attackLevel" value="${inputValue(initialAttack.manualAttackLevel)}" />
                 </div>
                 <div class="edit-field">
                     <label data-tooltip="${game.i18n.localize("XJZL.Creature.Check.AlwaysHitHint")}">${game.i18n.localize("XJZL.Creature.Check.AlwaysHit")}</label>
-                    <input type="checkbox" name="attackAlwaysHit" style="width:18px; height:18px; margin-top:5px;" />
+                    <input type="checkbox" name="attackAlwaysHit" ${initialAttack.alwaysHit ? "checked" : ""} style="width:18px; height:18px; margin-top:5px;" />
                 </div>
             </div>
         </div>`;
@@ -4715,11 +4796,11 @@ export class XJZLActor extends Actor {
             <div class="panel-fields">
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.HitBonus")}</label>
-                    <input type="number" name="hitBonus" value="0" />
+                    <input type="number" name="hitBonus" value="${inputValue(initialHit.bonus)}" />
                 </div>
                 <div class="edit-field">
                     <label data-tooltip="${game.i18n.localize("XJZL.Creature.Check.LevelHint")}">${game.i18n.localize("XJZL.Creature.Check.HitLevel")}</label>
-                    <input type="number" name="hitLevel" value="0" />
+                    <input type="number" name="hitLevel" value="${inputValue(initialHit.level)}" />
                 </div>
             </div>
         </div>`;
@@ -4731,7 +4812,7 @@ export class XJZLActor extends Actor {
         // 属性下拉内联构建（与 getCheckAttrChoices 同源，避免静态依赖数据模型模块）
         const attrOptions = Object.entries({
           ...CONFIG.XJZL.attributes, ...CONFIG.XJZL.skills, ...CONFIG.XJZL.arts
-        }).map(([k, key]) => `<option value="${k}" ${k === check.contest.defAttr ? "selected" : ""}>${game.i18n.localize(key)}</option>`)
+        }).map(([k, key]) => `<option value="${k}" ${k === (initialCheck.defAttr || check.contest.defAttr) ? "selected" : ""}>${game.i18n.localize(key)}</option>`)
           .join("");
         checkFields = `
                 <div class="edit-field">
@@ -4740,25 +4821,25 @@ export class XJZLActor extends Actor {
                 </div>
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.AttBonus")}</label>
-                    <input type="number" name="checkAttBonus" value="${check.contest.attBonus}" />
+                    <input type="number" name="checkAttBonus" value="${inputValue(initialCheck.attBonus, check.contest.attBonus)}" />
                 </div>
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.DefBonus")}</label>
-                    <input type="number" name="checkDefBonus" value="${check.contest.defBonus}" />
+                    <input type="number" name="checkDefBonus" value="${inputValue(initialCheck.defBonus, check.contest.defBonus)}" />
                 </div>`;
       } else {
         checkFields = `
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.DC")}</label>
-                    <input type="number" name="checkDc" value="${check.save.dc}" min="0" />
+                    <input type="number" name="checkDc" value="${inputValue(initialCheck.dc, check.save.dc)}" min="0" />
                 </div>
                 <div class="edit-field">
                     <label data-tooltip="${game.i18n.localize("XJZL.Creature.Check.LevelHint")}">${game.i18n.localize("XJZL.Creature.Check.Level")}</label>
-                    <input type="number" name="checkLevel" value="${check.save.level}" />
+                    <input type="number" name="checkLevel" value="${inputValue(initialCheck.level, check.save.level)}" />
                 </div>
                 <div class="edit-field">
                     <label>${game.i18n.localize("XJZL.Creature.Check.Bonus")}</label>
-                    <input type="number" name="checkBonus" value="${check.save.bonus}" />
+                    <input type="number" name="checkBonus" value="${inputValue(initialCheck.bonus, check.save.bonus)}" />
                 </div>`;
       }
       sectionsHtml += `
@@ -4784,14 +4865,16 @@ export class XJZLActor extends Actor {
     </div>`;
 
     const result = await foundry.applications.api.DialogV2.prompt({
+        modal: Boolean(initialConfig),
         window: {
             title: `${ability.name || game.i18n.localize("XJZL.Creature.Check.DefaultLabel")}`,
             icon: "fas fa-dice",
             width: 480
         },
         content,
+        render: (_event, dialog) => onDialog?.(dialog),
         ok: {
-            label: game.i18n.localize("XJZL.Creature.Check.PanelLaunch"),
+            label: game.i18n.localize(initialConfig ? "XJZL.TargetSelection.SaveAndAim" : "XJZL.Creature.Check.PanelLaunch"),
             icon: "fas fa-play",
             callback: (event, button) => {
                 const fd = new FormData(button.form);
@@ -4839,6 +4922,7 @@ export class XJZLActor extends Actor {
     const isOpportunity = options.mode === "opportunity"; // 判断是否趁虚而入
     // 野兽攻击：隐藏暴击区、对所有伤害类型都显示命中区
     const isCreatureAttack = options.isCreatureAttack === true;
+    const initialConfig = options.initialConfig ?? {};
     const defaultCastAction = isCreatureAttack
       ? null
       : (options.defaultCastAction ?? (isOpportunity ? "reaction" : "minor"));
@@ -4865,23 +4949,29 @@ export class XJZLActor extends Actor {
 
       // 默认选中状态
       currentMoveType: "real",    // 普攻默认为实招
-      currentDamageType: options.defaultDamageType || "waigong", // 默认外功（野兽取特性上的类型）
+      currentDamageType: initialConfig.damageType || options.defaultDamageType || "waigong", // 默认外功（野兽取特性上的类型）
 
       // 施展动作
-      showCastAction: !isCreatureAttack,
+      showCastAction: !isCreatureAttack && !isOpportunity,
       castActionChoices: isCreatureAttack ? {} : getCastActionChoices(defaultCastAction),
       currentCastAction: initialCastAction || "",
 
       // 初始显隐控制
       hideDamageType: false,
-      hideDesperate: false,
+      hideDesperate: true,
+      hideFree: true,
       needsAttack: true,  // 实招默认显示攻击
       isFeint: false,     // 实招默认不显示虚招
       needsDamage: true,  // 普攻需要伤害
       isHeal: false,
       // 野兽攻击永不暴击 → 隐藏暴击区；反应动作默认不勾选暴击伤害，其余默认勾选
       showCritSection: !isCreatureAttack,
-      canCrit: isCreatureAttack ? false : (initialCastAction !== "reaction"),
+      canCrit: isCreatureAttack ? false : (initialConfig.canCrit ?? (initialCastAction !== "reaction")),
+      bonusAttack: initialConfig.bonusAttack ?? 0,
+      bonusDamage: initialConfig.bonusDamage ?? 0,
+      manualAttackLevel: initialConfig.manualAttackLevel ?? 0,
+      manualCritMod: initialConfig.manualCritMod ?? 0,
+      alwaysHit: initialConfig.alwaysHit === true,
 
       // 额外标记
       weaponName: weaponName
@@ -4893,13 +4983,15 @@ export class XJZLActor extends Actor {
 
     // 5. 调用 DialogV2
     return foundry.applications.api.DialogV2.wait({
+      modal: Boolean(options.initialConfig),
       window: {
         title: `普通攻击配置 (${weaponName})`, // 将武器名显示在标题更合适
         icon: "fas fa-fist-raised"
       },
       content: content,
 
-      render: (event) => {
+      render: (event, dialog) => {
+        options.onDialog?.(dialog);
         const root = document.getElementById(formId);
         if (!root) return;
 
@@ -4979,7 +5071,7 @@ export class XJZLActor extends Actor {
 
       buttons: [{
         action: "ok",
-        label: "攻击",
+        label: options.initialConfig ? game.i18n.localize("XJZL.TargetSelection.SaveAndAim") : "攻击",
         icon: "fas fa-check",
         default: true,
         callback: (event, button) => {
@@ -4996,7 +5088,7 @@ export class XJZLActor extends Actor {
           return {
             // 从 HBS 的新字段 overrideDamageType 获取值，并赋给 damageType
             damageType: getVal("overrideDamageType"),
-            castAction: isCreatureAttack ? null : getVal("castAction"),
+            castAction: isCreatureAttack ? null : isOpportunity ? initialCastAction : getVal("castAction"),
 
             bonusAttack: parseInt(getVal("bonusAttack")) || 0,
             bonusDamage: parseInt(getVal("bonusDamage")) || 0,

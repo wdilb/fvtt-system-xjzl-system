@@ -212,7 +212,10 @@ const stubs = new Map([
   ["module/managers/combat-fx-manager.mjs", { queueHitEffect: (...args) => hitEffectCalls.push(args) }],
   ["module/region/xjzl-aura-manager.mjs", { AuraManager: { dismissBySource: async call => auraDismissCalls.push(call) } }],
   ["module/applications/action-tracker.mjs", { ActionTracker: { consumeAction: () => {} } }],
-  ["module/managers/target-manager.mjs", { TargetManager: {} }],
+  ["module/managers/target-manager.mjs", {
+    TargetManager: {},
+    getTargetSelectionMode: options => Object.prototype.hasOwnProperty.call(options ?? {}, "targets") ? "explicit" : options?.skipDialog ? "current" : "interactive"
+  }],
   ["module/data/actor/container.mjs", { DEFAULT_CONTAINER_IMAGES: {} }],
   ["module/utils/portrait.mjs", { resolveTargetPortrait: () => "" }]
 ].map(([path, exports]) => [resolve(root, path), exports]));

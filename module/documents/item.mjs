@@ -18,7 +18,7 @@ import {
   injectWeaponArg,
   normalizeCastAction
 } from "../utils/utils.mjs";
-import { TargetManager } from "../managers/target-manager.mjs";
+import { TargetManager, getTargetSelectionMode } from "../managers/target-manager.mjs";
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
 
@@ -1675,7 +1675,8 @@ export class XJZLItem extends Item {
     // 1. 准备初始状态
     const isHeal = effectiveMode === "heal";
     const isAttack = effectiveMode === "attack";
-    const currentDamageType = move.damageType || "waigong";
+    const initialConfig = options.initialConfig ?? {};
+    const currentDamageType = initialConfig.overrideDamageType || move.damageType || "waigong";
     const moveActionType = move.actionType || "buff";
     const defaultCastAction = options.defaultCastAction ?? normalizeCastAction(move.actionCost, "major");
     const initialCastAction = options.initialCastAction
@@ -1707,13 +1708,22 @@ export class XJZLItem extends Item {
       // 下拉框数据
       moveTypes: moveTypes,
       damageTypes: damageTypes,
-      currentMoveType: move.type,
+      currentMoveType: initialConfig.overrideMoveType || move.type,
       currentDamageType: currentDamageType,
       actionType: moveActionType,
       // 施展动作
       showCastAction: true,
       castActionChoices: getCastActionChoices(defaultCastAction),
-      currentCastAction: initialCastAction,
+      currentCastAction: initialConfig.castAction || initialCastAction,
+      bonusAttack: initialConfig.bonusAttack ?? 0,
+      bonusFeint: initialConfig.bonusFeint ?? 0,
+      bonusDamage: initialConfig.bonusDamage ?? 0,
+      manualAttackLevel: initialConfig.manualAttackLevel ?? 0,
+      manualFeintLevel: initialConfig.manualFeintLevel ?? 0,
+      manualCritMod: initialConfig.manualCritMod ?? 0,
+      alwaysHit: initialConfig.alwaysHit === true,
+      isFree: initialConfig.isFree === true,
+      isDesperate: initialConfig.isDesperate === true,
       // 初始状态控制 (用于 Handlebars 里的 display: none)
       hideDamageType: isPureBuffQi,
       hideDesperate: isPureBuffQi,
@@ -1722,16 +1732,18 @@ export class XJZLItem extends Item {
       needsDamage: needsDamage,
       isHeal: isHeal,
       showCritSection: showCritSection,
-      canCrit: canCrit
+      canCrit: initialConfig.canCrit ?? canCrit
     };
 
     const content = await renderTemplate("systems/xjzl-system/templates/apps/roll-config.hbs", context);
 
     return foundry.applications.api.DialogV2.wait({
+      modal: Boolean(options.initialConfig),
       window: { title: `施展: ${move.name}`, icon: isHeal ? "fas fa-heart" : "fas fa-dice" },
       content: content,
 
-      render: (event) => {
+      render: (event, dialog) => {
+        options.onDialog?.(dialog);
         const root = document.getElementById(formId);
         if (!root) return;
 
@@ -1822,7 +1834,7 @@ export class XJZLItem extends Item {
 
       buttons: [{
         action: "ok",
-        label: "执行",
+        label: options.initialConfig ? game.i18n.localize("XJZL.TargetSelection.SaveAndAim") : "执行",
         icon: "fas fa-check",
         default: true,
         callback: (event, button, dialog) => {
@@ -1924,8 +1936,10 @@ export class XJZLItem extends Item {
       };
       // 纯 Buff 气招改走精简配置弹窗，架招保持不弹窗
       const needsDialog = move.type !== "stance";
+      const targetMode = getTargetSelectionMode(options, move);
+      const configureDuringTargeting = !options.skipDialog && needsDialog && targetMode === "interactive";
 
-      if (!options.skipDialog && needsDialog) {
+      if (!options.skipDialog && needsDialog && !configureDuringTargeting) {
         const dialogResult = await this._promptRollConfiguration(move, initialEffectiveMode, {
           defaultCastAction,
           initialCastAction
@@ -1940,6 +1954,107 @@ export class XJZLItem extends Item {
       } else {
         config.canCrit = (move.type !== "counter") && (initialCastAction !== "reaction");
       }
+
+      // 预览和最终扣费共用减耗规则；真正出招时重新读取状态，再交给 preAttack 调整。
+      const getCost = () => {
+        const s = actor.xjzlStatuses || {};
+        const costs = move.currentCost; // { mp: 10, rage: 0, hp: 0 }
+        const costReductions = actor.system.combat.costs; // { mp: {total: 5}, rage: ... }
+        // 获取内力消耗额外倍率 (默认为0。1层=1, 2层=2)
+        const mpMultiplier = 1 + (s.mpCostMultiplier || 0);
+
+        let finalCost = {
+          // 先减耗，再乘倍率，防止出现负数
+          mp: Math.max(0, Math.floor((costs.mp - (costReductions?.neili?.total || 0)) * mpMultiplier)),
+          rage: Math.max(0, costs.rage - (costReductions?.rage?.total || 0)),
+          hp: costs.hp // 气血通常不享受减耗
+        };
+
+        // --- 处理绝招特化减耗 (至少1) ---
+        let finalRageCost = finalCost.rage;
+        if (move.isUltimate && finalRageCost > 0) {
+          const ultDiscount = costReductions?.ultimateRageDiscount?.total || 0;
+          if (ultDiscount > 0) {
+            // 绝招特化减免，下限保底为 1
+            finalRageCost = Math.max(1, finalRageCost - ultDiscount);
+          }
+        }
+        finalCost.rage = finalRageCost;
+
+        if (config.isFree) {
+          finalCost = { mp: 0, rage: 0, hp: 0 };
+        }
+        return finalCost;
+      };
+      let preview;
+      const settings = () => {
+        // 只在初次展示和配置变化时算面板，选人和悬停不会反复调用 calc。
+        const cost = getCost();
+        const resources = actor.system.resources;
+        cost.morale = move.type !== "qi" && !config.isFree ? resources.morale.value : 0;
+        const extra = config.isDesperate ? Math.max(0, resources.mp.value - cost.mp) : 0;
+        cost.mp += extra;
+        preview ??= this.calculateMoveDamage(moveId, { overrideType: move.type, overrideMorale: cost.morale }) || {};
+        const mode = move.type === "qi" ? move.actionType || "buff" : "attack";
+        const attack = mode === "attack" && move.type !== "counter";
+        const damageType = move.damageType || "waigong";
+        const needsHit = attack && ["waigong", "neigong"].includes(damageType);
+        const values = {};
+        if (needsHit) {
+          const combat = actor.system.combat;
+          values.hitTotal = (damageType === "waigong" ? combat.hitWaigongTotal : combat.hitNeigongTotal) + config.bonusAttack;
+        }
+        if (mode !== "buff") values[mode === "heal" ? "heal" : "damage"] = preview.damage + config.bonusDamage + extra;
+        if (move.type === "feint") values.feintValue = preview.feint + config.bonusFeint;
+        const choices = getCastActionChoices(defaultCastAction);
+        return {
+          type: move.type, values, cost, choices,
+          config: { ...config, damageType: mode === "attack" ? move.damageType || "waigong" : null,
+            bonusAttack: needsHit ? config.bonusAttack : null, canCrit: needsHit ? config.canCrit : null },
+          changeAction(action) {
+            if (!Object.hasOwn(choices, action)) return;
+            if (action === "reaction" || config.castAction === "reaction") config.canCrit = action !== "reaction";
+            config.castAction = action;
+          }
+        };
+      };
+
+      // 人工瞄准期间按需打开同一配置表单，保持其余入口原有的弹窗时序。
+      const resolveTargets = () => TargetManager.resolveActionTargets({
+        actor,
+        move,
+        options,
+        deferSync: configureDuringTargeting,
+        display: {
+          settings: configureDuringTargeting ? settings : null,
+          name: move.name,
+          range: move.range,
+          targetInfo: move.targetInfo,
+          description: move.description
+        },
+        onConfigure: configureDuringTargeting ? async (_snapshot, { setEditor } = {}) => {
+          const dialogResult = await this._promptRollConfiguration(move, initialEffectiveMode, {
+            defaultCastAction,
+            initialCastAction,
+            initialConfig: config,
+            onDialog: setEditor
+          });
+          if (!dialogResult) return null;
+          config = dialogResult;
+          preview = null;
+          if (config.overrideMoveType) move.type = config.overrideMoveType;
+          if (config.overrideDamageType) move.damageType = config.overrideDamageType;
+          return {
+            name: move.name,
+            range: move.range,
+            targetInfo: move.targetInfo,
+            description: move.description
+          };
+        } : null
+      });
+      // 只有瞄准中可改类型的入口需要提前启动，其余入口保持原先的阻断和 Hook 顺序。
+      const selection = configureDuringTargeting ? await resolveTargets() : null;
+      if (configureDuringTargeting && !selection) return;
 
       const effectiveCastAction = normalizeCastAction(config.castAction, initialCastAction);
       const isCastActionOverridden = Boolean(
@@ -1995,25 +2110,11 @@ export class XJZLItem extends Item {
       // 如果 Hook 返回 false，则流程中止
       if (Hooks.call("xjzl.preRollMove", this, move, options, actor) === false) return;
 
-      // =====================================================
-      // 2. 选择目标并同步原生瞄准
-      // =====================================================
-      // 目标选择必须晚于配置与阻断检查、早于任何资源/脚本副作用。
-      // 显式 targets 和 skipDialog 保留既有程序调用语义；人工选择的结果才写回当前用户瞄准。
-      const targetResolution = await TargetManager.resolveActionTargets({
-        actor,
-        move,
-        options,
-        display: {
-          name: move.name,
-          range: move.range,
-          targetInfo: move.targetInfo,
-          description: move.description
-        }
-      });
+      const targetResolution = selection ?? await resolveTargets();
       if (!targetResolution) return;
       const targets = targetResolution.targets;
       const targetSelectionResolved = targetResolution.resolved === true;
+      if (configureDuringTargeting) await TargetManager.syncTargets(targets);
 
       // =====================================================
       // 3. 资源消耗检查 (Resource Check)
@@ -2021,32 +2122,7 @@ export class XJZLItem extends Item {
       // 计算实际消耗 (原消耗 - 减耗属性)
       // 注意：减耗不能把消耗减成负数
       // 应该放在执行出招脚本前面，资源不足直接出招失败了
-      const costs = move.currentCost; // { mp: 10, rage: 0, hp: 0 }
-      const costReductions = actor.system.combat.costs; // { mp: {total: 5}, rage: ... }
-      // 获取内力消耗额外倍率 (默认为0。1层=1, 2层=2)
-      const mpMultiplier = 1 + (s.mpCostMultiplier || 0);
-
-      let finalCost = {
-        // 先减耗，再乘倍率，防止出现负数
-        mp: Math.max(0, Math.floor((costs.mp - (costReductions?.neili?.total || 0)) * mpMultiplier)),
-        rage: Math.max(0, costs.rage - (costReductions?.rage?.total || 0)),
-        hp: costs.hp // 气血通常不享受减耗
-      };
-
-      // --- 处理绝招特化减耗 (至少1) ---
-      let finalRageCost = finalCost.rage;
-      if (move.isUltimate && finalRageCost > 0) {
-        const ultDiscount = costReductions?.ultimateRageDiscount?.total || 0;
-        if (ultDiscount > 0) {
-          // 绝招特化减免，下限保底为 1
-          finalRageCost = Math.max(1, finalRageCost - ultDiscount);
-        }
-      }
-      finalCost.rage = finalRageCost;
-
-      if (config.isFree) {
-        finalCost = { mp: 0, rage: 0, hp: 0 };
-      }
+      const finalCost = getCost();
 
       // =====================================================
       // 资源消耗前置干预 (Trigger: PRE_ATTACK)

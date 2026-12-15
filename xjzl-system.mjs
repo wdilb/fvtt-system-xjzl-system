@@ -769,10 +769,17 @@ Hooks.once("ready", async function () {
         setAction: (actor, type, available) => ActionTracker.setAction(actor, type, available),
         setPresentationOwner: owner => ActionTracker.setPresentationOwner(owner),
         hasActiveTargetSelection: () => TargetManager.hasActiveSelection()
+      },
+      targetSelection: {
+        subscribe: listener => TargetManager.subscribeSelection(listener),
+        select: (sessionId, tokenUuid) => TargetManager.selectSessionTarget(sessionId, tokenUuid),
+        hover: (sessionId, tokenUuid) => TargetManager.hoverSessionTarget(sessionId, tokenUuid),
+        cancel: sessionId => TargetManager.cancelSelectionSession(sessionId)
       }
     }
   };
   globalThis.Hooks?.callAll?.("xjzl.actionTrackerReady", game.xjzl.api.actionTracker);
+  globalThis.Hooks?.callAll?.("xjzl.targetSelectionReady", game.xjzl.api.targetSelection);
   globalThis.Hooks?.callAll?.("xjzl.viewAdapterReady", game.xjzl.api.viewAdapter);
 
   // 合集浏览器实例供目录入口和宏复用。
