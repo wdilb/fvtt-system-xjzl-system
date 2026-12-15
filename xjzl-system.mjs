@@ -65,6 +65,7 @@ import { XJZLCharacterGeneratorApp } from "./module/applications/character-gener
 import { setupSocket } from "./module/socket.mjs";
 import { XJZLMacros } from "./module/utils/macros.mjs";
 import { ActionTracker } from "./module/applications/action-tracker.mjs";
+import { normalizeCastAction } from "./module/utils/utils.mjs";
 import { ToneTracker } from "./module/applications/tone-tracker.mjs";
 import { CombatMeterUI } from "./module/applications/combat-meter-ui.mjs";
 import { xjzlSocket } from "./module/socket.mjs";
@@ -760,9 +761,18 @@ Hooks.once("ready", async function () {
     api: {
       // 将来可能有其他 API，所以这里放 effects 子命名空间
       effects: ActiveEffectManager, //这样就可以调用 game.xjzl.api.effects.addEffect
-      viewAdapter: createClientViewAdapterApi({ getAuraVisual: readAuraVisual })
+      viewAdapter: createClientViewAdapterApi({ getAuraVisual: readAuraVisual }),
+      // 动作计数交给客户端 HUD 呈现时仍由系统验证角色权限并写入原 flags。
+      actionTracker: {
+        normalizeCastAction,
+        getActions: actor => ActionTracker.getActions(actor),
+        setAction: (actor, type, available) => ActionTracker.setAction(actor, type, available),
+        setPresentationOwner: owner => ActionTracker.setPresentationOwner(owner),
+        hasActiveTargetSelection: () => TargetManager.hasActiveSelection()
+      }
     }
   };
+  globalThis.Hooks?.callAll?.("xjzl.actionTrackerReady", game.xjzl.api.actionTracker);
   globalThis.Hooks?.callAll?.("xjzl.viewAdapterReady", game.xjzl.api.viewAdapter);
 
   // 合集浏览器实例供目录入口和宏复用。

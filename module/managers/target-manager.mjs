@@ -70,6 +70,14 @@ export class TargetManager {
     static _initialized = false;
     static _activeSelection = null;
 
+    /**
+     * 当前客户端是否正在进行系统目标选择。
+     * @returns {boolean} 目标选择会话是否活动
+     */
+    static hasActiveSelection() {
+        return Boolean(this._activeSelection);
+    }
+
     static init() {
         if (this._initialized) return;
         this._initialized = true;

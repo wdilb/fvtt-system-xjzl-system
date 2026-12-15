@@ -141,6 +141,8 @@ npm run release
 
 安装包生成于 `dist/xjzl-system-<版本>-<随机后缀>/xjzl-system.zip`。发布前更新 `system.json` 的版本和下载地址，关闭 Foundry 后打包，并用生成的安装目录完成实际运行验收。
 
+模组可通过[动作计数器接口](docs/ACTION_TRACKER.md)读取和调整动作状态，并接管本客户端的显示。
+
 ## 快速开始
 
 1. 使用本系统创建一个 Foundry 世界，并确认 `socketlib` 已启用。
