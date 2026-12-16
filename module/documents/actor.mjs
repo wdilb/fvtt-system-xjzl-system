@@ -1645,7 +1645,7 @@ export class XJZLActor extends Actor {
           return (options, ...rest) => XJZLMacros.requestSave(injectTargetTokenUuid(options, "target"), ...rest);
         }
         if (prop === "requestContest") {
-          return (options, ...rest) => XJZLMacros.requestContest(injectTargetTokenUuid(options, "defender"), ...rest);
+          return options => XJZLMacros.requestContest(injectTargetTokenUuid(options, "defender"), context._contestGroup);
         }
         return Reflect.get(target, prop, receiver);
       }
@@ -4676,6 +4676,7 @@ export class XJZLActor extends Actor {
     if (!ability.isAttack) await postAbilityDescription();
 
     // 4. 按面板参数逐目标发起请求卡；后果配置经 schema 同构转换，非法数值由宏侧结算校验报告
+    const contestGroup = check.mode === "contest" && recipients.length > 1 ? foundry.utils.randomID() : null;
     for (const token of recipients) {
       const targetActor = token.actor;
       if (!targetActor) continue;
@@ -4695,7 +4696,7 @@ export class XJZLActor extends Actor {
             win: buildCreatureContestOutcome(check.contest.win),
             lose: buildCreatureContestOutcome(check.contest.lose)
           }
-        });
+        }, contestGroup);
       } else {
         const success = buildCreatureSaveOutcome(check.save.success);
         const fail = buildCreatureSaveOutcome(check.save.fail);

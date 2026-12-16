@@ -2853,6 +2853,7 @@ export class XJZLItem extends Item {
             actionType: effectiveMode, // "attack" | "heal"
             itemId: this.id,           // 武学 Item ID
             moveId: move.id,           // 招式 ID
+            moveName: move.name,
             moveType: move.type,       // 招式类型
             castAction: effectiveCastAction,
             defaultCastAction,

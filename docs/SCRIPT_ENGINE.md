@@ -1099,6 +1099,8 @@ await Macros.requestContest({
 
 `requestContest(options)` 中 `attacker`、`defender`、`type` 必填；`defType` 默认等于 `type`，`attBonus`/`defBonus` 默认 `0`。`defender` 支持传入 `Actor`、`Token` 或 `TokenDocument`。`outcome.win/lose` 从发起者视角定义，单独传入的 `winText`/`loseText` 会覆盖对应 `outcome` 文本。
 
+**多目标对抗**。在同一次出招的 `hit` 脚本中，对每个目标分别调用一次 `Macros.requestContest` 即可。若多个不同目标的请求具有相同的 `attacker`、`type`、`attBonus` 和 `label`，发起方首次投骰或手动输入时可选择共用结果。各目标独立应对，每张卡分别判定胜负并执行后果。独立宏调用和直接判负不参与共用。
+
 | 参数 | 类型/默认值 | 说明 |
 |---|---|---|
 | `targetTokenUuid` | `string`，可选 | 对抗者受击 Token 的 UUID；在 `preDamage`/`hit` 等带 `args.targetTokenUuid` 的脚本中按 `defender: args.target` 调用时会自动继承。 |

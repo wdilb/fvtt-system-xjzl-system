@@ -126,9 +126,10 @@ await XJZLMacros.requestContest({
   type: "neixi",
   item: "Actor.attacker-c.Item.src",
   move: makeSourceMove("重剑")
-});
+}, "contest-source");
 {
   const { flags, persisted } = readLastFlags();
+  assert.equal(persisted.contestGroup, "contest-source");
   assert.equal(flags.sourceMove.weaponType, "jian");
   assert.equal(flags.sourceMove.weaponSubtype, "重剑");
   assert.equal(persisted.sourceMove.weaponSubtype, "重剑", "持久化后武器子类型仍在");

@@ -20,6 +20,7 @@ globalThis.game = {
   i18n: { localize: key => key }
 };
 globalThis.fromUuid = async uuid => byUuid.get(uuid) || null;
+globalThis.fromUuidSync = uuid => byUuid.get(uuid) || null;
 globalThis.ui = { notifications: { warn() {}, error() {}, info() {} } };
 
 const stubs = new Map([
@@ -66,6 +67,26 @@ function card(id, flags, content, author = "player-a") {
   return { id, author, visible: true, content: `<div class="xjzl-chat-card">${content}</div>`, flags: { "xjzl-system": flags } };
 }
 
+test("豁免和看破按链接 Token 区分同一角色，豁免目标离场后回退角色名", async () => {
+  const target = actor("Actor.linked", "护卫", true);
+  const first = "Scene.s.Token.first";
+  const second = "Scene.s.Token.second";
+  byUuid.set(first, { actor: target, name: "东门护卫" });
+  byUuid.set(second, { actor: target, name: "西门护卫" });
+  const origin = card("linked-origin", {}, "");
+  const save = card("linked-save", {
+    type: "save-request", targetUuid: target.uuid, targetTokenUuid: first
+  }, '<button data-action="rollSave">');
+  const defense = card("linked-defense", {
+    type: "defense-request", targetUuid: second, originMessageId: origin.id
+  }, '<button data-action="rollDefendFeint">');
+  for (const message of [origin, save, defense]) messageMap.set(message.id, message);
+  assert.equal((await ChatCardManager.getSharedAction(save.id)).targetNames[0], "东门护卫");
+  assert.equal((await ChatCardManager.getSharedAction(defense.id)).targetNames[0], "西门护卫");
+  byUuid.delete(first);
+  assert.equal((await ChatCardManager.getSharedAction(save.id)).targetNames[0], "护卫");
+});
+
 test("豁免请求只向目标拥有者公开安全摘要与预设操作", async () => {
   const target = actor("Actor.target", "目标甲", true);
   const source = actor("Actor.source", "来源乙", false);
@@ -92,11 +113,115 @@ test("豁免请求只向目标拥有者公开安全摘要与预设操作", async
   assert.deepEqual(completed.actions, []);
 });
 
+test("绑定的共享角色可响应本人请求，失去所有权后不可响应", async t => {
+  const previous = game.user;
+  t.after(() => { game.user = previous; });
+  const target = actor("Actor.bound", "绑定角色", true);
+  target.id = "bound";
+  target.ownership.default = 3;
+  game.user = { ...previous, character: target };
+  const msg = card("bound-save", { type: "save-request", targetUuid: target.uuid }, '<button data-action="rollSave">', "gm");
+  messageMap.set(msg.id, msg);
+  assert.equal((await ChatCardManager.getSharedAction(msg.id)).actions[0].action, "rollSave");
+  target.isOwner = false;
+  assert.equal(await ChatCardManager.getSharedAction(msg.id), null);
+});
+
+test("GM 代控共享角色群体对抗时，每个目标独立投骰，玩家不重复代投发起方", async t => {
+  const player = game.user;
+  const gm = { id: "gm", isGM: true };
+  t.after(() => { game.user = player; });
+  t.mock.method(game.users, "get", id => id === gm.id ? gm : player);
+  const source = actor("Actor.group-source", "发招者", true);
+  source.testUserPermission = user => user === gm;
+  const pc = actor("Actor.group-pc", "玩家目标", true);
+  const npc = actor("Actor.group-npc", "野兽", true);
+  npc.hasPlayerOwner = false;
+  const create = target => {
+    const msg = card(target.uuid, {
+      type: "contest-request", attackerUuid: source.uuid, defenderUuid: target.uuid,
+      config: { attLabel: "神采", defLabel: "定力" }, state: {}
+    }, '<button data-action="rollContest" data-role="attacker"><button data-action="rollContest" data-role="defender">', gm.id);
+    messageMap.set(msg.id, msg);
+    return msg.flags["xjzl-system"].state;
+  };
+  const state = create(pc);
+  create(npc);
+  const roles = async target => (await ChatCardManager.getSharedAction(target.uuid)).actions
+    .filter(a => a.intent === "default").map(a => a.role);
+  assert.deepEqual(await roles(pc), ["defender"]);
+  state.defRoll = { total: 8 };
+  assert.deepEqual(await roles(pc), []);
+  game.user = gm;
+  assert.deepEqual(await roles(pc), ["attacker"]);
+  const snapshot = await ChatCardManager.getSharedAction(pc.uuid);
+  assert.equal(snapshot.contest.attacker.rolled, false);
+  assert.deepEqual(snapshot.contest.defender, { rolled: true, label: "定力" });
+  assert.deepEqual(await roles(npc), ["attacker", "defender"]);
+  state.attRoll = { total: 12 };
+  state.isCompleted = true;
+  assert.equal((await ChatCardManager.getSharedAction(pc.uuid)).status, "completed");
+  assert.equal((await ChatCardManager.getSharedAction(npc.uuid)).progress.completed, 0);
+});
+
+test("群体对抗只询问一次，同次同条件可共用发起骰，分别结算已投的应对方", async t => {
+  const source = actor("Actor.shared-roll", "发起者", true);
+  let rolls = 0;
+  source.rollAttributeTest = async () => ({ total: ++rolls + 10, formula: "1d20" });
+  const originalApi = foundry.applications.api;
+  const originalFormat = game.i18n.format;
+  t.after(() => { foundry.applications.api = originalApi; game.i18n.format = originalFormat; });
+  let choice = "share";
+  const prompt = t.mock.fn(async () => choice);
+  game.i18n.format = (_, { count }) => String(count);
+  foundry.applications.api = { DialogV2: { wait: prompt } };
+  t.mock.method(ChatCardManager, "_safeUpdateMessage", async (msg, changes) => {
+    msg.flags["xjzl-system"].state.attRoll = changes["flags.xjzl-system.state.attRoll"];
+  });
+  t.mock.method(ChatCardManager, "_refreshContestCard", async () => {});
+  const settle = t.mock.method(ChatCardManager, "_requestContestOutcome", async () => true);
+  const create = (group, n, bonus = 0) => {
+    const id = group + "-" + n;
+    const msg = card(id, {
+      type: "contest-request", contestGroup: group, attackerUuid: source.uuid, defenderUuid: "Actor." + n,
+      config: { attAttr: "shencai", attBonus: bonus, label: "倾城一笑" },
+      state: { defRoll: n < 3 ? { total: 9 } : null }
+    }, '<button data-action="rollContest" data-role="attacker">');
+    msg.uuid = "ChatMessage." + id;
+    messageMap.set(id, msg);
+    return msg;
+  };
+  const roll = msg => ChatCardManager.executeSharedAction(msg.id, { action: "rollContest", role: "attacker" });
+  const total = msg => msg.flags["xjzl-system"].state.attRoll?.total;
+  const group = [1, 2, 3, 4, 5].map(n => create("group", n));
+  const different = create("group", 6, 2);
+  const single = create("single", 1);
+  await roll(group[2]);
+  assert.deepEqual(group.map(total), [11, 11, 11, 11, 11]);
+  assert.equal(prompt.mock.calls[0].arguments[0].content, "5");
+  assert.equal(settle.mock.callCount(), 2);
+  assert.equal(total(different), undefined);
+  assert.equal(total(single), undefined);
+  await roll(single);
+  assert.equal(prompt.mock.callCount(), 1);
+  const separate = [1, 2, 3].map(n => create("separate", n));
+  choice = null;
+  assert.equal((await roll(separate[0])).status, "cancelled");
+  assert.equal(rolls, 2);
+  choice = "separate";
+  for (const msg of separate) await roll(msg);
+  assert.deepEqual(separate.map(total), [13, 14, 15]);
+  assert.equal(prompt.mock.callCount(), 3);
+});
+
 test("对抗双方按各自权限显示，并将进度与角色侧区分", async () => {
   const attacker = actor("Actor.attacker", "发起者", true);
   const defender = actor("Actor.defender", "防守者", false);
+  const targetTokenUuid = "Scene.s.Token.defender";
+  byUuid.set(targetTokenUuid, { name: "防守者乙", actor: defender });
   const message = card("contest-1", {
     type: "contest-request",
+    targetTokenUuid,
     attackerUuid: attacker.uuid,
     defenderUuid: defender.uuid,
     config: { label: "内力比拼" },
@@ -105,6 +230,7 @@ test("对抗双方按各自权限显示，并将进度与角色侧区分", async
   messageMap.set(message.id, message);
 
   const snapshot = await ChatCardManager.getSharedAction(message.id);
+  assert.deepEqual(snapshot.targetNames, ["防守者乙"]);
   assert.deepEqual(snapshot.progress, { completed: 1, total: 2 });
   assert.deepEqual([...new Set(snapshot.actions.map(action => action.role))], ["attacker"]);
 
@@ -241,6 +367,33 @@ function attackCard(id, flags = {}, content = '<button data-action="applyDamage"
   messageMap.set(id, message);
   return message;
 }
+
+test("本人发起的攻击按作者与操作权限展示，GM 代控和共享角色都可直接结算", async t => {
+  const previous = game.user;
+  t.after(() => { game.user = previous; });
+  const target = actor("Scene.s.Token.t", "目标", false);
+  const msg = attackCard("shared-source", {
+    targets: [target.uuid],
+    targetsResultMap: { Scene_s_Token_t: { isHit: true, total: 23 } }
+  });
+  const source = actors.get(msg.speaker.actor);
+  source.ownership.default = 3;
+  const apply = t.mock.method(ChatCardManager, "_applyDamage", async () => true);
+  for (const user of [previous, { id: "gm", isGM: true }]) {
+    game.user = user;
+    msg.author = user;
+    const summary = await ChatCardManager.getSharedAction(msg.id);
+    assert.deepEqual(summary.hitSummary, ["命中 23"]);
+    assert.equal(summary.actions[0].action, "applyDamage");
+    assert.equal((await ChatCardManager.executeSharedAction(msg.id, summary.actions[0])).status, "completed");
+  }
+  assert.equal(apply.mock.callCount(), 2);
+  msg.author = previous;
+  assert.equal(await ChatCardManager.getSharedAction(msg.id), null);
+  game.user = previous;
+  source.isOwner = false;
+  assert.equal(await ChatCardManager.getSharedAction(msg.id), null);
+});
 
 test("只计算需看破的目标，双轮各自回写，结束后仍可人工应用伤害", async () => {
   const flags = {
@@ -546,4 +699,83 @@ test("写入前失败可重试；中途失败标记待核对，仅 GM 明确确�
   assert.equal(await run(), true);
   assert.equal(manual.mock.callCount(), 3);
   assert.deepEqual(recoveryCalls, [], "已知异常由活动 GM 直接核对");
+});
+
+test("同一角色的伤害撤回按结算卡保留各自的 Token 名称", async () => {
+  const target = actor("Actor.undo-linked", "护卫", true);
+  for (const [id, name] of [["east", "东门护卫"], ["west", "西门护卫"], ["unnamed", ""]]) {
+    const targetUuid = `Scene.s.Token.${id}`;
+    byUuid.set(targetUuid, { actor: target, name });
+    const damage = card(`undo-${id}`, {
+      type: "damage-card", undoData: { targetUuid }
+    }, '<button data-action="undoDamage">');
+    messageMap.set(damage.id, damage);
+    const snapshot = await ChatCardManager.getSharedAction(damage.id);
+    assert.equal(snapshot.messageId, damage.id);
+    assert.equal(snapshot.targetNames[0], name || target.name);
+  }
+});
+
+test("伤害、治疗和出招消耗的撤回通过共享 API 按原权限暴露", async t => {
+  const target = actor("Actor.undo-target", "受击角色", true);
+  const attacker = actor("Actor.undo-attacker", "出手角色", true);
+  const damage = card("undo-damage", {
+    type: "damage-card",
+    originMessageId: "refund-move",
+    undoData: { targetUuid: target.uuid, attackerUuid: attacker.uuid, hpLost: 4 }
+  }, '<button data-action="undoDamage">');
+  const healing = card("undo-healing", {
+    type: "healing-card",
+    undoData: { targetUuid: target.uuid, healerUuid: attacker.uuid, type: "hp", amount: 3 }
+  }, '<button data-action="undoHealing">');
+  const move = card("refund-move", {
+    type: "move", attackerUuid: attacker.uuid, moveName: "破剑式", costConsumed: { mp: 2 },
+    damageResolution: { status: "completed" }
+  }, '<button data-action="refundCost">');
+  for (const message of [damage, healing, move]) messageMap.set(message.id, message);
+
+  const damageSnapshot = await ChatCardManager.getSharedAction(damage.id);
+  const healingSnapshot = await ChatCardManager.getSharedAction(healing.id);
+  const moveSnapshot = await ChatCardManager.getSharedAction(move.id);
+  assert.deepEqual(damageSnapshot.actions, [{ action: "undoDamage", intent: "default" }]);
+  assert.equal(damageSnapshot.originMessageId, move.id);
+  assert.deepEqual(healingSnapshot.actions, [{ action: "undoHealing", intent: "default" }]);
+  assert.deepEqual(moveSnapshot.actions, [{ action: "refundCost", intent: "default" }]);
+  assert.equal("undoData" in damageSnapshot, false);
+  assert.equal(damageSnapshot.targetNames[0], "受击角色");
+
+  const previous = game.user;
+  game.user = { id: "other-player", isGM: false };
+  t.after(() => { game.user = previous; });
+  assert.equal(await ChatCardManager.getSharedAction(damage.id), null, "只向结算卡作者或 GM 暴露伤害撤回");
+});
+
+test("返还消耗不结束尚未应用的攻击，场景目标保留 Token 名称", async () => {
+  const uuid = "Scene.s.Token.renamed";
+  byUuid.set(uuid, { name: "山贼乙", actor: { name: "山贼" } });
+  const msg = attackCard("refunded", {
+    targets: [uuid], costConsumed: { mp: 2 }, isCostRefunded: true
+  }, '<button data-action="applyDamage"><button data-action="refundCost">');
+  const snapshot = await ChatCardManager.getSharedAction(msg.id);
+  assert.deepEqual(snapshot.targetNames, ["山贼乙"]);
+  assert.equal(snapshot.status, "pending");
+  assert.deepEqual(snapshot.actions.map(option => option.intent), ["default", "manualDamage"]);
+  msg.flags["xjzl-system"].damageResolution = { status: "completed" };
+  const done = await ChatCardManager.getSharedAction(msg.id);
+  assert.equal(done.status, "completed");
+  assert.equal(done.result, "costRefunded");
+  assert.deepEqual(done.actions, []);
+});
+
+test("已撤回结算卡只提供结果摘要，不再暴露撤回操作", async () => {
+  const target = actor("Actor.undo-done-target", "受击角色", true);
+  const damage = card("undo-done", {
+    type: "damage-card", isUndone: true,
+    undoData: { targetUuid: target.uuid, hpLost: 4 }
+  }, "已撤回");
+  messageMap.set(damage.id, damage);
+  const snapshot = await ChatCardManager.getSharedAction(damage.id);
+  assert.equal(snapshot.status, "completed");
+  assert.equal(snapshot.result, "undone");
+  assert.deepEqual(snapshot.actions, []);
 });

@@ -366,12 +366,14 @@ export class XJZLMacros {
      * @param {Boolean} [options.isSkill] 真实伤害后果是否按招式伤害计入技能抗性；默认 true
      * @param {Number} [options.targetKanpo] 破架统计所需的目标看破值（解除架招前保存）；默认 0
      *
+     * @param {string|null} [contestGroup] 系统逐目标执行时传入的本次对抗标识，独立宏调用省略。
+     *
      * targetDamage/selfDamage 单笔字段 (默认值) 同 requestSave 的 damageOnSuccess/damageOnFail；
      * 请求级来源恢复只作用于延期的原攻击后果 (targetDamage)：自动恢复发起者、随卡 item/move、
      * source/isBroken/isSkill 与 targetKanpo；反噬 (selfDamage) 不继承这些来源，按 applyDamage/
      * applyHealing 缺省行为结算，也没有单笔来源覆盖参数。
      */
-    static async requestContest({ attacker, defender, targetTokenUuid, type, defType, label, winText, loseText, outcome, attBonus = 0, defBonus = 0, item, move, source, isBroken, isSkill, targetKanpo }) {
+    static async requestContest({ attacker, defender, targetTokenUuid, type, defType, label, winText, loseText, outcome, attBonus = 0, defBonus = 0, item, move, source, isBroken, isSkill, targetKanpo }, contestGroup = null) {
         if (!attacker || !defender) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestContestNoActors"));
         if (!type) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestContestNoType"));
 
@@ -418,6 +420,8 @@ export class XJZLMacros {
         // 我们只存 ID 和 配置，不存 roll 对象(因为还没投)
         const flags = {
             type: "contest-request",
+            // 仅由系统逐目标分发时传入，独立宏请求不按名称或时间猜测批次。
+            ...(contestGroup ? { contestGroup } : {}),
             attackerUuid: attackerInfo.uuid,
             defenderUuid: defenderInfo.uuid,
             ...(resolvedTargetTokenUuid ? { targetTokenUuid: resolvedTargetTokenUuid } : {}),
@@ -447,7 +451,7 @@ export class XJZLMacros {
         const content = await renderTemplate("systems/xjzl-system/templates/chat/request-contest.hbs", {
             ...flags.config,
             attackerName: attackerInfo.name,
-            defenderName: defenderInfo.name,
+            defenderName: (resolvedTargetTokenUuid && globalThis.fromUuidSync?.(resolvedTargetTokenUuid)?.name) || defenderInfo.name,
             attackerImg: attackerInfo.img,
             defenderImg: defenderInfo.img,
             flags: flags // 传入 flags 方便模板判断初始状态
