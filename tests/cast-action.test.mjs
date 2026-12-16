@@ -182,7 +182,7 @@ const { ActionTracker } = await import("../module/applications/action-tracker.mj
 // 加载真实 actor.mjs / macros.mjs / chat-manager.mjs，并记录 ActionTracker.consumeAction 调用
 const realActionTrackerConsume = ActionTracker.consumeAction.bind(ActionTracker);
 const stubs = new Map([
-  ["module/socket.mjs", { xjzlSocket: { executeAsGM: async () => ({ ok: true, result: {} }), executeForEveryone: async () => {} } }],
+  ["module/socket.mjs", { xjzlSocket: { executeAsGM: async () => ({ ok: true, result: {} }), executeAsUser: async () => true, executeForEveryone: async () => {} }, isContestOutcomeRunning: () => false, registerContestOutcomeExecutor() {}, registerContestOutcomeCardRefresher() {}, registerChatResolutionActivityChecker() {} }],
   ["module/managers/active-effect-manager.mjs", { ActiveEffectManager: { addEffect: async () => null } }],
   ["module/managers/script-interaction-manager.mjs", {
     ScriptInteractionManager: {

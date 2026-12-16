@@ -107,7 +107,7 @@ function createHost(isGM, customDistanceRule) {
     globalThis.Handlebars = { registerHelper: name => trace.helpers.push(name), SafeString: class {} };
     globalThis.socketlib = {
       registerSystem: () => ({
-        register: name => trace.socket.push(name), executeAsGM() {}, executeForEveryone() {}
+        register: name => trace.socket.push(name), executeAsGM() {}, executeAsUser() {}, executeForEveryone() {}
       })
     };
     globalThis.__emit = async event => {

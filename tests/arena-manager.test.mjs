@@ -173,6 +173,7 @@ globalThis.socketlib = {
   registerSystem: () => ({
     register: (name, fn) => registeredSockets.set(name, fn),
     executeAsGM: async () => null,
+    executeAsUser: async () => null,
     executeForEveryone: async (name, payload) => {
       socketBroadcasts.push({ name, payload: structuredClone(payload) });
       const handler = registeredSockets.get(name);
@@ -183,8 +184,14 @@ globalThis.socketlib = {
   })
 };
 
-const { setupSocket } = await import("../module/socket.mjs");
-setupSocket();
+const socketModule = await import("../module/socket.mjs");
+const { registerChatResolutionActivityChecker, registerContestOutcomeExecutor } = socketModule;
+socketModule.setupSocket();
+let contestOutcomeExecutions = 0;
+registerContestOutcomeExecutor(async () => {
+  contestOutcomeExecutions++;
+  return [];
+});
 
 const { ArenaManager } = await import("../module/managers/arena-manager.mjs");
 const { queueArenaFx, registerArenaFxSetting, stopAllArenaFx } = await import("../module/managers/arena-fx-manager.mjs");
@@ -200,6 +207,7 @@ function resetState() {
   socketBroadcasts.length = 0;
   uiWarnings.length = 0;
   appendedOverlays.length = 0;
+  contestOutcomeExecutions = 0;
   enableArenaAnimationsClient = true;
   game.user = gmUser1;
   actorDocs.clear();
@@ -234,6 +242,111 @@ async function createArenaWithEntrants(names, { playAnimations = false } = {}) {
   await ArenaManager.executeActionAsGM("gmBatchDraw", { arenaId }, gmUser1.id);
   return arenaId;
 }
+
+test("对抗结算领取权由活动 GM 跨请求原子发放一次", async () => {
+  resetState();
+  const attacker = makeMockActor("contest-attacker", "甲");
+  const defender = makeMockActor("contest-defender", "乙");
+  attacker.testUserPermission = () => true;
+  defender.testUserPermission = () => true;
+  const state = { attRoll: { total: 12 }, defRoll: { total: 10 } };
+  const message = {
+    uuid: "ChatMessage.contest-claim",
+    flags: { "xjzl-system": {
+      type: "contest-request", attackerUuid: attacker.uuid, defenderUuid: defender.uuid, state
+    } },
+    update: async updates => {
+      for (const [path, value] of Object.entries(updates)) {
+        const key = path.replace("flags.xjzl-system.state.", "");
+        state[key] = value;
+      }
+    }
+  };
+  actorDocs.set(message.uuid, message);
+  const claim = registeredSockets.get("claimContestOutcome");
+
+  const results = await Promise.all([
+    claim.call({ socketdata: { userId: "player1" } }, message.uuid),
+    claim.call({ socketdata: { userId: "gm1" } }, message.uuid)
+  ]);
+  assert.deepEqual(results, [true, true]);
+  assert.equal(contestOutcomeExecutions, 1);
+  assert.equal(state.resolution.status, "completed");
+  assert.equal(state.isCompleted, true);
+});
+
+test("对抗 GM 核对排在活动 GM 的自动化之后，并复查最终状态", async () => {
+  resetState();
+  const attacker = makeMockActor("contest-review-attacker", "甲");
+  const defender = makeMockActor("contest-review-defender", "乙");
+  attacker.testUserPermission = () => true;
+  defender.testUserPermission = () => true;
+  const state = { attRoll: { total: 12 }, defRoll: { total: 10 } };
+  const message = {
+    uuid: "ChatMessage.contest-review",
+    flags: { "xjzl-system": {
+      type: "contest-request", attackerUuid: attacker.uuid, defenderUuid: defender.uuid,
+      config: { outcome: {} }, state
+    } },
+    update: async updates => {
+      for (const [path, value] of Object.entries(updates)) state[path.replace("flags.xjzl-system.state.", "")] = value;
+    }
+  };
+  actorDocs.set(message.uuid, message);
+  let startExecution;
+  let finishExecution;
+  const started = new Promise(resolve => { startExecution = resolve; });
+  const pending = new Promise(resolve => { finishExecution = resolve; });
+  registerContestOutcomeExecutor(async () => {
+    startExecution();
+    await pending;
+    return [];
+  });
+  const claim = registeredSockets.get("claimContestOutcome").call({ socketdata: { userId: "player1" } }, message.uuid);
+  await started;
+  const review = registeredSockets.get("reviewContestOutcome").call({ socketdata: { userId: "gm1" } }, message.uuid);
+  await Promise.resolve();
+  finishExecution();
+
+  const claimResult = await claim;
+  const reviewResult = await review;
+  registerContestOutcomeExecutor(async () => []);
+  assert.equal(claimResult, true);
+  assert.equal(reviewResult, false);
+  assert.equal(state.resolution.status, "completed");
+});
+
+test("结算状态查询仅接受 GM，并核对执行者及实际本地锁", async t => {
+  resetState();
+  const previousMessages = game.messages;
+  const previousUser = game.user;
+  const message = {
+    id: "recovery-gm-switch",
+    flags: { "xjzl-system": { manualDamageResolution: { status: "inProgress", startedBy: playerUser1.id } } }
+  };
+  game.messages = { get: () => message };
+  game.user = playerUser1;
+  let running = true;
+  registerChatResolutionActivityChecker((id, key) =>
+    running && id === message.id && key === "manualDamageResolution"
+  );
+  t.after(() => {
+    game.messages = previousMessages;
+    game.user = previousUser;
+    registerChatResolutionActivityChecker(() => false);
+  });
+  const probe = user => registeredSockets.get("isChatResolutionActive").call(
+    { socketdata: { userId: user.id } }, message.id, "manualDamageResolution"
+  );
+  assert.equal(await probe(playerUser1), false);
+  assert.equal(await probe(gmUser1), true);
+  assert.equal(await probe(gmUser2), true);
+  running = false;
+  assert.equal(await probe(gmUser2), false);
+  running = true;
+  message.flags["xjzl-system"].manualDamageResolution.startedBy = gmUser1.id;
+  assert.equal(await probe(gmUser1), false);
+});
 
 test("管理器事务：禁止两 GM 对同一场重复判胜覆盖，须先撤销再改判", async () => {
   resetState();

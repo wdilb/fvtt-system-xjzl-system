@@ -1112,7 +1112,7 @@ await Macros.requestContest({
 | `selfRecovery` | `{ value, type }`；给发起者恢复资源，`type` 应为 `applyHealing` 支持的资源类型。 |
 | `targetDamage` / `selfDamage` | `{ value, type, ... }`；分别对目标或发起者造成伤害/流失，字段见[请求后果](#请求后果)。 |
 
-自动化执行顺序为：发起者状态 → 对抗者状态 → 发起者恢复 → 对抗者伤害/流失 → 发起者反噬。返回创建聊天卡片的 `Promise<ChatMessage>`，平局判发起者获胜。
+返回创建请求卡的 `Promise<ChatMessage>`，不等待投骰结果。平局判发起者获胜。双方投骰后，活动 GM 按发起者状态 → 对抗者状态 → 发起者恢复 → 对抗者伤害/流失 → 发起者反噬的顺序执行自动后果。若执行中断，活动 GM 可核对后在原卡关闭对抗，不会重复执行后果。
 
 伤害后果中，请求级来源参数只用于 `targetDamage`，包括发起者、`item`/`move`、`source`/`isBroken`/`isSkill` 和 `targetKanpo`。`selfDamage` 不继承原攻击来源，按伤害或资源 API 的默认行为结算；单笔后果不支持来源覆盖参数。
 

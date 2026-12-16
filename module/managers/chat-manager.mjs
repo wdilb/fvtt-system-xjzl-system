@@ -11,9 +11,71 @@ import {
     rollDisabilityTable
 } from "../utils/utils.mjs";
 import { ActiveEffectManager } from "./active-effect-manager.mjs";
-import { xjzlSocket } from "../socket.mjs";
+import {
+    isContestOutcomeRunning,
+    registerChatResolutionActivityChecker,
+    registerContestOutcomeCardRefresher,
+    registerContestOutcomeExecutor,
+    xjzlSocket
+} from "../socket.mjs";
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 const { XJZLMacros, buildCreatureSaveOutcome, buildCreatureContestOutcome, buildCreatureEffectConfigs } = MacrosModule;
+
+/** 私密投骰可能只显示消息外壳，原卡与关联卡均须检查正文可见性。 */
+function canReadCard(message) {
+    return Boolean(message && message.visible !== false && message.isContentVisible !== false);
+}
+
+function isActiveGM() {
+    return game.user.isGM && game.users.activeGM?.id === game.user.id;
+}
+
+// 手动裁定可以独立完成，但执行中和待核对时不能改走另一条路径重放。
+const moveResolutions = [
+    ["damageResolution", "applyDamage", "default"],
+    ["manualDamageResolution", "applyDamage", "manualDamage"],
+    ["healResolution", "applyHeal", "default"],
+    ["feintResolution", "rollFeintContest", "default"]
+];
+
+function pendingMoveResolution(flags) {
+    return moveResolutions.find(([key]) => ["inProgress", "unknown"].includes(flags[key]?.status));
+}
+
+/** 旧卡可能只禁用了按钮而没有写入结算标记。仅匹配原卡按钮及对应的对抗方。 */
+function hasCardButton(message, action, role) {
+    return (message.content?.match(/<button\b[^>]*>/gi) || []).some(tag =>
+        !/\sdisabled(?:\s|=|>)/i.test(tag)
+        && /\sdata-action=["']([^"']+)["']/.exec(tag)?.[1] === action
+        && (!role || /\sdata-role=["']([^"']+)["']/.exec(tag)?.[1] === role)
+    );
+}
+
+/** 按真正收到请求的目标和轮次统计，排除闪避及无需看破者。 */
+function feintProgress(flags, move) {
+    const requested = flags.feintRequestSent || [];
+    const count = flags.feintResolution?.rounds ?? (move?.doubleFeint ? 2 : 1);
+    let completed = 0;
+    const result = requested.map(targetUuid => {
+        const value = flags.feintResults?.[targetUuid.replaceAll(".", "_")];
+        const rounds = count === 2 ? [value?.[1] ?? null, value?.[2] ?? null] : [value ?? null];
+        completed += rounds.filter(Boolean).length;
+        return { targetUuid, rounds };
+    });
+    return { progress: { completed, total: requested.length * count }, result };
+}
+
+const resolutionKeys = {
+    applyDamage: "damageResolution",
+    applyHeal: "healResolution",
+    rollFeintContest: "feintResolution",
+    rollSave: "resolution"
+};
+
+function getResolutionKey(action, shift = false) {
+    if (action === "applyDamage" && shift) return "manualDamageResolution";
+    return resolutionKeys[action];
+}
 
 export class ChatCardManager {
 
@@ -35,6 +97,7 @@ export class ChatCardManager {
 
         // 1. 根据当前用户权限配置受保护详情；GM 解锁按钮也在此处注入。
         ChatCardManager._configureProtectedDetails(message, content);
+        ChatCardManager._configureContestRecoveryAction(message, content);
 
         // 2. 绑定功能按钮点击事件 (应用伤害、虚招对抗等)
         const buttons = content.querySelectorAll("button[data-action]");
@@ -57,6 +120,215 @@ export class ChatCardManager {
                 }
             });
         });
+    }
+
+    /**
+     * 读取当前用户对一张聊天卡可执行的最小摘要；不返回原始 flags 或正文。
+     * HUD 等入口必须使用此快照展示操作，并在执行时重新读取消息。
+     * @param {string} messageId ChatMessage ID
+     * @returns {Promise<object|null>} 当前用户可见且可处理的摘要；不可见或无权限时返回 null
+     */
+    static async getSharedAction(messageId) {
+        const message = game.messages.get(messageId);
+        if (!canReadCard(message)) return null;
+
+        const flags = message.flags?.["xjzl-system"];
+        if (!flags || !message.content?.includes("xjzl-chat-card")) return null;
+
+        const hasButton = (action, role) => hasCardButton(message, action, role);
+        const resolveActor = async uuid => {
+            if (!uuid) return null;
+            const doc = await fromUuid(uuid);
+            return doc?.actor || doc || null;
+        };
+        const nameOf = doc => doc?.name || doc?.actor?.name || null;
+        const authorId = message.author?.id || message.author;
+        const isOwnMessage = authorId === game.user.id;
+        const userOwns = actor => {
+            if (!actor?.isOwner) return false;
+            // GM 的全局所有权不能代表其应替玩家接收请求。
+            if (game.user.isGM) return !actor.hasPlayerOwner;
+
+            // 共享控制或默认全员 OWNER 无法确认当前请求实际归属，留给原卡处理。
+            const ownership = actor.ownership || actor._source?.ownership;
+            if (!ownership || typeof ownership !== "object") return false;
+            const ownerLevel = globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS?.OWNER ?? 3;
+            if (Number(ownership.default) >= ownerLevel) return false;
+            const owners = Object.entries(ownership)
+                .filter(([id, level]) => id !== "default" && Number(level) >= ownerLevel)
+                .map(([id]) => id);
+            return owners.length === 1 && owners[0] === game.user.id;
+        };
+        const actions = [];
+        let sourceName = null;
+        let targetNames = [];
+        let status = "pending";
+        let progress = null;
+        let result = null;
+        let title = message.flavor || "";
+
+        if (flags.type === "save-request") {
+            const target = await resolveActor(flags.targetUuid);
+            const canReview = isActiveGM() && flags.resolution?.status === "unknown";
+            if (!target || (!userOwns(target) && !canReview)) return null;
+            sourceName = nameOf(await resolveActor(flags.attackerUuid));
+            targetNames = [nameOf(target)].filter(Boolean);
+            title = flags.label || "豁免请求";
+            if (flags.resolution?.status === "completed") {
+                status = "completed";
+                progress = { completed: 1, total: 1 };
+                result = flags.resolution.outcome;
+            } else if (flags.resolution?.status) {
+                status = flags.resolution.status;
+                if (canReview && hasButton("rollSave")) {
+                    actions.push({ action: "rollSave", intent: "default" }, { action: "rollSave", intent: "autoFail" }, { action: "rollSave", intent: "manualInput" });
+                }
+            } else if (hasButton("rollSave")) {
+                actions.push({ action: "rollSave", intent: "default" }, { action: "rollSave", intent: "autoFail" }, { action: "rollSave", intent: "manualInput" });
+            } else {
+                return null;
+            }
+        } else if (flags.type === "defense-request") {
+            const target = await resolveActor(flags.targetUuid);
+            if (!target || !userOwns(target)) return null;
+            const origin = game.messages.get(flags.originMessageId);
+            // 看破卡已单独发给目标。正文可能来自私密出招，只需确认来源消息仍存在。
+            if (!origin) return null;
+            const originFlags = canReadCard(origin) ? origin.flags?.["xjzl-system"] : null;
+            const safeKey = String(flags.targetUuid || "").replaceAll(".", "_");
+            // 每张请求卡只保存本轮结果，旧卡仅回退到可见的出招卡。
+            const roundResult = flags.defenseResult ?? (flags.contestIndex
+                ? originFlags?.feintResults?.[safeKey]?.[flags.contestIndex]
+                : originFlags?.feintResults?.[safeKey]);
+            if (originFlags) sourceName = nameOf(await resolveActor(originFlags.attackerUuid)) || origin.speaker?.alias || null;
+            targetNames = [nameOf(target)].filter(Boolean);
+            title = flags.contestIndex ? `看破请求 · 第 ${flags.contestIndex} 轮` : "看破请求";
+            if (roundResult) {
+                status = "completed";
+                result = roundResult;
+                progress = { completed: 1, total: 1 };
+            } else if (hasButton("rollDefendFeint")) {
+                actions.push({ action: "rollDefendFeint", intent: "default" });
+            } else {
+                return null;
+            }
+        } else if (flags.type === "contest-request") {
+            const [attacker, defender] = await Promise.all([
+                resolveActor(flags.attackerUuid), resolveActor(flags.defenderUuid)
+            ]);
+            const participants = [["attacker", attacker, "attRoll"], ["defender", defender, "defRoll"]];
+            const state = flags.state || {};
+            const canReview = isActiveGM() && state.attRoll && state.defRoll && !state.isCompleted
+                && state.resolution?.status === "unknown";
+            let canView = canReview;
+            for (const [role, actor, rollKey] of participants) {
+                if (!userOwns(actor)) continue;
+                canView = true;
+                if (state.isCompleted || state[rollKey] || !hasButton("rollContest", role)) continue;
+                actions.push(
+                    { action: "rollContest", role, intent: "default" },
+                    { action: "rollContest", role, intent: "autoFail" },
+                    { action: "rollContest", role, intent: "manualInput" }
+                );
+            }
+            if (!canView) return null;
+            sourceName = nameOf(attacker);
+            targetNames = [nameOf(defender)].filter(Boolean);
+            title = flags.config?.label || "属性对抗";
+            const completed = Number(Boolean(state.attRoll)) + Number(Boolean(state.defRoll));
+            progress = { completed, total: 2 };
+            status = state.isCompleted ? "completed" : (completed ? "inProgress" : "pending");
+            if (state.isCompleted) result = state.winner;
+            else if (state.resolution?.status === "unknown") {
+                status = "unknown";
+                if (canReview) actions.push({ action: "reviewContest", intent: "default" });
+            }
+        } else {
+            const pending = pendingMoveResolution(flags);
+            const canReview = isActiveGM() && pending && flags[pending[0]].status === "unknown";
+            if (!isOwnMessage && !canReview) return null;
+            const speaker = message.speaker || {};
+            const source = await resolveActor(flags.attackerUuid)
+                || (speaker.token ? game.actors.tokens[speaker.token] : null)
+                || game.actors.get(speaker.actor);
+            if (!source?.isOwner || (!userOwns(source) && !canReview)) return null;
+            sourceName = nameOf(source);
+            const targetUuids = Array.isArray(flags.targets) ? flags.targets : [];
+            const targets = await Promise.all(targetUuids.map(resolveActor));
+            targetNames = targets.filter(Boolean).map(nameOf).filter(Boolean);
+            title = flags.moveName || flags.itemName || message.flavor || sourceName || "战斗行动";
+
+            if (flags.feintRequestSent?.length) {
+                const move = source.items?.get(flags.itemId)?.system?.moves?.find(entry => entry.id === flags.moveId);
+                ({ progress, result } = feintProgress(flags, move));
+                if (progress.completed < progress.total) status = "inProgress";
+            }
+            if (pending) {
+                const [key, action, intent] = pending;
+                status = flags[key].status;
+                if (canReview && hasButton(action)) actions.push({ action, intent });
+            } else if (flags.damageResolution?.status === "completed" || flags.healResolution?.status === "completed"
+                || flags.scriptFlags?.autoApplied === true) {
+                status = "completed";
+                progress ??= { completed: 1, total: 1 };
+            } else {
+                if (hasButton("rollFeintContest") && !flags.feintProcessed && !flags.feintResolution?.status) {
+                    actions.push({ action: "rollFeintContest", intent: "default" }, { action: "rollFeintContest", intent: "temporaryBonus" });
+                }
+                if (hasButton("applyDamage")) {
+                    actions.push({ action: "applyDamage", intent: "default" }, { action: "applyDamage", intent: "manualDamage" });
+                }
+                if (hasButton("applyHeal")) actions.push({ action: "applyHeal", intent: "default" });
+                if (!actions.length) return null;
+            }
+        }
+
+        // 展示标题限纯文本，并过滤受保护详情的原卡；调用方不得从摘要获得规则 flags。
+        title = String(title || "").replace(/<[^>]*>/g, "").slice(0, 160);
+        return {
+            messageId: message.id,
+            type: flags.type || "move",
+            title,
+            sourceName,
+            targetNames,
+            status,
+            progress,
+            result,
+            actions
+        };
+    }
+
+    /**
+     * 通过聊天卡共享入口执行一个已登记的操作。参数只允许角色侧和预设意图，
+     * 结算数值、目标与配置始终从最新消息读取。
+     * @param {string} messageId ChatMessage ID
+     * @param {{action:string, role?:string, intent?:string}} request 受限操作请求
+     * @returns {Promise<{status:"completed"|"cancelled"|"busy"|"rejected"}>} 执行状态
+     */
+    static async executeSharedAction(messageId, request = {}) {
+        const allowedIntents = new Set(["default", "autoFail", "manualInput", "manualDamage", "temporaryBonus"]);
+        const { action, role, intent = "default" } = request;
+        if (typeof action !== "string" || !allowedIntents.has(intent)) return { status: "rejected" };
+
+        const snapshot = await ChatCardManager.getSharedAction(messageId);
+        if (!snapshot || !snapshot.actions.some(entry => entry.action === action && entry.role === role && entry.intent === intent)) return { status: "rejected" };
+
+        const message = game.messages.get(messageId);
+        const flags = message?.flags?.["xjzl-system"] || {};
+        const guardKeys = [messageId, `${messageId}:${action}`];
+        if (action === "rollContest") guardKeys.push(`${messageId}:${role}`);
+        if (action === "rollDefendFeint") {
+            const targetKey = String(flags.targetUuid || "").replaceAll(".", "_");
+            guardKeys.push(`defense:${flags.originMessageId}:${targetKey}:${flags.contestIndex || 1}`);
+        }
+        if (guardKeys.some(key => ChatCardManager._settlingOutcomeMessages.has(key))) return { status: "busy" };
+
+        const completed = await ChatCardManager._dispatchChatCardAction(messageId, action, role, intent);
+        if (completed === true) return { status: "completed" };
+        const latest = await ChatCardManager.getSharedAction(messageId);
+        return latest?.actions.some(entry => entry.action === action && entry.role === role && entry.intent === intent)
+            ? { status: "cancelled" }
+            : { status: "rejected" };
     }
 
     /**
@@ -125,52 +397,96 @@ export class ChatCardManager {
         detailsBlocks[detailsBlocks.length - 1].insertAdjacentElement("afterend", controls);
     }
 
+    /** GM 可对未领取的对抗补领结算，或核对已中断的结算。 */
+    static _configureContestRecoveryAction(message, content) {
+        const flags = message.flags?.["xjzl-system"];
+        const state = flags?.state;
+        if (!isActiveGM() || flags?.type !== "contest-request" || state?.isCompleted
+            || !state?.attRoll || !state.defRoll) return;
+        if (state.resolution?.status === "inProgress" && isContestOutcomeRunning(message.uuid)) return;
+
+        const button = document.createElement("button");
+        button.type = "button";
+        if (["inProgress", "unknown"].includes(state.resolution?.status)) {
+            if (content.querySelector('button[data-action="reviewContest"]')) return;
+            button.dataset.action = "reviewContest";
+            button.textContent = game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ReviewContestButton");
+        } else if (!state.resolution?.status) {
+            if (content.querySelector('button[data-action="resumeContest"]')) return;
+            button.dataset.action = "resumeContest";
+            button.textContent = game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ResumeContestButton");
+        } else {
+            return;
+        }
+        button.className = "btn-heal";
+        content.append(button);
+    }
+
     /**
      * 统一点击处理分发
      */
     static async _onChatCardAction(event, message) {
         event.preventDefault();
         const button = event.currentTarget;
-        const action = button.dataset.action;
-        const flags = message.flags["xjzl-system"] || {};
+        return ChatCardManager._dispatchChatCardAction(
+            message.id,
+            button.dataset.action,
+            button.dataset.role || null,
+            event.shiftKey ? "manualDamage" : (event.ctrlKey ? "manualInput" : "default"),
+            { isShiftPressed: event.shiftKey, isCtrlPressed: event.ctrlKey }
+        );
+    }
 
-        // 捕获 Shift / Ctrl 按键状态 (Shift=直接判定失败，Ctrl=手动输入对抗结果)
-        const isShiftPressed = event.shiftKey;
-        const isCtrlPressed = event.ctrlKey;
+    /** 原卡点击与共享 HUD 操作共用的消息重载和业务分发入口。 */
+    static async _dispatchChatCardAction(messageId, action, role = null, intent = "default", modifiers = {}) {
+        const message = game.messages.get(messageId);
+        if (!canReadCard(message)) return false;
+        const flags = message.flags["xjzl-system"] || {};
+        const isShiftPressed = modifiers.isShiftPressed ?? ["manualDamage", "autoFail", "temporaryBonus"].includes(intent);
+        const isCtrlPressed = modifiers.isCtrlPressed ?? intent === "manualInput";
+
+        if (action !== "unlockDetails" && action !== "reviewContest" && action !== "resumeContest" && !hasCardButton(message, action, role)) return false;
+        if (!await ChatCardManager._canExecuteCardAction(message, flags, action, role, isShiftPressed)) {
+            const running = flags[getResolutionKey(action, isShiftPressed)]?.status === "inProgress";
+            ui.notifications.warn(game.i18n.localize(running
+                ? "XJZL.UI.Chat.OutcomeGuard.StillRunning"
+                : "XJZL.UI.Chat.OutcomeGuard.Unavailable"));
+            return false;
+        }
 
         // 解锁只允许 GM 直接更新消息，不进入通用角色、物品和目标解析流程。
         if (action === "unlockDetails") {
             await ChatCardManager._onUnlockDetails(message);
-            return;
+            return true;
         }
+        if (action === "resumeContest") return ChatCardManager._requestContestOutcome(message.uuid);
+        if (action === "reviewContest") return ChatCardManager._reviewInterruptedContest(message, flags);
 
         // 优先拦截撤回请求
         if (action === "refundCost") {
             await ChatCardManager._onRefundCost(message);
-            return;
+            return true;
         }
 
         // 0. 特殊处理：撤销伤害不需要选中任何目标，也不需要攻击者（只需要数据回滚）
         if (action === "undoDamage") {
             await ChatCardManager._undoDamage(message);
-            return;
+            return true;
         }
         // 通用治疗工具的卡片同样只依赖消息中的撤销快照，不要求当前选中目标。
         if (action === "undoHealing") {
             await ChatCardManager._undoHealing(message);
-            return;
+            return true;
         }
         // 0. 特殊处理2：属性判定请求处理 (前置拦截)
         // 判定是防御者自己的行为，不需要攻击者或源物品参与
         if (action === "rollSave") {
-            await ChatCardManager._rollSave(flags, message, isShiftPressed, isCtrlPressed);
-            return;
+            return ChatCardManager._rollSave(flags, message, isShiftPressed, isCtrlPressed);
         }
 
         // 0. 特殊处理3：对抗投掷处理 (前置拦截)
         if (action === "rollContest") {
-            await ChatCardManager._onContestRoll(button.dataset.role, flags, message, isShiftPressed, isCtrlPressed);
-            return;
+            return ChatCardManager._onContestRoll(role, flags, message, isShiftPressed, isCtrlPressed);
         }
 
         // 1. 获取攻击者 (Speaker)
@@ -188,7 +504,7 @@ export class ChatCardManager {
         if (action === "rollDeathSave" || action === "rollDisability") {
             if (action === "rollDeathSave") await ChatCardManager._rollDeathSave(attacker);
             else await rollDisabilityTable(attacker);
-            return;
+            return true;
         }
 
         // 注意：如果是 _onDefendFeint，这里的 actor 是防御者
@@ -237,18 +553,25 @@ export class ChatCardManager {
 
         // 防御请求(rollDefendFeint)不需要目标
         if (action === "rollDefendFeint") {
-            await ChatCardManager._onDefendFeint(attacker, flags, message);
-            return;
+            const safeTargetKey = String(flags.targetUuid || "").replaceAll(".", "_");
+            return ChatCardManager._withCardActionGuard(
+                message,
+                action,
+                () => ChatCardManager._onDefendFeint(attacker, flags, message),
+                `defense:${flags.originMessageId}:${safeTargetKey}:${flags.contestIndex || 1}`
+            );
         }
 
-        if (action === "applyDamage") {
-            // 安全检查：因为绕过了后面的 switch，这里必须手动检查 item
-            if (!item) return ui.notifications.warn("源物品数据已丢失。");
-            if (event.shiftKey) {
-                // Shift模式：走手动强制流程
-                await ChatCardManager._handleManualDamage(attacker, item, flags, message);
-                return;
-            }
+        if (!item) return ui.notifications.warn("源物品数据已丢失。");
+        if (action === "applyDamage" && isShiftPressed) {
+            // 手动裁定使用重新选中的目标，不重放原卡整组伤害。
+            return ChatCardManager._withCardActionGuard(
+                message,
+                action,
+                () => ChatCardManager._handleManualDamage(attacker, item, flags, message),
+                null,
+                true
+            );
         }
 
         // --- 核心目标获取逻辑 ---
@@ -301,22 +624,181 @@ export class ChatCardManager {
         }
 
         // === 分发逻辑 ===
-        switch (action) {
-            case "applyDamage":
-                if (!item) return ui.notifications.warn("源物品数据已丢失。");
-                await ChatCardManager._applyDamage(attacker, item, flags, targets, message);
-                break;
+        return ChatCardManager._withCardActionGuard(message, action, () => {
+            if (action === "applyDamage") return ChatCardManager._applyDamage(attacker, item, flags, targets, message);
+            if (action === "applyHeal") return ChatCardManager._applyHeal(attacker, item, flags, targets, message);
+            return ChatCardManager._rollFeintContest(attacker, item, flags, targets, message, isShiftPressed);
+        });
+    }
 
-            case "applyHeal":
-                if (!item) return ui.notifications.warn("源物品数据已丢失。");
-                await ChatCardManager._applyHeal(attacker, item, flags, targets, message);
-                break;
+    /** 每次分发均按最新文档重新验证角色所有权与卡片操作类型。 */
+    static async _canExecuteCardAction(message, flags, action, role, shift = false) {
+        if (action === "unlockDetails") return game.user.isGM;
+        if (action === "resumeContest") {
+            const state = flags.state || {};
+            return Boolean(isActiveGM() && flags.type === "contest-request" && state.attRoll && state.defRoll
+                && !state.isCompleted && !state.resolution?.status);
+        }
+        if (action === "reviewContest") {
+            const state = flags.state || {};
+            if (!isActiveGM() || isContestOutcomeRunning(message.uuid) || flags.type !== "contest-request" || !state.attRoll || !state.defRoll
+                || state.isCompleted || !["inProgress", "unknown"].includes(state.resolution?.status)) return false;
+            const confirmed = await foundry.applications.api.DialogV2.confirm({
+                    window: { title: game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.Review") },
+                    content: game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestReview"),
+                    rejectClose: false
+                });
+            if (!confirmed) return false;
+            const currentState = game.messages.get(message.id)?.flags?.["xjzl-system"]?.state;
+            return Boolean(currentState && !currentState.isCompleted
+                && currentState.resolution?.status === state.resolution.status);
+        }
+        if (action === "undoHealing" || action === "undoDamage") return game.user.isGM || message.isAuthor;
 
-            case "rollFeintContest":
-                // 这是攻击者点的
-                if (!item) return ui.notifications.warn("源物品数据已丢失。");
-                await ChatCardManager._rollFeintContest(attacker, item, flags, targets, message, isShiftPressed);
-                break;
+        const speaker = message.speaker || {};
+        const actor = (speaker.token && game.actors.tokens[speaker.token]) || game.actors.get(speaker.actor);
+        if (["refundCost", "rollDeathSave", "rollDisability"].includes(action)) return Boolean(actor?.isOwner);
+        if (action === "rollContest") {
+            if (!["attacker", "defender"].includes(role)) return false;
+            const doc = await fromUuid(role === "attacker" ? flags.attackerUuid : flags.defenderUuid);
+            const stateKey = role === "attacker" ? "attRoll" : "defRoll";
+            return Boolean((doc?.actor || doc)?.isOwner && !flags.state?.[stateKey] && !flags.state?.isCompleted);
+        }
+        if (action === "rollSave" || action === "rollDefendFeint") {
+            const doc = await fromUuid(flags.targetUuid);
+            if (!(doc?.actor || doc)?.isOwner) return false;
+            if (action === "rollDefendFeint") return Boolean(game.messages.get(flags.originMessageId));
+        } else if (!actor?.isOwner || !Object.hasOwn(resolutionKeys, action)) {
+            return false;
+        }
+
+        if (action === "rollFeintContest" && (flags.feintProcessed || flags.damageResolution?.status)) return false;
+        const resolutionKey = getResolutionKey(action, shift);
+        const pending = pendingMoveResolution(flags);
+        if (pending && pending[0] !== resolutionKey) return false;
+        const resolution = flags[resolutionKey];
+        if (!resolution?.status) return true;
+        if (resolution.status === "completed") return action === "applyDamage" && shift;
+        if (!isActiveGM() || !["unknown", "inProgress"].includes(resolution.status)) return false;
+
+        // HUD 只主动提示已知异常。GM 从原卡处理刷新后遗留的执行中状态时才查询一次执行端。
+        const { status, startedBy } = resolution;
+        if (await ChatCardManager._isResolutionExecutorActive(message, resolution, resolutionKey)) return false;
+        const confirmed = await foundry.applications.api.DialogV2.confirm({
+            window: { title: game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.Review") },
+            content: game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.Retry"),
+            rejectClose: false
+        });
+        const latest = game.messages.get(message.id);
+        const current = latest?.flags?.["xjzl-system"]?.[resolutionKey];
+        return confirmed && isActiveGM() && canReadCard(latest)
+            && current?.status === status && current.startedBy === startedBy;
+    }
+
+    /** 查询执行者当前页面是否仍持有结算锁；刷新重连后旧锁不会保留。 */
+    static async _isResolutionExecutorActive(message, resolution, resolutionKey) {
+        if (resolution?.status !== "inProgress" || !resolution.startedBy) return false;
+        const executor = game.users.get(resolution.startedBy);
+        if (!executor?.active) return false;
+        if (!resolutionKey) return true;
+        if (executor.id === game.user.id) return ChatCardManager._isLocalResolutionRunning(message.id, resolutionKey);
+        try {
+            return Boolean(await xjzlSocket.executeAsUser(
+                "isChatResolutionActive", executor.id, message.id, resolutionKey
+            ));
+        } catch (error) {
+            console.warn("XJZL | 无法确认结算执行端状态，暂不允许恢复:", error);
+            return true;
+        }
+    }
+
+    /** Socket 查询入口只读取本客户端现有的结算互斥锁。 */
+    static _isLocalResolutionRunning(messageId, resolutionKey) {
+        const guardKey = {
+            damageResolution: `${messageId}:applyDamage`,
+            manualDamageResolution: `${messageId}:applyDamage`,
+            healResolution: `${messageId}:applyHeal`,
+            feintResolution: `${messageId}:rollFeintContest`,
+            resolution: messageId
+        }[resolutionKey];
+        return Boolean(guardKey && ChatCardManager._settlingOutcomeMessages.has(guardKey));
+    }
+
+    /** 已进入写入阶段时无法安全重放整组目标，交给 GM 核对后再决定。 */
+    static async _markInterrupted(message, action, shift = false) {
+        const key = getResolutionKey(action, shift);
+        if (!key || message.flags?.["xjzl-system"]?.[key]?.status !== "inProgress") return;
+        ui.notifications.error(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.Interrupted"));
+        await ChatCardManager._safeUpdateMessage(message, {
+            [`flags.xjzl-system.${key}.status`]: "unknown"
+        });
+    }
+
+    /** 将对抗结算和中断核对明确路由到活动 GM。 */
+    static async _requestContestOutcome(messageUuid) {
+        const activeGM = game.users.activeGM;
+        if (!activeGM?.id) return false;
+        return xjzlSocket.executeAsUser("claimContestOutcome", activeGM.id, messageUuid);
+    }
+
+    /** 在活动 GM 队列中关闭已核对的对抗请求，不重放后果。 */
+    static async _reviewInterruptedContest(message, flags) {
+        const state = flags.state || {};
+        if (!isActiveGM() || flags.type !== "contest-request" || !state.attRoll || !state.defRoll
+            || state.isCompleted || !["inProgress", "unknown"].includes(state.resolution?.status)) return false;
+        const currentState = game.messages.get(message.id)?.flags?.["xjzl-system"]?.state;
+        if (currentState?.isCompleted || currentState?.resolution?.status !== state.resolution.status) return false;
+        const activeGM = game.users.activeGM;
+        if (!activeGM?.id) return false;
+        return xjzlSocket.executeAsUser("reviewContestOutcome", activeGM.id, message.uuid);
+    }
+
+    /** 按最新对抗状态重绘原卡，供投骰、补结算和核对共用。 */
+    static async _refreshContestCard(messageOrUuid) {
+        const message = typeof messageOrUuid === "string"
+            ? game.messages.get(messageOrUuid) || await fromUuid(messageOrUuid)
+            : messageOrUuid;
+        const flags = message?.flags?.["xjzl-system"];
+        if (!message || flags?.type !== "contest-request") return false;
+        const [attacker, defender] = await Promise.all([
+            fromUuid(flags.attackerUuid),
+            fromUuid(flags.defenderUuid)
+        ]);
+        const content = await renderTemplate("systems/xjzl-system/templates/chat/request-contest.hbs", {
+            ...(flags.config || {}),
+            attackerName: attacker?.name || "发起者",
+            defenderName: defender?.name || "对抗者",
+            attackerImg: attacker?.img,
+            defenderImg: defender?.img,
+            flags
+        });
+        await ChatCardManager._safeUpdateMessage(message, { content });
+        return true;
+    }
+
+    /** 对抗配置只有当前胜负自动后果时才必须由 GM 接收。 */
+    static _hasContestAutomation(flags, winner) {
+        const outcomeKey = winner === "attacker" ? "win" : "lose";
+        const outcome = flags.config?.outcome?.[outcomeKey];
+        return Boolean(outcome && ["selfEffect", "targetEffect", "selfRecovery", "targetDamage", "selfDamage"]
+            .some(key => Array.isArray(outcome[key]) ? outcome[key].length > 0 : Boolean(outcome[key])));
+    }
+
+    /** 对同一客户端的重复结算加锁；不作为跨客户端原子保证。 */
+    static async _withCardActionGuard(message, action, callback, guardKey = null, shift = false) {
+        const key = guardKey || `${message.id}:${action}`;
+        if (ChatCardManager._settlingOutcomeMessages.has(key)) {
+            ui.notifications.warn(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestSettling"));
+            return false;
+        }
+        ChatCardManager._settlingOutcomeMessages.add(key);
+        try {
+            return (await callback()) !== false;
+        } catch (error) {
+            await ChatCardManager._markInterrupted(message, action, shift);
+            throw error;
+        } finally {
+            ChatCardManager._settlingOutcomeMessages.delete(key);
         }
     }
 
@@ -797,6 +1279,20 @@ export class ChatCardManager {
     /*  虚招对抗 (Feint Contest)             */
     /* -------------------------------------------- */
 
+    /** 仅在恢复中断的虚招时补查一次聊天记录，覆盖已发卡但尚未写入轮次记录的情况。 */
+    static _sentFeintRequests(message, flags) {
+        const sent = new Set();
+        if (!["unknown", "inProgress"].includes(flags.feintResolution?.status)) return sent;
+        for (const entry of Object.values(flags.feintRequestLedger || {})) {
+            if (entry.status === "sent") sent.add(entry.requestId);
+        }
+        for (const card of game.messages.contents) {
+            const request = card.flags?.["xjzl-system"];
+            if (request?.originMessageId === message.id && request.feintRequestId) sent.add(request.feintRequestId);
+        }
+        return sent;
+    }
+
     /**
      * 执行虚招对抗流程
      * 1. 复核命中 -> 2. 攻方投掷(仅一次) -> 3. 发送防御请求
@@ -805,14 +1301,14 @@ export class ChatCardManager {
         // 如果标记显示已经处理过，直接提示并退出
         if (flags.feintProcessed) {
             ui.notifications.warn("该虚招对抗请求已处理完毕，请勿重复点击。");
-            return;
+            return false;
         }
         // 1. 命中复核 (包含潜在的补骰交互)
         // 这会返回一个 Map: { uuid: { isHit: true/false, ... } }
         const hitResults = await this._resolveHitRoll(attacker, item, flags, targets, message);
 
         // 如果返回 null，说明在补骰阶段玩家点击了取消，中断流程
-        if (!hitResults) return;
+        if (!hitResults) return false;
 
         // 1.5 双虚招探测: 仅当招式带 doubleFeint 标记时执行两轮对抗，其余招式保持原有单轮逻辑不变
         const feintMove = item?.system?.moves?.find(m => m.id === flags.moveId);
@@ -882,7 +1378,8 @@ export class ChatCardManager {
         // Shift+点击：为本次虚招对抗附加临时虚招值加成（可为负）。
         // 场景：招式结算后才能确定结果的对抗（如生财有道的[交易]对抗）获胜后，
         // 此时面板虚招已固化，由攻击者在此手动补入加成再进行看破对抗。
-        if (isShiftPressed && validTargetsToRequest.length > 0) {
+        let manualBonus = Number(flags.feintManualBonus) || 0;
+        if (isShiftPressed && validTargetsToRequest.length > 0 && !Number.isFinite(flags.feintManualBonus)) {
             const bonus = await foundry.applications.api.DialogV2.prompt({
                 window: { title: "临时虚招加成", icon: "fas fa-hand-fist" },
                 content: `<p>为本次虚招对抗输入额外的虚招值加成（可为负数）：</p>
@@ -890,38 +1387,55 @@ export class ChatCardManager {
                 ok: { callback: (event, button) => parseInt(button.form.elements.feintBonus.value) || 0 },
                 rejectClose: false
             });
-            if (bonus) {
-                for (const entry of validTargetsToRequest) entry.finalFeintVal += bonus;
-                ui.notifications.info(`本次虚招对抗附加虚招值 ${bonus >= 0 ? "+" : ""}${bonus}`);
-            }
+            if (bonus === null) return false;
+            manualBonus = bonus;
+            await ChatCardManager._safeUpdateMessage(message, {
+                "flags.xjzl-system.feintManualBonus": manualBonus
+            });
+        }
+        if (manualBonus) {
+            for (const entry of validTargetsToRequest) entry.finalFeintVal += manualBonus;
+            ui.notifications.info(`本次虚招对抗附加虚招值 ${manualBonus >= 0 ? "+" : ""}${manualBonus}`);
         }
 
         // 准备更新到 message 的数据对象
         const updateData = {};
-        let newlyRequested = [];
+        const newlyRequested = validTargetsToRequest.map(target => target.uuid);
 
         if (validTargetsToRequest.length > 0) {
             // 双虚招: 两轮各自独立投骰并各发一张看破请求卡 (单轮时保持原有逻辑，只投一次、发一张)
             const contestCount = isDoubleFeint ? 2 : 1;
+            const sent = ChatCardManager._sentFeintRequests(message, flags);
+            await ChatCardManager._safeUpdateMessage(message, {
+                "flags.xjzl-system.feintResolution": { status: "inProgress", startedBy: game.user.id }
+            });
             for (let contestIdx = 1; contestIdx <= contestCount; contestIdx++) {
-                let d1 = 0;
-                let d2 = null;
-                if (needsTwoDice) {
-                    // 优势或劣势：一次性投 2d20，生成合并动画
-                    const r = await new Roll("2d20").evaluate();
-                    if (game.dice3d) game.dice3d.showForRoll(r, game.user, true);
+                const roundUpdates = {};
+                let roundRoll = game.messages.get(message.id).flags["xjzl-system"]?.feintRoundRolls?.[contestIdx];
+                if (!roundRoll) {
+                    let d1 = 0;
+                    let d2 = null;
+                    if (needsTwoDice) {
+                        // 优势或劣势：一次性投 2d20，生成合并动画
+                        const r = await new Roll("2d20").evaluate();
+                        if (game.dice3d) game.dice3d.showForRoll(r, game.user, true);
 
-                    // 提取结果
-                    d1 = r.terms[0].results[0].result;
-                    d2 = r.terms[0].results[1].result;
-                } else {
-                    // 普通：投 1d20
-                    const r = await new Roll("1d20").evaluate();
-                    if (game.dice3d) game.dice3d.showForRoll(r, game.user, true);
+                        // 提取结果
+                        d1 = r.terms[0].results[0].result;
+                        d2 = r.terms[0].results[1].result;
+                    } else {
+                        // 普通：投 1d20
+                        const r = await new Roll("1d20").evaluate();
+                        if (game.dice3d) game.dice3d.showForRoll(r, game.user, true);
 
-                    d1 = r.total;
-                    d2 = null;
+                        d1 = r.total;
+                    }
+                    roundRoll = { d1, d2 };
+                    await ChatCardManager._safeUpdateMessage(message, {
+                        [`flags.xjzl-system.feintRoundRolls.${contestIdx}`]: roundRoll
+                    });
                 }
+                const { d1, d2 } = roundRoll;
 
                 // 3. 遍历有效目标发送请求
                 for (const tData of validTargetsToRequest) {
@@ -934,6 +1448,11 @@ export class ChatCardManager {
                         targetKanpoLevel,
                         finalFeintVal
                     } = tData;
+
+                    const safeTargetKey = uuid.replaceAll(".", "_");
+                    const requestId = `${message.id}:${safeTargetKey}:${contestIdx}`;
+                    roundUpdates[`flags.xjzl-system.feintRequestLedger.${safeTargetKey}_${contestIdx}`] = { status: "sent", requestId };
+                    if (sent.has(requestId)) continue;
 
                     // 计算针对该目标的最终点数
                     let finalDie = d1;
@@ -971,7 +1490,7 @@ export class ChatCardManager {
                         templateData
                     );
 
-                    ChatMessage.create({
+                    const created = await ChatMessage.create({
                         author: game.user.id,
                         speaker: ChatMessage.getSpeaker({ actor: targetActor }),
                         content: content,
@@ -982,15 +1501,17 @@ export class ChatCardManager {
                                 attackTotal: attackTotal,
                                 originMessageId: message.id,
                                 targetKanpoLevel: targetKanpoLevel,
+                                feintRequestId: requestId,
                                 // 双虚招标记: 供结果回写时按轮次存储与防重 (单轮不传，保持旧行为)
                                 ...(isDoubleFeint ? { contestIndex: contestIdx, doubleFeint: true } : {})
                             }
                         }
                     });
-
-                    // 每个目标只记录一次"已请求"，避免双虚招重复入列
-                    if (contestIdx === 1) newlyRequested.push(uuid);
+                    if (!created) throw new Error(`看破请求卡创建失败 [${requestId}]`);
                 }
+                // 每轮合并写入，最后一轮与完成标记一起保存。
+                if (contestIdx === contestCount) Object.assign(updateData, roundUpdates);
+                else await ChatCardManager._safeUpdateMessage(message, roundUpdates);
             }
         }
         // 4. 发送“忽略名单”汇总卡片 (公开消息)
@@ -1031,6 +1552,12 @@ export class ChatCardManager {
 
         // 只要代码跑到了这里，无论是发了卡还是因为全部闪避而结束，都视为本次交互已完成
         updateData["flags.xjzl-system.feintProcessed"] = true;
+        updateData["flags.xjzl-system.feintResolution"] = {
+            status: "completed",
+            rounds: isDoubleFeint ? 2 : 1,
+            requestedTargets: newlyRequested.length,
+            totalTargets: targets.length
+        };
 
         // 执行一次性更新
         if (!foundry.utils.isEmpty(updateData)) {
@@ -1048,12 +1575,16 @@ export class ChatCardManager {
 
         // 获取文档对象 (可能是 TokenDocument 或 Actor)
         const targetDoc = await fromUuid(flags.targetUuid);
-        if (!targetDoc) return ui.notifications.warn("目标已不存在。");
+        if (!targetDoc) {
+            ui.notifications.warn("目标已不存在。");
+            return false;
+        }
 
         // 统一获取 Actor 实例 (兼容性处理)
         const targetActor = targetDoc.actor || targetDoc;
         if (!targetActor || !targetActor.system) {
-            return ui.notifications.error("无法获取目标角色的数据。");
+            ui.notifications.error("无法获取目标角色的数据。");
+            return false;
         }
 
         const displayName = targetDoc.name || targetActor.name;
@@ -1092,10 +1623,12 @@ export class ChatCardManager {
                     btn.innerText = "已检定";
                     await ChatCardManager._safeUpdateMessage(message, { content: div.innerHTML });
                 }
-                return ui.notifications.warn(`${displayName} 已经进行过对抗了。`);
+                ui.notifications.warn(`${displayName} 已经进行过对抗了。`);
+                return false;
             }
         } else {
-            return ui.notifications.warn("原始攻击消息已丢失，无法记录对抗结果。");
+            ui.notifications.warn("原始攻击消息已丢失，无法记录对抗结果。");
+            return false;
         }
 
         // =====================================================
@@ -1184,7 +1717,7 @@ export class ChatCardManager {
             close: () => null
         });
 
-        if (!dialogResult) return; // 用户取消操作
+        if (!dialogResult) return false; // 用户取消操作
 
         // =====================================================
         // 5. 核心投掷与判定 (Core Roll & Resolution)
@@ -1308,8 +1841,10 @@ export class ChatCardManager {
             // 用结果面板完全替换按钮区域
             btnContainer.outerHTML = resultHtml;
 
-            // 更新聊天消息内容
-            await ChatCardManager._safeUpdateMessage(message, { content: div.innerHTML });
+            await ChatCardManager._safeUpdateMessage(message, {
+                content: div.innerHTML,
+                "flags.xjzl-system.defenseResult": resultValue
+            });
         } else {
             // 保底方案：如果因为模板变更找不到容器，则发送一条新消息
             console.warn("XJZL | 无法定位防御按钮进行原地更新，发送新卡片。");
@@ -1472,7 +2007,7 @@ export class ChatCardManager {
         // 提前初始化暴击标记，在循环中一并计算，避免二次遍历
         let hasCrit = false;
         // 如果点取消，hitResults 为 null，中断流程
-        if (!hitResults) return;
+        if (!hitResults) return false;
         // 2. 虚招“漏网之鱼”检查
         // 检查是否有：目标开了架招 && 是虚招攻击 && 还没有对抗结果 && 被命中
         const move = item.system.moves.find(m => m.id === (flags.moveId || "basic-attack"));
@@ -1515,8 +2050,12 @@ export class ChatCardManager {
                 ok: { label: "强行应用", icon: "fas fa-skull" },
                 reject: { label: "我再去点一下", icon: "fas fa-arrow-left" }
             });
-            if (!confirm) return;
+            if (!confirm) return false;
         }
+
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.damageResolution": { status: "inProgress", startedBy: game.user.id }
+        });
 
         // 3. 准备全局统计 (用于 HIT_ONCE)
         const summary = [];
@@ -1965,6 +2504,9 @@ export class ChatCardManager {
         injectCastActionArgs(globalContext, cardCastAction);
 
         if (!isCreatureAttack) await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.damageResolution": { status: "completed", targetCount: targets.length }
+        });
     }
 
     /**
@@ -2182,7 +2724,8 @@ export class ChatCardManager {
     static async _handleManualCreatureDamage(attacker, item, flags, message) {
         const targets = Array.from(game.user.targets).map(t => t.document);
         if (targets.length === 0) {
-            return ui.notifications.warn("【手动模式】请先在场景中选中至少一个目标。");
+            ui.notifications.warn("【手动模式】请先在场景中选中至少一个目标。");
+            return false;
         }
 
         const ability = flags.creatureAbility || null;
@@ -2192,7 +2735,10 @@ export class ChatCardManager {
             : Number(flags.damage) > 0;
         const baseDamage = hasDamage ? Math.max(0, Number(flags.damage) || 0) : 0;
         const config = await ChatCardManager._promptManualConfig(baseDamage, hasDamage, false);
-        if (!config) return;
+        if (!config) return false;
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.manualDamageResolution": { status: "inProgress", startedBy: game.user.id }
+        });
 
         const move = item?.system?.moves?.find(m => m.id === (flags.moveId || "basic-attack")) || null;
         const moveElement = move?.element || "none";
@@ -2297,6 +2843,9 @@ export class ChatCardManager {
                 }
             });
         }
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.manualDamageResolution": { status: "completed", targetCount: targets.length }
+        });
     }
 
     /**
@@ -2312,7 +2861,8 @@ export class ChatCardManager {
         const targets = Array.from(game.user.targets).map(t => t.document);
 
         if (targets.length === 0) {
-            return ui.notifications.warn("【手动模式】请先在场景中选中至少一个目标。");
+            ui.notifications.warn("【手动模式】请先在场景中选中至少一个目标。");
+            return false;
         }
 
         // 2. 弹出配置窗口 (使用 DialogV2)
@@ -2324,7 +2874,10 @@ export class ChatCardManager {
         // - 强制命中: true
         // - 无视格挡/防御: false
         const config = await ChatCardManager._promptManualConfig(flags.damage);
-        if (!config) return; // 用户取消
+        if (!config) return false;
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.manualDamageResolution": { status: "inProgress", startedBy: game.user.id }
+        });
 
         // 3. 准备数据
         // 基础伤害 = (面板伤害 + 手动修正)，不能小于0
@@ -2592,6 +3145,9 @@ export class ChatCardManager {
         injectWeaponArg(globalContext, flags.weapon ?? null);
         injectCastActionArgs(globalContext, cardCastAction);
         await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.manualDamageResolution": { status: "completed", targetCount: targets.length }
+        });
     }
 
     /**
@@ -2752,6 +3308,9 @@ export class ChatCardManager {
             }
 
             const isSuccess = total >= dc;
+            await ChatCardManager._safeUpdateMessage(message, {
+                "flags.xjzl-system.resolution": { status: "inProgress", startedBy: game.user.id }
+            });
 
                 // 4. 处理结果 (组装 HTML)
                 let resultHtml = "";
@@ -2987,11 +3546,21 @@ export class ChatCardManager {
 
                 if (btnContainer) {
                     btnContainer.outerHTML = resultBlock;
-                    await ChatCardManager._safeUpdateMessage(message, { content: div.innerHTML });
+                    await ChatCardManager._safeUpdateMessage(message, {
+                        content: div.innerHTML,
+                        "flags.xjzl-system.resolution": {
+                            status: "completed",
+                            outcome: isSuccess ? "success" : "failure",
+                            total
+                        }
+                    });
                 } else {
-                    console.error("XJZL | 无法在卡片中找到 .card-buttons 容器");
+                    throw new Error("XJZL | 无法在卡片中找到 .card-buttons 容器");
                 }
-
+            return true;
+        } catch (error) {
+            await ChatCardManager._markInterrupted(message, "rollSave");
+            throw error;
         } finally {
             ChatCardManager._settlingOutcomeMessages.delete(message.id);
         }
@@ -3013,7 +3582,7 @@ export class ChatCardManager {
         if (currentState[updateKey]) return;
 
         // 本地重复点击保护（按方）：同一方连点在投掷前即被拦截，避免二次检定覆盖骰值。
-        // 双方各自投掷互不影响；后果结算段另有整卡互斥。不承诺跨客户端唯一执行。
+        // 双方独立投掷；自动化结算另由活动 GM 原子领取一次执行权。
         const rollGuardKey = `${message.id}:${role}`;
         if (ChatCardManager._settlingOutcomeMessages.has(rollGuardKey)) {
             return ui.notifications.warn(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.SideRolling"));
@@ -3086,57 +3655,40 @@ export class ChatCardManager {
             const freshFlags = freshMessage.flags["xjzl-system"];
             const freshState = freshFlags.state;
 
-            // 6. 检查是否对抗完成 (双端检查)
-            // 只有当两个都存在，且之前标记未完成时，才执行结算
-            // 使用一个锁 (isCompleted) 防止某一方网速慢重复触发
-            if (freshState.attRoll && freshState.defRoll && !freshState.isCompleted) {
-
-                // 本地重复点击保护：后果结算段对同一客户端互斥，拦截快速双击。
-                // 不承诺跨客户端唯一执行：不同客户端同时完成对抗仍可能重复结算，属于已接受的限制。
-                if (ChatCardManager._settlingOutcomeMessages.has(message.id)) {
-                    return ui.notifications.warn(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestSettling"));
-                }
-                ChatCardManager._settlingOutcomeMessages.add(message.id);
-                try {
-                    // 确定赢家
-                    let winner = null;
-                    if (freshState.attRoll.total >= freshState.defRoll.total) {
-                        winner = "attacker";
-                    } else {
-                        winner = "defender";
-                    }
-
-                    // 触发自动化结算
-                    // 这里传入的是 freshMessage，确保自动化里用的也是最新数据
-                    const autoLogs = await ChatCardManager._executeContestAutomation(winner, freshFlags, freshMessage);
-
-                    // 更新完成状态和日志
-                    // 同样使用路径更新，防止覆盖 rollData
+            // 6. 双方骰值齐备后，请求活动 GM 在串行队列中领取并完成后果。
+            let outcomeCompletedByGM = false;
+            if (freshState.attRoll && freshState.defRoll && !freshState.isCompleted && !freshState.resolution?.status) {
+                const winner = freshState.attRoll.total >= freshState.defRoll.total ? "attacker" : "defender";
+                const activeGM = game.users.activeGM;
+                if (!activeGM && freshMessage.isAuthor && !ChatCardManager._hasContestAutomation(freshFlags, winner)) {
                     await ChatCardManager._safeUpdateMessage(freshMessage, {
                         "flags.xjzl-system.state.isCompleted": true,
                         "flags.xjzl-system.state.winner": winner,
-                        "flags.xjzl-system.state.executedLog": autoLogs
+                        "flags.xjzl-system.state.executedLog": [],
+                        "flags.xjzl-system.state.resolution": { status: "completed" }
                     });
-                } finally {
-                    ChatCardManager._settlingOutcomeMessages.delete(message.id);
+                } else {
+
+                    // 本地重复点击保护减少同客户端重复 socket 请求；跨客户端唯一性由 GM 侧领取保证。
+                    if (ChatCardManager._settlingOutcomeMessages.has(message.id)) {
+                        return ui.notifications.warn(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestSettling"));
+                    }
+                    ChatCardManager._settlingOutcomeMessages.add(message.id);
+                    try {
+                        outcomeCompletedByGM = await ChatCardManager._requestContestOutcome(freshMessage.uuid);
+                        if (!outcomeCompletedByGM) ui.notifications.warn(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestClaimFailed"));
+                    } catch (error) {
+                        console.error("XJZL | 无法将对抗后果交给活动 GM:", error);
+                        ui.notifications.error(game.i18n.localize("XJZL.UI.Chat.OutcomeGuard.ContestClaimFailed"));
+                    } finally {
+                        ChatCardManager._settlingOutcomeMessages.delete(message.id);
+                    }
                 }
             }
 
-            // 7. 原地重绘卡片内容
-            // 再次获取最新的（包含结算结果的）message进行渲染
-            const finalMessage = game.messages.get(message.id);
-            const finalFlags = finalMessage.flags["xjzl-system"];
-
-            const content = await renderTemplate("systems/xjzl-system/templates/chat/request-contest.hbs", {
-                ...config,
-                attackerName: (await fromUuid(flags.attackerUuid))?.name || "发起者",
-                defenderName: (await fromUuid(flags.defenderUuid))?.name || "对抗者",
-                attackerImg: (await fromUuid(flags.attackerUuid))?.img,
-                defenderImg: (await fromUuid(flags.defenderUuid))?.img,
-                flags: finalFlags // 使用最终状态
-            });
-
-            await ChatCardManager._safeUpdateMessage(finalMessage, { content: content });
+            // 活动 GM 的领取处理器已刷新完成卡；其他路径统一从最新状态重绘。
+            if (!outcomeCompletedByGM) await ChatCardManager._refreshContestCard(game.messages.get(message.id));
+            return true;
         } finally {
             ChatCardManager._settlingOutcomeMessages.delete(rollGuardKey);
         }
@@ -3443,6 +3995,9 @@ export class ChatCardManager {
      * 同时也负责触发 HIT 脚本 (用于添加 ActiveEffect)
      */
     static async _applyHeal(attacker, item, flags, targets, message) {
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.healResolution": { status: "inProgress", startedBy: game.user.id }
+        });
         // 1. 准备数据
         // 从 flags 中读取“面板数值”。对于 Buff 招式，这里可能是 0。
         const baseAmount = flags.damage || 0;
@@ -3603,6 +4158,9 @@ export class ChatCardManager {
             </li>`;
         }
 
+        await ChatCardManager._safeUpdateMessage(message, {
+            "flags.xjzl-system.healResolution": { status: "completed", targetCount: targets.length }
+        });
         const flavorText = (baseAmount > 0) ? "治疗结算" : "BUFF结算";
 
         ChatMessage.create({
@@ -3857,3 +4415,11 @@ export class ChatCardManager {
         return await xjzlSocket.executeAsGM("createEmbedded", parent.uuid, type, data);
     }
 }
+
+registerContestOutcomeExecutor((winner, flags, message) =>
+    ChatCardManager._executeContestAutomation(winner, flags, message)
+);
+registerContestOutcomeCardRefresher(message => ChatCardManager._refreshContestCard(message));
+registerChatResolutionActivityChecker((messageId, resolutionKey) =>
+    ChatCardManager._isLocalResolutionRunning(messageId, resolutionKey)
+);

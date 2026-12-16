@@ -13,9 +13,58 @@ import { cancelArenaFx, queueArenaFx } from "./managers/arena-fx-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
 
 export let xjzlSocket;
+let contestOutcomeExecutor = null;
+let contestOutcomeCardRefresher = null;
+let chatResolutionActivityChecker = null;
+
+/** 注册由聊天卡管理器提供的对抗后果执行函数。 */
+export function registerContestOutcomeExecutor(executor) {
+    if (typeof executor !== "function") throw new TypeError("对抗后果执行器必须是函数。");
+    contestOutcomeExecutor = executor;
+}
+
+/** 注册对抗结算状态写入后的聊天卡刷新函数。 */
+export function registerContestOutcomeCardRefresher(refresher) {
+    if (typeof refresher !== "function") throw new TypeError("对抗卡刷新器必须是函数。");
+    contestOutcomeCardRefresher = refresher;
+}
+
+/** 注册本地聊天卡结算锁查询，供 GM 区分运行中的流程与刷新后遗留状态。 */
+export function registerChatResolutionActivityChecker(checker) {
+    if (typeof checker !== "function") throw new TypeError("结算活动查询器必须是函数。");
+    chatResolutionActivityChecker = checker;
+}
+
+async function refreshContestOutcomeCard(message) {
+    if (!contestOutcomeCardRefresher) return;
+    try {
+        await contestOutcomeCardRefresher(message);
+    } catch (error) {
+        console.error("XJZL | 刷新对抗结果卡失败:", error);
+    }
+}
 
 // 仅供新增的原子数组更新入口使用；原有 socket 处理函数不共用这条队列，避免改变其时序。
 const documentUpdateQueues = new Map();
+const contestOutcomeQueues = new Map();
+
+function queueContestOutcome(messageUuid, operation) {
+    const previous = contestOutcomeQueues.get(messageUuid) || Promise.resolve();
+    const current = previous.catch(error => {
+        console.error(`XJZL | 对抗结算队列前序操作失败 [${messageUuid}]:`, error);
+    }).then(operation);
+    let queued;
+    queued = current.finally(() => {
+        if (contestOutcomeQueues.get(messageUuid) === queued) contestOutcomeQueues.delete(messageUuid);
+    });
+    contestOutcomeQueues.set(messageUuid, queued);
+    return queued;
+}
+
+/** 活动 GM 只在本地队列已退出时允许核对遗留对抗。 */
+export function isContestOutcomeRunning(messageUuid) {
+    return contestOutcomeQueues.has(messageUuid);
+}
 
 export function setupSocket() {
     xjzlSocket = socketlib.registerSystem("xjzl-system");
@@ -27,6 +76,11 @@ export function setupSocket() {
         assertNoSyncScriptWrite(`socket.executeAsGM(${String(args[0])})`);
         return rawExecuteAsGM(...args);
     };
+    const rawExecuteAsUser = xjzlSocket.executeAsUser.bind(xjzlSocket);
+    xjzlSocket.executeAsUser = (handler, userId, ...args) => {
+        assertNoSyncScriptWrite(`socket.executeAsUser(${String(handler)})`);
+        return rawExecuteAsUser(handler, userId, ...args);
+    };
 
     // 注册所有需要 GM 权限的方法
     xjzlSocket.register("applyDamage", _socketApplyDamage);
@@ -36,6 +90,9 @@ export function setupSocket() {
     xjzlSocket.register("removeEffect", _socketRemoveEffect);
     xjzlSocket.register("updateDocument", _socketUpdateDocument);
     xjzlSocket.register("updateDocumentAtomic", _socketUpdateDocumentAtomic);
+    xjzlSocket.register("claimContestOutcome", _socketClaimContestOutcome);
+    xjzlSocket.register("reviewContestOutcome", _socketReviewContestOutcome);
+    xjzlSocket.register("isChatResolutionActive", _socketIsChatResolutionActive);
     xjzlSocket.register("createEmbedded", _socketCreateEmbedded);
     xjzlSocket.register("deleteEmbedded", _socketDeleteEmbedded);
     xjzlSocket.register("stopStance", _socketStopStance);
@@ -242,6 +299,90 @@ async function _socketUpdateDocumentAtomic(documentUuid, operation, context = {}
     });
     documentUpdateQueues.set(documentUuid, queued);
     return queued;
+}
+
+/**
+ * 在活动 GM 端串行领取对抗后果结算权，避免两名投掷者同时执行同一份后果。
+ * @param {string} messageUuid 对抗请求卡 UUID
+ * @returns {Promise<boolean>} 仅首次领取返回 true
+ */
+async function _socketClaimContestOutcome(messageUuid) {
+    if (typeof messageUuid !== "string" || !messageUuid) return false;
+    return queueContestOutcome(messageUuid, async () => {
+        if (isNotActiveGM()) return false;
+        const senderId = this?.socketdata?.userId;
+        const sender = game.users.get(senderId);
+        const message = await fromUuid(messageUuid);
+        const flags = message?.flags?.["xjzl-system"];
+        const state = flags?.state;
+        if (!sender || flags?.type !== "contest-request" || !state?.attRoll || !state?.defRoll) return false;
+        if (state.isCompleted || state.resolution?.status) return state.resolution?.status === "completed" || state.isCompleted;
+
+        if (!contestOutcomeExecutor) return false;
+        const participantUuids = [flags.attackerUuid, flags.defenderUuid];
+        let isParticipantOwner = sender.isGM;
+        for (const uuid of participantUuids) {
+            const document = await fromUuid(uuid);
+            const actor = document?.actor || document;
+            if (actor?.testUserPermission?.(sender, "OWNER")) isParticipantOwner = true;
+        }
+        if (!isParticipantOwner) return false;
+
+        await message.update({ "flags.xjzl-system.state.resolution": { status: "inProgress", claimedBy: senderId } });
+        const winner = state.attRoll.total >= state.defRoll.total ? "attacker" : "defender";
+        try {
+            const executedLog = await contestOutcomeExecutor(winner, flags, message);
+            await message.update({
+                "flags.xjzl-system.state.isCompleted": true,
+                "flags.xjzl-system.state.winner": winner,
+                "flags.xjzl-system.state.executedLog": executedLog,
+                "flags.xjzl-system.state.resolution": { status: "completed" }
+            });
+            await refreshContestOutcomeCard(message);
+            return true;
+        } catch (error) {
+            try {
+                await message.update({ "flags.xjzl-system.state.resolution.status": "unknown" });
+                await refreshContestOutcomeCard(message);
+            } catch (markError) {
+                throw new AggregateError([error, markError], "XJZL | 对抗后果失败，且无法保存待核对状态。");
+            }
+            throw error;
+        }
+    });
+}
+
+/** 活动 GM 串行核对中断对抗；若结算仍在运行，此操作会排在其后再读取状态。 */
+async function _socketReviewContestOutcome(messageUuid) {
+    if (typeof messageUuid !== "string" || !messageUuid) return false;
+    return queueContestOutcome(messageUuid, async () => {
+        if (isNotActiveGM()) return false;
+        const sender = game.users.get(this?.socketdata?.userId);
+        if (!sender?.isGM || sender.id !== game.user.id) return false;
+        const message = await fromUuid(messageUuid);
+        const flags = message?.flags?.["xjzl-system"];
+        const state = flags?.state;
+        if (!message || flags?.type !== "contest-request" || !state?.attRoll || !state?.defRoll
+            || state.isCompleted || !["inProgress", "unknown"].includes(state.resolution?.status)) return false;
+        const winner = state.attRoll.total >= state.defRoll.total ? "attacker" : "defender";
+        await message.update({
+            "flags.xjzl-system.state.isCompleted": true,
+            "flags.xjzl-system.state.winner": winner,
+            "flags.xjzl-system.state.resolution": { status: "reviewed", reviewedBy: sender.id }
+        });
+        await refreshContestOutcomeCard(message);
+        return true;
+    });
+}
+
+/** 由 GM 查询原执行客户端当前是否仍持有对应聊天卡结算锁。 */
+async function _socketIsChatResolutionActive(messageId, resolutionKey) {
+    const requester = game.users.get(this?.socketdata?.userId);
+    if (!requester?.isGM || typeof messageId !== "string" || typeof resolutionKey !== "string") return false;
+    const message = game.messages.get(messageId) || await fromUuid(messageId);
+    const resolution = message?.flags?.["xjzl-system"]?.[resolutionKey];
+    if (resolution?.status !== "inProgress" || resolution.startedBy !== game.user.id) return false;
+    return Boolean(await chatResolutionActivityChecker?.(message.id, resolutionKey));
 }
 
 /** 对数组中指定键的数值字段执行增量，结果归零的条目会被清理。 */

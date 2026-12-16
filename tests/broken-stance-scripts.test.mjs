@@ -196,11 +196,12 @@ const socketStub = {
     socketCalls.push(args);
     return { ok: true, result: { finalDamage: 0, hpLost: 0, isDead: false } };
   },
+  executeAsUser: async (...args) => { socketCalls.push(args); return true; },
   executeForEveryone: async (...args) => { socketCalls.push(args); }
 };
 
 const stubs = new Map([
-  ["module/socket.mjs", { xjzlSocket: socketStub }],
+  ["module/socket.mjs", { xjzlSocket: socketStub, isContestOutcomeRunning: () => false, registerContestOutcomeExecutor() {}, registerContestOutcomeCardRefresher() {}, registerChatResolutionActivityChecker() {} }],
   ["module/managers/active-effect-manager.mjs", { ActiveEffectManager: { addEffect: async () => null } }],
   ["module/managers/script-interaction-manager.mjs", {
     ScriptInteractionManager: {

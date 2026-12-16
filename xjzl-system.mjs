@@ -707,6 +707,9 @@ Hooks.once("ready", async function () {
   // 等待系统完全加载后的操作，比如处理设置、欢迎弹窗等
   // 监听聊天消息渲染，绑定按钮事件
   Hooks.on("renderChatMessageHTML", ChatCardManager.onRenderChatMessage);
+  Hooks.on("createChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
+  Hooks.on("updateChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
+  Hooks.on("deleteChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
 
   // 已保存的 core.ActiveEffectConfig 注销后不可解析，且会使注册时的 makeDefault 被忽略。
   // 仅修正失效表单引用，保留有效选择；先修正内存默认标记，持久化失败不阻断初始化。
@@ -775,6 +778,11 @@ Hooks.once("ready", async function () {
         select: (sessionId, tokenUuid) => TargetManager.selectSessionTarget(sessionId, tokenUuid),
         hover: (sessionId, tokenUuid) => TargetManager.hoverSessionTarget(sessionId, tokenUuid),
         cancel: sessionId => TargetManager.cancelSelectionSession(sessionId)
+      },
+      // 仅公开当前用户可见、可执行的聊天卡摘要及白名单操作；消息本身仍为事实源。
+      chatActions: {
+        get: messageId => ChatCardManager.getSharedAction(messageId),
+        execute: (messageId, request) => ChatCardManager.executeSharedAction(messageId, request)
       }
     }
   };
