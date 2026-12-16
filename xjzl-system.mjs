@@ -783,6 +783,11 @@ Hooks.once("ready", async function () {
       chatActions: {
         get: messageId => ChatCardManager.getSharedAction(messageId),
         execute: (messageId, request) => ChatCardManager.executeSharedAction(messageId, request)
+      },
+      // 状态盘在发布构建后会打包进主入口，对外提供稳定窗口入口避免模块按源码路径动态导入。
+      effectPicker: {
+        open: () => EffectSelectionDialog.open(),
+        openForActor: actor => EffectSelectionDialog.openForActor(actor)
       }
     }
   };
@@ -807,7 +812,8 @@ Hooks.once("ready", async function () {
   game.xjzl.applications = {
     XJZLCompendiumBrowser,
     XJZLCharacterGeneratorApp,
-    XJZLArenaApp
+    XJZLArenaApp,
+    EffectSelectionDialog
   };
   // 演武擂台公开入口：打开窗口与事务管理器。
   game.xjzl.arena = {
