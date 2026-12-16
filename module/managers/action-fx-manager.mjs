@@ -30,9 +30,10 @@ function normalizeTargetTokenUuids(targets) {
  * @param {string} [options.moveType=""] - 招式/动作子类型
  * @param {string} [options.moveName=""] - 招式/特性名称
  * @param {Array<Token>} [options.targets=[]] - 本次目标 Token 列表
+ * @param {boolean} [options.hideNameForPlayers=false] - 是否向非 GM 玩家遮蔽名称
  * @param {object|null} [socket=null] - socketlib 系统实例
  */
-export function queueActionEffect(actor, { kind = "attack", moveType = "", moveName = "", targets = [] } = {}, socket = null) {
+export function queueActionEffect(actor, { kind = "attack", moveType = "", moveName = "", targets = [], hideNameForPlayers = false } = {}, socket = null) {
   try {
     if (!actor || actor.type === "container" || !globalThis.canvas?.ready || !canvas.scene?.id || !socket?.executeForEveryone) return;
 
@@ -53,6 +54,7 @@ export function queueActionEffect(actor, { kind = "attack", moveType = "", moveN
       kind: kind === "cast" ? "cast" : "attack",
       moveType: String(moveType || "").slice(0, 32),
       moveName: String(moveName || "").slice(0, 96),
+      ...(hideNameForPlayers ? { hideNameForPlayers: true } : {}),
       startedAt: globalThis.game?.time?.serverTime ?? Date.now()
     };
 
@@ -110,12 +112,15 @@ export async function renderActionEffect(payload = {}) {
   }
 
   try {
+    const displayMoveName = payload.hideNameForPlayers && !isGM
+      ? (globalThis.game?.i18n?.localize?.("XJZL.UI.Chat.ProtectedDetails.HiddenMoveName") || "未知招式")
+      : String(payload.moveName || "");
     invokeClientView("playActionEffect", {
       token,
       targetTokens,
       kind: payload.kind === "cast" ? "cast" : "attack",
       moveType: String(payload.moveType || ""),
-      moveName: String(payload.moveName || ""),
+      moveName: displayMoveName,
       photosafe: canvas.photosensitiveMode === true,
       payload
     });

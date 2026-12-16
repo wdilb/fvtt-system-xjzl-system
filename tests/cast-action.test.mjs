@@ -215,7 +215,15 @@ const stubs = new Map([
   ["module/utils/portrait.mjs", { resolveTargetPortrait: () => "" }],
   ["module/managers/ultimate-fx-manager.mjs", { queueUltimateEffect: () => {} }],
   ["module/documents/active-effect.mjs", { XJZLActiveEffect: class {} }],
-  ["module/utils/chat-detail-access.mjs", { createAutomaticDetailAccess: () => null }]
+  ["module/utils/chat-detail-access.mjs", {
+    createAutomaticDetailAccess: () => null,
+    createFollowUpDetailAccess: () => null,
+    createFollowUpModifierAccess: () => null,
+    getDetailAccessPolicy: () => null,
+    resolveEffectiveDetailAccess: message => message?.flags?.["xjzl-system"]?.detailAccess,
+    shouldHideModifiersForPlayers: () => false,
+    shouldHideNameForPlayers: () => false
+  }]
 ].map(([path, exports]) => [resolve(root, path), exports]));
 
 const modules = new Map();

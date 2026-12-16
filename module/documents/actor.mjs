@@ -23,6 +23,11 @@ import {
 } from "../utils/utils.mjs";
 import { DEFAULT_CONTAINER_IMAGES } from "../data/actor/container.mjs";
 import {
+  createAutomaticDetailAccess,
+  createFollowUpDetailAccess,
+  shouldHideNameForPlayers
+} from "../utils/chat-detail-access.mjs";
+import {
   enterSyncScriptContext,
   assertNoSyncScriptWrite,
   notifySyncScriptViolation
@@ -4043,11 +4048,14 @@ export class XJZLActor extends Actor {
       return;
     }
 
+    const fxSpeaker = ChatMessage.getSpeaker({ actor: this });
+    const fxDetailAccess = createAutomaticDetailAccess(this, fxSpeaker);
     queueActionEffect(this, {
       kind: "attack",
       moveType: isCreatureAttack ? "creature" : "basic",
       moveName: virtualMove.name,
-      targets
+      targets,
+      hideNameForPlayers: shouldHideNameForPlayers(fxDetailAccess)
     }, xjzlSocket);
 
     // 出招阶段 flags 快照：attack 脚本写入的自定义键可被本卡的 check/hit/hit_once 读取（与武学招式一致）
@@ -4299,6 +4307,20 @@ export class XJZLActor extends Actor {
       }
       return [uuid, targetModifiers.length ? { ...result, modifiers: targetModifiers } : result];
     }));
+    const speaker = ChatMessage.getSpeaker({ actor: this });
+    const hiddenCreatureAttackName = game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName");
+    const maskedBasicName = isCreatureAttack ? hiddenCreatureAttackName : label;
+    const detailAccess = createAutomaticDetailAccess(this, speaker, isCreatureAttack
+      ? {
+        maskedName: hiddenCreatureAttackName,
+        maskedMoveType: hiddenCreatureAttackName,
+        maskedFlavor: `${game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.CreatureAttack")}${flavorSuffix ? ` ${flavorSuffix}` : ""}`,
+        maskedIcon: "fa-paw"
+      }
+      : {
+        maskedName: maskedBasicName,
+        maskedIcon: isOpportunity ? "fa-bolt" : "fa-fist-raised"
+      });
     const templateData = {
       actor: this,
       item: null, // 普攻没有 Item
@@ -4316,6 +4338,7 @@ export class XJZLActor extends Actor {
       hasTargets: Object.keys(targetsResults).length > 0,
       showFeintBtn: false, // 普攻不显示虚招
       autoApplied: isAutoApplied,
+      detailsLocked: Boolean(detailAccess),
       isCastActionOverridden,
       castActionKey: effectiveCastAction,
       castActionLabel
@@ -4328,7 +4351,7 @@ export class XJZLActor extends Actor {
 
     const chatData = {
       author: game.user.id,
-      speaker: ChatMessage.getSpeaker({ actor: this }),
+      speaker: speaker,
       flavor: `${isCreatureAttack ? ("发起" + label) : "发起普通攻击"} ${flavorSuffix}`,
       content: content,
       flags: {
@@ -4340,6 +4363,7 @@ export class XJZLActor extends Actor {
           moveType: "basic",
           castAction: effectiveCastAction,
           defaultCastAction,
+          ...(detailAccess ? { detailAccess } : {}),
           scriptBonusHit: scriptBonusHit,
           critThresholdMod: attackContext.flags.critThresholdMod || 0,
           forceCrit: attackContext.flags.forceCrit || false,
@@ -4575,12 +4599,15 @@ export class XJZLActor extends Actor {
 
     // 直接附加状态不经过攻击/豁免管线，适用于咆哮、开屏等明确“直接生效”的特性。
     // 目标选择仍交给玩家，避免引入野兽专用范围扫描和友敌判断。
+    const creatureFxSpeaker = ChatMessage.getSpeaker({ actor: this });
+    const hideCreatureFxName = shouldHideNameForPlayers(createAutomaticDetailAccess(this, creatureFxSpeaker));
     if (!ability.isAttack && !check && directEffects.length > 0) {
       queueActionEffect(this, {
         kind: "cast",
         moveType: "creature",
         moveName: ability.name || "",
-        targets
+        targets,
+        hideNameForPlayers: hideCreatureFxName
       }, xjzlSocket);
       const effects = buildCreatureEffectConfigs(directEffects, {
         stackable: ability.directEffectStackable === true,
@@ -4649,7 +4676,8 @@ export class XJZLActor extends Actor {
           kind: check.requireHit === true ? "attack" : "cast",
           moveType: "creature",
           moveName: ability.name || "",
-          targets
+          targets,
+          hideNameForPlayers: hideCreatureFxName
         }, xjzlSocket);
       }
       if (check?.requireHit === true) {
@@ -4676,6 +4704,17 @@ export class XJZLActor extends Actor {
     if (!ability.isAttack) await postAbilityDescription();
 
     // 4. 按面板参数逐目标发起请求卡；后果配置经 schema 同构转换，非法数值由宏侧结算校验报告
+    const originAccess = attackMessage?.flags?.["xjzl-system"]?.detailAccess;
+    const followUpNameAccess = attackMessage
+      ? createFollowUpDetailAccess(originAccess, {
+        inheritName: true,
+        inheritModifiers: true,
+        maskedName: originAccess?.maskedName || game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName")
+      })
+      : null;
+    const followUpLink = followUpNameAccess && attackMessage?.id
+      ? { originMessageId: attackMessage.id, detailAccess: followUpNameAccess }
+      : {};
     const contestGroup = check.mode === "contest" && recipients.length > 1 ? foundry.utils.randomID() : null;
     for (const token of recipients) {
       const targetActor = token.actor;
@@ -4692,6 +4731,7 @@ export class XJZLActor extends Actor {
           attBonus: panel.check.attBonus,
           defBonus: panel.check.defBonus,
           label,
+          ...followUpLink,
           outcome: {
             win: buildCreatureContestOutcome(check.contest.win),
             lose: buildCreatureContestOutcome(check.contest.lose)
@@ -4709,6 +4749,7 @@ export class XJZLActor extends Actor {
           level: panel.check.level,
           bonus: panel.check.bonus,
           label,
+          ...followUpLink,
           onSuccess: success.effects,
           damageOnSuccess: success.damage,
           successText: success.text,

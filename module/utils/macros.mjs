@@ -251,7 +251,7 @@ export class XJZLMacros {
      * value 为非负有限数值（number 类型，含合法零输入），伤害类型走标准 applyDamage，资源类型走负数 applyHealing 直接流失；
      * 缺失、非 number 类型或负数视为录入错误，拒绝本笔结算并报告（不做字符串、布尔等值的数值折算）。
      */
-    static async requestSave({ target, targetTokenUuid, type, dc, label, onFail, damageOnFail, onSuccess, damageOnSuccess, attacker, level = 0, bonus = 0, successText, failureText, removeStanceOnSuccess = false, removeStanceOnFail = false, item, move, source, isBroken, isSkill, targetKanpo }) {
+    static async requestSave({ target, targetTokenUuid, type, dc, label, onFail, damageOnFail, onSuccess, damageOnSuccess, attacker, level = 0, bonus = 0, successText, failureText, removeStanceOnSuccess = false, removeStanceOnFail = false, item, move, source, isBroken, isSkill, targetKanpo, originMessageId = null, detailAccess = null }) {
         if (!target) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestSaveNoTarget"));
         if (!type) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestSaveNoType"));
 
@@ -319,7 +319,9 @@ export class XJZLMacros {
             removeStanceOnSuccess: Boolean(removeStanceOnSuccess),
             removeStanceOnFail: Boolean(removeStanceOnFail),
             // 延期原攻击的来源恢复；无来源请求不写入这些键，保持缺省行为
-            ...buildSourceFlags({ item, move, source, isBroken, isSkill, targetKanpo })
+            ...buildSourceFlags({ item, move, source, isBroken, isSkill, targetKanpo }),
+            ...(originMessageId ? { originMessageId } : {}),
+            ...(detailAccess ? { detailAccess } : {})
         };
 
         // 4. 发送消息
@@ -373,7 +375,7 @@ export class XJZLMacros {
      * source/isBroken/isSkill 与 targetKanpo；反噬 (selfDamage) 不继承这些来源，按 applyDamage/
      * applyHealing 缺省行为结算，也没有单笔来源覆盖参数。
      */
-    static async requestContest({ attacker, defender, targetTokenUuid, type, defType, label, winText, loseText, outcome, attBonus = 0, defBonus = 0, item, move, source, isBroken, isSkill, targetKanpo }, contestGroup = null) {
+    static async requestContest({ attacker, defender, targetTokenUuid, type, defType, label, winText, loseText, outcome, attBonus = 0, defBonus = 0, item, move, source, isBroken, isSkill, targetKanpo, originMessageId = null, detailAccess = null }, contestGroup = null) {
         if (!attacker || !defender) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestContestNoActors"));
         if (!type) return ui.notifications.error(game.i18n.localize("XJZL.Script.Notifications.RequestContestNoType"));
 
@@ -427,6 +429,8 @@ export class XJZLMacros {
             ...(resolvedTargetTokenUuid ? { targetTokenUuid: resolvedTargetTokenUuid } : {}),
             // 延期原攻击的来源恢复；无来源请求不写入这些键，保持缺省行为
             ...buildSourceFlags({ item, move, source, isBroken, isSkill, targetKanpo }),
+            ...(originMessageId ? { originMessageId } : {}),
+            ...(detailAccess ? { detailAccess } : {}),
             config: {
                 attAttr: type,
                 defAttr: defenderType,

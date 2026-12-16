@@ -10,6 +10,10 @@ import { XJZLItem } from "./module/documents/item.mjs";
 import { XJZLActiveEffect } from "./module/documents/active-effect.mjs";
 import { XJZLCombat } from "./module/documents/combat.mjs";
 import { registerEffectDurationSetting } from "./module/utils/effect-duration.mjs";
+import {
+  migrateLegacyHostileChatHideSetting,
+  registerHostileChatHideSettings
+} from "./module/utils/chat-detail-access.mjs";
 
 // 导入 DataModels (数据结构)
 import { XJZLCharacterData } from "./module/data/actor/character.mjs";
@@ -483,16 +487,8 @@ Hooks.once("init", async function () {
   // ==========================================
   //  6.注册 配置菜单
   // ==========================================
-  // 是否隐藏敌对阵营自动发送卡片中的规则详情
-  game.settings.register("xjzl-system", "hideHostileChatDetails", {
-    name: game.i18n.localize("XJZL.Settings.HideHostileChatDetails.Name"),
-    hint: game.i18n.localize("XJZL.Settings.HideHostileChatDetails.Hint"),
-    scope: "world",
-    config: true,
-    type: Boolean,
-    default: true,
-    requiresReload: false
-  });
+  // 敌对阵营自动聊天卡片的信息隐藏程度（保留旧布尔设置做启动迁移）
+  registerHostileChatHideSettings();
 
   // 是否允许玩家使用伤害与治疗工具
   game.settings.register("xjzl-system", "allowPlayerDamageTool", {
@@ -705,10 +701,14 @@ Hooks.on("preCreateItem", (item) => {
 
 Hooks.once("ready", async function () {
   // 等待系统完全加载后的操作，比如处理设置、欢迎弹窗等
+  await migrateLegacyHostileChatHideSetting();
   // 监听聊天消息渲染，绑定按钮事件
   Hooks.on("renderChatMessageHTML", ChatCardManager.onRenderChatMessage);
   Hooks.on("createChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
-  Hooks.on("updateChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
+  Hooks.on("updateChatMessage", (message, changed) => {
+    ChatCardManager.onUpdateChatMessage(message, changed);
+    Hooks.callAll("xjzl.chatActionUpdated", message.id);
+  });
   Hooks.on("deleteChatMessage", message => Hooks.callAll("xjzl.chatActionUpdated", message.id));
 
   // 已保存的 core.ActiveEffectConfig 注销后不可解析，且会使注册时的 makeDefault 被忽略。

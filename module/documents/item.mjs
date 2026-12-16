@@ -1,7 +1,10 @@
 import { XJZL } from "../config.mjs";
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import { XJZLMacros } from "../utils/macros.mjs";
-import { createAutomaticDetailAccess } from "../utils/chat-detail-access.mjs";
+import {
+  createAutomaticDetailAccess,
+  shouldHideNameForPlayers
+} from "../utils/chat-detail-access.mjs";
 import { ActionTracker } from "../applications/action-tracker.mjs";
 import { AuraManager } from "../region/xjzl-aura-manager.mjs";
 import { xjzlSocket } from "../socket.mjs";
@@ -408,7 +411,16 @@ export class XJZLItem extends Item {
     // 4. 发送聊天卡片 (动态文案)
     // =====================================================
     const speaker = ChatMessage.getSpeaker({ actor: owner });
-    const detailAccess = createAutomaticDetailAccess(owner, speaker);
+    const detailAccess = createAutomaticDetailAccess(owner, speaker, {
+      maskedName: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenConsumableName"),
+      maskedFlavor: game.i18n.format(
+        owner.uuid === target.uuid
+          ? "XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.ConsumeSelf"
+          : "XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.ConsumeTarget",
+        { actor: owner.name, target: target.name }
+      ),
+      maskedIcon: "fa-flask"
+    });
     const templateData = {
       item: this,
       tags: tags,
@@ -485,7 +497,14 @@ export class XJZLItem extends Item {
 
     // 4. 发送聊天卡片
     const speaker = ChatMessage.getSpeaker({ actor: this.actor });
-    const detailAccess = createAutomaticDetailAccess(this.actor, speaker);
+    const detailAccess = createAutomaticDetailAccess(this.actor, speaker, {
+      maskedName: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenManualName"),
+      maskedFlavor: game.i18n.format("XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.ReadManual", {
+        actor: this.actor.name
+      }),
+      maskedResultText: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.MaskedManualResult"),
+      maskedIcon: "fa-book"
+    });
     const content = await renderTemplate(
       "systems/xjzl-system/templates/chat/item-card.hbs", {
       item: this,
@@ -2356,14 +2375,21 @@ export class XJZLItem extends Item {
 
       // 已通过资源与出招脚本检查，架招、攻击、治疗和增益共用此视觉入口。
       // 广播在管理器内隔离且不等待，不改变后续掷骰、卡片和伤害流程。
+      const fxSpeaker = ChatMessage.getSpeaker({ actor });
+      const fxDetailAccess = createAutomaticDetailAccess(actor, fxSpeaker);
+      const hideFxNameForPlayers = shouldHideNameForPlayers(fxDetailAccess);
       if (move.isUltimate) {
-        queueUltimateEffect(actor, move, xjzlSocket, { targets });
+        queueUltimateEffect(actor, move, xjzlSocket, {
+          targets,
+          hideNameForPlayers: hideFxNameForPlayers
+        });
       } else {
         queueActionEffect(actor, {
           kind: effectiveMode === "attack" ? "attack" : "cast",
           moveType: move.type,
           moveName: move.name,
-          targets
+          targets,
+          hideNameForPlayers: hideFxNameForPlayers
         }, xjzlSocket);
       }
 
@@ -2392,7 +2418,11 @@ export class XJZLItem extends Item {
         // 2. 准备模板数据 (架招比较简单，不需要计算伤害和检定)
         // 这里的 finalCost 是在上面第4步就已经算好的
         const speaker = ChatMessage.getSpeaker({ actor: actor });
-        const detailAccess = createAutomaticDetailAccess(actor, speaker);
+        const detailAccess = createAutomaticDetailAccess(actor, speaker, {
+          maskedName: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenMoveName"),
+          maskedFlavor: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.Stance"),
+          maskedIcon: "fa-shield-alt"
+        });
         const templateData = {
           actor: actor,
           item: this,
@@ -2797,7 +2827,19 @@ export class XJZLItem extends Item {
       // 如果脚本里写了 args.flags.autoApplied = true，这里就能读到
       const isAutoApplied = attackContext.flags.autoApplied || false;
       const speaker = ChatMessage.getSpeaker({ actor: actor });
-      const detailAccess = createAutomaticDetailAccess(actor, speaker);
+      const moveIconMap = {
+        feint: "fa-bolt",
+        qi: "fa-wind",
+        counter: "fa-reply"
+      };
+      const maskedIcon = effectiveMode === "heal"
+        ? "fa-heart-pulse"
+        : (moveIconMap[move.type] || "fa-fist-raised");
+      const detailAccess = createAutomaticDetailAccess(actor, speaker, {
+        maskedName: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenMoveName"),
+        ...(flavorText ? {} : { maskedFlavor: game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.MaskedFlavor.Move") }),
+        maskedIcon
+      });
 
       // 生成聊天卡片 (Chat Card)
       const templateData = {

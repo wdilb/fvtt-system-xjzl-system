@@ -52,8 +52,11 @@ export function registerUltimateFxSetting() {
  * @param {Actor} actor - 施术者，必须在当前画布上有 Token
  * @param {object} move - 本次出招副本；isUltimate 必须为 true
  * @param {object} socket - 已初始化的 socketlib 系统连接
+ * @param {object} [options]
+ * @param {Array<Token>} [options.targets=[]] - 本次目标 Token 列表
+ * @param {boolean} [options.hideNameForPlayers=false] - 是否向非 GM 玩家遮蔽绝招名
  */
-export function queueUltimateEffect(actor, move, socket, { targets = [] } = {}) {
+export function queueUltimateEffect(actor, move, socket, { targets = [], hideNameForPlayers = false } = {}) {
   try {
     if (!move?.isUltimate || actor?.type === "container" || !canvas?.ready || !socket?.executeForEveryone) return;
     const candidates = actor.isToken ? [actor.token?.object] : actor.getActiveTokens?.() || [];
@@ -76,6 +79,7 @@ export function queueUltimateEffect(actor, move, socket, { targets = [] } = {}) 
       targetTokenUuids,
       sceneId: canvas.scene.id,
       moveName: String(move.name || "").slice(0, 96),
+      ...(hideNameForPlayers ? { hideNameForPlayers: true } : {}),
       preset: ULTIMATE_PRESETS[Math.floor(Math.random() * ULTIMATE_PRESETS.length)].id,
       seed: Math.floor(Math.random() * 0x100000000),
       startedAt: game.time.serverTime
@@ -206,6 +210,7 @@ function isValidPayload(payload) {
   return payload && ["eventId", "actorUuid", "tokenUuid", "sceneId", "moveName"].every(key =>
     typeof payload[key] === "string" && payload[key].length > 0 && payload[key].length <= 256)
     && payload.moveName.length <= 96
+    && (payload.hideNameForPlayers === undefined || typeof payload.hideNameForPlayers === "boolean")
     && validTargets
     && Boolean(presetFor(payload.preset))
     && Number.isInteger(payload.seed) && payload.seed >= 0 && payload.seed < 0x100000000
@@ -249,6 +254,9 @@ async function drainQueue() {
       // 网络迟到只微调第一场的时间，排队的演出从头播放，避免连续绝招互相叠加。
       const offset = payload.queued ? 0 : Math.max(0, Math.min(700, game.time.serverTime - payload.startedAt));
       const reduced = canvas.photosensitiveMode === true || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const displayMoveName = payload.hideNameForPlayers && !game.user?.isGM
+        ? (game.i18n?.localize?.("XJZL.UI.Chat.ProtectedDetails.HiddenUltimateName") || "未知绝招")
+        : payload.moveName;
       if (isClientViewActive() && hasClientViewCapability("playUltimateEffect")) {
         const targetTokens = [];
         if (Array.isArray(payload.targetTokenUuids) && payload.targetTokenUuids.length > 0) {
@@ -270,7 +278,7 @@ async function drainQueue() {
             handled = (await invokeClientView("playUltimateEffect", {
               token,
               targetTokens,
-              moveName: payload.moveName,
+              moveName: displayMoveName,
               preset,
               seed: payload.seed,
               offset,
@@ -287,7 +295,7 @@ async function drainQueue() {
         }
       }
       const presentation = new UltimatePresentation({
-        token, moveName: payload.moveName, preset, seed: payload.seed,
+        token, moveName: displayMoveName, preset, seed: payload.seed,
         reduced,
         onClose: stopAllUltimateEffects,
         onFinish: () => {

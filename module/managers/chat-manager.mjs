@@ -18,8 +18,27 @@ import {
     registerContestOutcomeExecutor,
     xjzlSocket
 } from "../socket.mjs";
+import {
+    createFollowUpDetailAccess,
+    createFollowUpModifierAccess,
+    getDetailAccessPolicy,
+    resolveEffectiveDetailAccess,
+    shouldHideNameForPlayers
+} from "../utils/chat-detail-access.mjs";
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 const { XJZLMacros, buildCreatureSaveOutcome, buildCreatureContestOutcome, buildCreatureEffectConfigs } = MacrosModule;
+
+const SAFE_ICON_RE = /^fa-[a-z0-9-]+$/;
+
+function getHiddenNameFallback(flags) {
+    if (flags?.isCreatureAttack) {
+        return game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName");
+    }
+    if (flags?.moveId || flags?.moveType) {
+        return game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenMoveName");
+    }
+    return game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenItemName");
+}
 
 /** 私密投骰可能只显示消息外壳，原卡与关联卡均须检查正文可见性。 */
 function canReadCard(message) {
@@ -100,8 +119,8 @@ export class ChatCardManager {
 
         if (!content) return;
 
-        // 1. 根据当前用户权限配置受保护详情；GM 解锁按钮也在此处注入。
-        ChatCardManager._configureProtectedDetails(message, content);
+        // 1. 根据当前用户权限配置受保护详情、名称及加值遮蔽；GM 解锁按钮也在此处注入。
+        ChatCardManager._configureProtectedDetails(message, html, content);
         ChatCardManager._configureContestRecoveryAction(message, content);
 
         // 2. 绑定功能按钮点击事件 (应用伤害、虚招对抗等)
@@ -201,7 +220,10 @@ export class ChatCardManager {
             if (!target || (!userOwns(target) && !canReview)) return null;
             sourceName = nameOf(await resolveActor(flags.attackerUuid));
             targetNames = [(flags.targetTokenUuid && fromUuidSync(flags.targetTokenUuid)?.name) || nameOf(target)].filter(Boolean);
-            title = flags.label || "豁免请求";
+            const effectiveAccess = resolveEffectiveDetailAccess(message);
+            title = (!game.user.isGM && shouldHideNameForPlayers(effectiveAccess))
+                ? (effectiveAccess?.maskedName || game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName"))
+                : (flags.label || "豁免请求");
             if (flags.resolution?.status === "completed") {
                 status = "completed";
                 progress = { completed: 1, total: 1 };
@@ -271,7 +293,10 @@ export class ChatCardManager {
             };
             sourceName = nameOf(attacker);
             targetNames = [(flags.targetTokenUuid && fromUuidSync(flags.targetTokenUuid)?.name) || nameOf(defender)].filter(Boolean);
-            title = flags.config?.label || "属性对抗";
+            const effectiveAccess = resolveEffectiveDetailAccess(message);
+            title = (!game.user.isGM && shouldHideNameForPlayers(effectiveAccess))
+                ? (effectiveAccess?.maskedName || game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName"))
+                : (flags.config?.label || "属性对抗");
             const completed = Number(Boolean(state.attRoll)) + Number(Boolean(state.defRoll));
             progress = { completed, total: 2 };
             status = state.isCompleted ? "completed" : (completed ? "inProgress" : "pending");
@@ -391,69 +416,172 @@ export class ChatCardManager {
     }
 
     /**
-     * 配置自动聊天卡片的详情访问状态。
+     * 配置自动聊天卡片的详情、名称与加值访问状态。
      * @param {ChatMessage} message 当前消息；锁定状态以消息 flag 为准。
-     * @param {HTMLElement} content 当前卡片根元素，仅修改本次渲染生成的 DOM。
+     * @param {HTMLElement} htmlOrContent 消息根元素或卡片根元素。
+     * @param {HTMLElement|null} [contentArg=null] 当第 2 参数传入消息根元素时，指定卡片根元素。
      */
-    static _configureProtectedDetails(message, content) {
-        const flags = message.flags["xjzl-system"] || {};
-        const access = flags.detailAccess;
-        if (!access || !["locked", "unlocked"].includes(access.state)) return;
+    static _configureProtectedDetails(message, htmlOrContent, contentArg = null) {
+        const content = contentArg ?? htmlOrContent;
+        const html = contentArg ? htmlOrContent : htmlOrContent?.closest?.(".chat-message, .message") ?? null;
+        if (!content) return;
+
+        const flags = message.flags?.["xjzl-system"] || {};
+        const access = resolveEffectiveDetailAccess(message);
+        const policy = getDetailAccessPolicy(access);
+        if (!policy) return;
 
         const detailsBlocks = content.querySelectorAll("details.xjzl-protected-details");
-        if (detailsBlocks.length === 0) return;
+        const isUnlocked = policy.isUnlocked;
+        const canView = Boolean(game.user?.isGM) || isUnlocked;
 
-        const isUnlocked = access.state === "unlocked";
-        const canView = game.user.isGM || isUnlocked;
+        if (policy.hideDetails) {
+            detailsBlocks.forEach(details => {
+                const summary = details.querySelector(":scope > summary");
+                const icon = summary?.querySelector("[data-protected-details-icon]");
+                const label = summary?.querySelector("[data-protected-details-label]");
 
-        detailsBlocks.forEach(details => {
-            const summary = details.querySelector(":scope > summary");
-            const icon = summary?.querySelector("[data-protected-details-icon]");
-            const label = summary?.querySelector("[data-protected-details-label]");
+                details.classList.toggle("is-locked", !canView);
+                if (!canView) {
+                    details.open = false;
+                    summary?.setAttribute("aria-disabled", "true");
+                    if (summary) summary.title = game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.LockedHint");
+                    if (label) label.textContent = game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Locked");
+                    icon?.classList.replace("fa-book-open", "fa-lock");
 
-            details.classList.toggle("is-locked", !canView);
-            if (!canView) {
-                details.open = false;
-                summary?.setAttribute("aria-disabled", "true");
-                if (summary) summary.title = game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.LockedHint");
-                if (label) label.textContent = game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Locked");
-                icon?.classList.replace("fa-book-open", "fa-lock");
+                    // 对无权查看的玩家移除正文节点，避免通过查看页面结构泄露规则描述。
+                    Array.from(details.children).forEach(child => {
+                        if (child !== summary) child.remove();
+                    });
 
-                // details/summary 是浏览器原生交互，必须阻止默认行为才能真正保持折叠。
-                summary?.addEventListener("click", event => {
-                    event.preventDefault();
-                    event.stopImmediatePropagation();
+                    // details/summary 是浏览器原生交互，必须阻止默认行为才能真正保持折叠。
+                    summary?.addEventListener("click", event => {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                    });
+                    return;
+                }
+
+                summary?.removeAttribute("aria-disabled");
+                if (summary) summary.title = "";
+                if (label) {
+                    label.textContent = game.i18n.localize(
+                        game.user?.isGM && !isUnlocked
+                            ? "XJZL.UI.Chat.ProtectedDetails.GMOnly"
+                            : "XJZL.UI.Chat.ProtectedDetails.Show"
+                    );
+                }
+                icon?.classList.replace("fa-lock", "fa-book-open");
+
+                // 架招原本默认展开；锁定只改变玩家权限，不改变 GM 的既有查看体验。
+                if (flags.moveType === "stance") details.open = true;
+            });
+        }
+
+        if (policy.hideName && !canView) {
+            const safeIcon = SAFE_ICON_RE.test(access?.maskedIcon || "") ? access.maskedIcon : "fa-eye-slash";
+            content.querySelectorAll("img[data-protected-card-img]").forEach(img => {
+                const iconEl = document.createElement("span");
+                iconEl.className = "xjzl-masked-card-icon";
+                iconEl.setAttribute("aria-hidden", "true");
+                const innerIcon = document.createElement("i");
+                innerIcon.className = `fas ${safeIcon}`;
+                iconEl.append(innerIcon);
+                img.replaceWith(iconEl);
+            });
+
+            const maskedName = access?.maskedName || getHiddenNameFallback(flags);
+            content.querySelectorAll("[data-protected-card-name]").forEach(el => {
+                el.textContent = maskedName;
+                el.removeAttribute("title");
+            });
+
+            if (access?.maskedMoveType) {
+                content.querySelectorAll("[data-protected-move-type]").forEach(el => {
+                    el.textContent = access.maskedMoveType;
                 });
-                return;
             }
 
-            summary?.removeAttribute("aria-disabled");
-            if (summary) summary.title = "";
-            if (label) {
-                label.textContent = game.i18n.localize(
-                    game.user.isGM && !isUnlocked
-                        ? "XJZL.UI.Chat.ProtectedDetails.GMOnly"
-                        : "XJZL.UI.Chat.ProtectedDetails.Show"
-                );
+            content.querySelectorAll("[data-protected-wuxue-sep], [data-protected-wuxue-name]").forEach(el => {
+                el.remove();
+            });
+
+            if (access?.maskedResultText) {
+                content.querySelectorAll("[data-protected-item-result]").forEach(el => {
+                    el.textContent = access.maskedResultText;
+                });
             }
-            icon?.classList.replace("fa-lock", "fa-book-open");
 
-            // 架招原本默认展开；锁定只改变玩家权限，不改变 GM 的既有查看体验。
-            if (flags.moveType === "stance") details.open = true;
-        });
+            if (access?.maskedFlavor != null) {
+                const flavorEl = html?.querySelector?.(".message-header .flavor-text");
+                if (flavorEl) flavorEl.textContent = access.maskedFlavor;
+            }
+        }
 
-        if (!game.user.isGM || isUnlocked || content.querySelector(".xjzl-detail-unlock-controls")) return;
+        if (policy.hideModifiers && !canView) {
+            // 仅移除包含加值的公式与修正明细，保留原始骰点与骰面详情供玩家核对。
+            content.querySelectorAll(".card-roll .roll-header .formula").forEach(el => {
+                el.remove();
+            });
+
+            content.querySelectorAll("details.move-card-modifiers, .move-card-target-modifiers").forEach(el => {
+                el.remove();
+            });
+            content.querySelectorAll("[data-protected-stat-breakdown]").forEach(el => {
+                el.removeAttribute("title");
+            });
+            content.querySelectorAll("[data-protected-roll-breakdown]").forEach(el => {
+                el.remove();
+            });
+        }
+
+        const hasHiddenContent = (policy.hideDetails && detailsBlocks.length > 0)
+            || policy.hideName
+            || policy.hideModifiers;
+        if (!game.user?.isGM || isUnlocked || policy.followUp || !hasHiddenContent
+            || content.querySelector(".xjzl-detail-unlock-controls")) {
+            return;
+        }
+
+        const hiddenScopes = [];
+        if (policy.hideDetails && detailsBlocks.length > 0) {
+            hiddenScopes.push(game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Scope.Details"));
+        }
+        if (policy.hideName) {
+            hiddenScopes.push(game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Scope.Name"));
+        }
+        if (policy.hideModifiers) {
+            hiddenScopes.push(game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Scope.Modifiers"));
+        }
 
         const controls = document.createElement("div");
         controls.className = "xjzl-detail-unlock-controls";
+
+        if (hiddenScopes.length > 0) {
+            const scopeHint = document.createElement("div");
+            scopeHint.className = "xjzl-protected-scope-hint";
+            scopeHint.textContent = game.i18n.format("XJZL.UI.Chat.ProtectedDetails.ScopeHint", {
+                scope: hiddenScopes.join(" / ")
+            });
+            controls.append(scopeHint);
+        }
 
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.action = "unlockDetails";
         button.className = "xjzl-detail-unlock";
-        button.innerHTML = `<i class="fas fa-lock-open"></i> ${game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.Unlock")}`;
+        const unlockLabelKey = (policy.hideName || policy.hideModifiers)
+            ? "XJZL.UI.Chat.ProtectedDetails.UnlockAll"
+            : "XJZL.UI.Chat.ProtectedDetails.Unlock";
+        button.innerHTML = `<i class="fas fa-lock-open"></i> ${game.i18n.localize(unlockLabelKey)}`;
         controls.append(button);
-        detailsBlocks[detailsBlocks.length - 1].insertAdjacentElement("afterend", controls);
+
+        if (detailsBlocks.length > 0) {
+            detailsBlocks[detailsBlocks.length - 1].insertAdjacentElement("afterend", controls);
+        } else {
+            const wrapper = content.querySelector(".card-content-wrapper") || content;
+            wrapper.prepend(controls);
+        }
     }
 
     /** GM 可对未领取的对抗补领结算，或核对已中断的结算。 */
@@ -859,7 +987,8 @@ export class ChatCardManager {
     }
 
     /**
-     * 将单条自动卡片的详情永久解锁给所有可见用户。
+     * 将单条自动卡片的受保护信息永久解锁给所有可见用户。
+     * 派生子卡以主卡的解锁状态为准，并尽力同步持久化已存在子卡，防止主卡被删后重载恢复锁定。
      * @param {ChatMessage} message 需要解锁的聊天消息；调用者必须是 GM。
      */
     static async _onUnlockDetails(message) {
@@ -868,11 +997,46 @@ export class ChatCardManager {
             return;
         }
 
-        const access = message.flags["xjzl-system"]?.detailAccess;
+        const access = message.flags?.["xjzl-system"]?.detailAccess;
         if (access?.state !== "locked") return;
 
         await message.update({ "flags.xjzl-system.detailAccess.state": "unlocked" });
+
+        const linkedMessages = Array.from(game.messages ?? []).filter(entry => {
+            if (!entry || entry.id === message.id) return false;
+            const entryFlags = entry.flags?.["xjzl-system"];
+            return entryFlags?.originMessageId === message.id
+                && entryFlags?.detailAccess?.followUp
+                && entryFlags?.detailAccess?.state === "locked";
+        });
+        if (linkedMessages.length > 0) {
+            const results = await Promise.allSettled(
+                linkedMessages.map(entry => entry.update({ "flags.xjzl-system.detailAccess.state": "unlocked" }))
+            );
+            for (const result of results) {
+                if (result.status === "rejected") {
+                    console.warn("XJZL | 同步关联子卡解锁状态失败。", result.reason);
+                }
+            }
+        }
+
         ui.notifications.info(game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.UnlockedNotice"));
+    }
+
+    /**
+     * 主卡解锁后在本地重绘关联的派生子卡，并通知 HUD 刷新标题摘要。
+     * @param {ChatMessage} message 已更新的聊天消息。
+     * @param {object} changed 本次变更数据。
+     */
+    static onUpdateChatMessage(message, changed) {
+        if (foundry.utils?.getProperty?.(changed, "flags.xjzl-system.detailAccess.state") !== "unlocked") return;
+        for (const entry of game.messages ?? []) {
+            if (!entry || entry.id === message.id) continue;
+            const entryFlags = entry.flags?.["xjzl-system"];
+            if (entryFlags?.originMessageId !== message.id || !entryFlags?.detailAccess?.followUp) continue;
+            globalThis.ui?.chat?.updateMessage?.(entry);
+            Hooks.callAll("xjzl.chatActionUpdated", entry.id);
+        }
     }
 
     /* -------------------------------------------- */
@@ -1546,6 +1710,7 @@ export class ChatCardManager {
                         templateData
                     );
 
+                    const followUpAccess = createFollowUpModifierAccess(flags.detailAccess);
                     const created = await ChatMessage.create({
                         author: game.user.id,
                         speaker: ChatMessage.getSpeaker({ actor: targetActor }),
@@ -1558,6 +1723,7 @@ export class ChatCardManager {
                                 originMessageId: message.id,
                                 targetKanpoLevel: targetKanpoLevel,
                                 feintRequestId: requestId,
+                                ...(followUpAccess ? { detailAccess: followUpAccess } : {}),
                                 // 双虚招标记: 供结果回写时按轮次存储与防重 (单轮不传，保持旧行为)
                                 ...(isDoubleFeint ? { contestIndex: contestIdx, doubleFeint: true } : {})
                             }
@@ -1952,6 +2118,17 @@ export class ChatCardManager {
 
         const check = ability.check;
         if (!check?.enabled || (check.requireHit !== true && check.afterDamage !== true)) return;
+
+        const originAccess = message?.flags?.["xjzl-system"]?.detailAccess;
+        const followUpNameAccess = createFollowUpDetailAccess(originAccess, {
+            inheritName: true,
+            inheritModifiers: true,
+            maskedName: originAccess?.maskedName || game.i18n.localize("XJZL.UI.Chat.ProtectedDetails.HiddenCreatureAttackName")
+        });
+        const followUpLink = followUpNameAccess && message?.id
+            ? { originMessageId: message.id, detailAccess: followUpNameAccess }
+            : {};
+
         // 人物伤害结果已有实际资源损失字段；creature 分支只有理论体力损失，
         // 无法在不扩展公共返回结构的前提下准确判断，交给说明/手动处理。
         if (check.afterDamage === true) {
@@ -1961,8 +2138,16 @@ export class ChatCardManager {
                 await ChatMessage.create({
                     author: game.user.id,
                     speaker: ChatMessage.getSpeaker({ actor: attacker || targetActor }),
-                    content: `<div class="xjzl-chat-card" style="padding:4px 8px;border-left:3px solid #8b6f00;background:rgba(139,111,0,0.06);"><b style="color:#8b6f00;">${game.i18n.localize("XJZL.Creature.Check.AfterDamageCreatureManualTitle")}</b><div>${abilityName}：${targetName}为野兽目标，${game.i18n.localize("XJZL.Creature.Check.AfterDamageCreatureManual")}</div></div>`,
-                    style: CONST.CHAT_MESSAGE_STYLES.OTHER
+                    content: `<div class="xjzl-chat-card" style="padding:4px 8px;border-left:3px solid #8b6f00;background:rgba(139,111,0,0.06);"><b style="color:#8b6f00;">${game.i18n.localize("XJZL.Creature.Check.AfterDamageCreatureManualTitle")}</b><div><span data-protected-card-name>${abilityName}</span>：${targetName}为野兽目标，${game.i18n.localize("XJZL.Creature.Check.AfterDamageCreatureManual")}</div></div>`,
+                    style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+                    ...(followUpNameAccess ? {
+                        flags: {
+                            "xjzl-system": {
+                                ...(message?.id ? { originMessageId: message.id } : {}),
+                                detailAccess: followUpNameAccess
+                            }
+                        }
+                    } : {})
                 });
                 return;
             }
@@ -1983,6 +2168,7 @@ export class ChatCardManager {
                 attBonus: panel.attBonus,
                 defBonus: panel.defBonus,
                 label,
+                ...followUpLink,
                 outcome: {
                     win: buildCreatureContestOutcome(panel.win),
                     lose: buildCreatureContestOutcome(panel.lose)
@@ -2003,6 +2189,7 @@ export class ChatCardManager {
             level: panel.level,
             bonus: panel.bonus,
             label,
+            ...followUpLink,
             onSuccess: success.effects,
             damageOnSuccess: success.damage,
             successText: success.text,
