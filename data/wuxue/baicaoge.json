@@ -481,13 +481,13 @@
                                 "label": "春雨加值",
                                 "trigger": "calc",
                                 "active": true,
-                                "script": "args.output.damage += %VAL%;\nargs.output.bonusDesc.push(`春雨 +%VAL%`);"
+                                "script": "// 仅招式（含趁虚而入）触发；排除普通攻击、架招及非攻击气招\nif (args.move?.type === \"basic\" && args.move?.id !== \"opportunity-attack\") return;\nif (args.move?.type === \"stance\") return;\nif (args.move?.type === \"qi\" && args.move?.actionType !== \"attack\") return;\nargs.output.damage += %VAL%;\nargs.output.bonusDesc.push(`春雨 +%VAL%`);"
                             },
                             {
                                 "label": "春雨消耗",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "await game.xjzl.api.effects.removeEffect(actor, \"chunyu\", 1);"
+                                "script": "// 中止出招、治疗/增益/架招及普通攻击（趁虚而入除外）不消耗春雨\nif (args.flags?.abort) return;\nif ([\"heal\", \"buff\"].includes(args.actionType)) return;\nif (args.move?.type === \"basic\" && args.move?.id !== \"opportunity-attack\") return;\nawait game.xjzl.api.effects.removeEffect(actor, \"chunyu\", 1);"
                             }
                         ]
                     }
