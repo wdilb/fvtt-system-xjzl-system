@@ -1057,7 +1057,7 @@
             "sect": "jianghushili",
             "description": "<p>西汉时期，第一任魔道圣君——颢渊收集天下奇典，创无上心法《天魔策》。但不久后魔门分裂，使《天魔策》一分为六。几经战乱、武林争霸，不断失散遗落。据传闻，此功练至大成之时，可由魔入道，武碎虚空。</p>",
             "requirement": "悟性25",
-            "automationNote": "属性对抗无法自动处理。请手动进行定力对抗，若对手失败，请手动为其添加内功自带的【混沌】特效。",
+            "automationNote": "出招选中目标时自动发起定力对抗（小成+3、圆满+5），对抗失败的目标自动解除架招并陷入【混沌】（失去闪避，直至被你命中）；若选中友方或无定力目标请手动核对。",
             "config": {
                 "stage1": {
                     "stats": {
@@ -1070,7 +1070,20 @@
                     },
                     "description": "<p>领悟运功特效：当你出招选中目标后，与敌人进行[定力]对抗，如对方失败，他的精神陷入混沌，主动解除架招，失去闪避，直到你命中他。</p>",
                     "xpCostRatio": 1,
-                    "scripts": []
+                    "scripts": [
+                        {
+                            "label": "天魔策-定力对抗",
+                            "trigger": "check",
+                            "script": "if (args.actionType !== 'attack') return;\nif (args.move?.type === 'basic' && args.move?.id !== 'opportunity-attack') return;\nif (!args.target || args.target.uuid === actor.uuid) return;\nconst res = await Macros.runContest({\n  attacker: actor,\n  defender: args.target,\n  type: 'dingli',\n  attBonus: 0,\n  trigger,\n  source: thisItem,\n  label: '天魔策 - 定力对抗',\n  winText: '目标精神陷入混沌，主动解除架招并失去闪避，直到被你命中。',\n  loseText: '目标守住心神。'\n});\nif (res.status !== 'completed' || res.winner !== 'attacker') return;\nargs.flags.ignoreDodge = true;\nif (args.target.system?.martial?.stanceActive) {\n  await args.target.stopStance();\n}\nconst template = thisItem?.effects?.getName?.('混沌');\nif (template) {\n  const effectData = typeof template.toObject === 'function' ? template.toObject() : foundry.utils.deepClone(template);\n  delete effectData._id;\n  effectData.origin = thisItem.uuid;\n  effectData.flags ??= {};\n  effectData.flags['xjzl-system'] ??= {};\n  effectData.flags['xjzl-system'].slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\n  effectData.flags['xjzl-system'].sourceActorUuid = actor.uuid;\n  await game.xjzl.api.effects.addEffect(args.target, effectData);\n}",
+                            "active": true
+                        },
+                        {
+                            "label": "天魔策-命中解除混沌",
+                            "trigger": "hit",
+                            "script": "if (args.actionType !== 'attack' || !args.isHit || !args.target) return;\nconst slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\nconst hasHundun = args.target.effects?.some?.(e => (e.getFlag?.('xjzl-system', 'slug') ?? e.flags?.['xjzl-system']?.slug) === slug);\nif (hasHundun) {\n  await game.xjzl.api.effects.removeEffect(args.target, slug);\n}",
+                            "active": true
+                        }
+                    ]
                 },
                 "stage2": {
                     "stats": {
@@ -1083,7 +1096,20 @@
                     },
                     "description": "<p>小成运功特效：当你出招选中目标后，与敌人进行[定力]对抗，如对方失败，他的精神陷入混沌，主动解除架招，失去闪避，直到你命中他。<br>·你的这次[定力]对抗检定结果+3。</p>",
                     "xpCostRatio": 1,
-                    "scripts": []
+                    "scripts": [
+                        {
+                            "label": "天魔策-定力对抗",
+                            "trigger": "check",
+                            "script": "if (args.actionType !== 'attack') return;\nif (args.move?.type === 'basic' && args.move?.id !== 'opportunity-attack') return;\nif (!args.target || args.target.uuid === actor.uuid) return;\nconst res = await Macros.runContest({\n  attacker: actor,\n  defender: args.target,\n  type: 'dingli',\n  attBonus: 3,\n  trigger,\n  source: thisItem,\n  label: '天魔策 - 定力对抗',\n  winText: '目标精神陷入混沌，主动解除架招并失去闪避，直到被你命中。',\n  loseText: '目标守住心神。'\n});\nif (res.status !== 'completed' || res.winner !== 'attacker') return;\nargs.flags.ignoreDodge = true;\nif (args.target.system?.martial?.stanceActive) {\n  await args.target.stopStance();\n}\nconst template = thisItem?.effects?.getName?.('混沌');\nif (template) {\n  const effectData = typeof template.toObject === 'function' ? template.toObject() : foundry.utils.deepClone(template);\n  delete effectData._id;\n  effectData.origin = thisItem.uuid;\n  effectData.flags ??= {};\n  effectData.flags['xjzl-system'] ??= {};\n  effectData.flags['xjzl-system'].slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\n  effectData.flags['xjzl-system'].sourceActorUuid = actor.uuid;\n  await game.xjzl.api.effects.addEffect(args.target, effectData);\n}",
+                            "active": true
+                        },
+                        {
+                            "label": "天魔策-命中解除混沌",
+                            "trigger": "hit",
+                            "script": "if (args.actionType !== 'attack' || !args.isHit || !args.target) return;\nconst slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\nconst hasHundun = args.target.effects?.some?.(e => (e.getFlag?.('xjzl-system', 'slug') ?? e.flags?.['xjzl-system']?.slug) === slug);\nif (hasHundun) {\n  await game.xjzl.api.effects.removeEffect(args.target, slug);\n}",
+                            "active": true
+                        }
+                    ]
                 },
                 "stage3": {
                     "stats": {
@@ -1096,7 +1122,20 @@
                     },
                     "description": "<p>圆满运功特效：当你出招选中目标后，与敌人进行[定力]对抗，如对方失败，他的精神陷入混沌，主动解除架招，失去闪避，直到你命中他。<br>·你的这次[定力]对抗检定结果+5。</p>",
                     "xpCostRatio": 1,
-                    "scripts": []
+                    "scripts": [
+                        {
+                            "label": "天魔策-定力对抗",
+                            "trigger": "check",
+                            "script": "if (args.actionType !== 'attack') return;\nif (args.move?.type === 'basic' && args.move?.id !== 'opportunity-attack') return;\nif (!args.target || args.target.uuid === actor.uuid) return;\nconst res = await Macros.runContest({\n  attacker: actor,\n  defender: args.target,\n  type: 'dingli',\n  attBonus: 5,\n  trigger,\n  source: thisItem,\n  label: '天魔策 - 定力对抗',\n  winText: '目标精神陷入混沌，主动解除架招并失去闪避，直到被你命中。',\n  loseText: '目标守住心神。'\n});\nif (res.status !== 'completed' || res.winner !== 'attacker') return;\nargs.flags.ignoreDodge = true;\nif (args.target.system?.martial?.stanceActive) {\n  await args.target.stopStance();\n}\nconst template = thisItem?.effects?.getName?.('混沌');\nif (template) {\n  const effectData = typeof template.toObject === 'function' ? template.toObject() : foundry.utils.deepClone(template);\n  delete effectData._id;\n  effectData.origin = thisItem.uuid;\n  effectData.flags ??= {};\n  effectData.flags['xjzl-system'] ??= {};\n  effectData.flags['xjzl-system'].slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\n  effectData.flags['xjzl-system'].sourceActorUuid = actor.uuid;\n  await game.xjzl.api.effects.addEffect(args.target, effectData);\n}",
+                            "active": true
+                        },
+                        {
+                            "label": "天魔策-命中解除混沌",
+                            "trigger": "hit",
+                            "script": "if (args.actionType !== 'attack' || !args.isHit || !args.target) return;\nconst slug = `hundun_${actor.uuid.replaceAll('.', '_')}`;\nconst hasHundun = args.target.effects?.some?.(e => (e.getFlag?.('xjzl-system', 'slug') ?? e.flags?.['xjzl-system']?.slug) === slug);\nif (hasHundun) {\n  await game.xjzl.api.effects.removeEffect(args.target, slug);\n}",
+                            "active": true
+                        }
+                    ]
                 }
             },
             "masteryEffect": "<p>修满特效：[修满]永久：气血+80，内力+40，全属性+10。<br></p>",
@@ -1145,7 +1184,7 @@
             {
                 "name": "混沌",
                 "img": "systems/xjzl-system/assets/icons/neigong/江湖3.png",
-                "description": "无法开启架招，闪避归零。受伤后移除。",
+                "description": "精神陷入混沌，失去闪避，直到被施加者命中。",
                 "flags": {
                     "xjzl-system": {
                         "slug": "hundun",
@@ -1154,7 +1193,7 @@
                             {
                                 "label": "混沌-受击移除",
                                 "trigger": "damaged",
-                                "script": "await game.xjzl.api.effects.removeEffect(actor, thisEffect.slug);",
+                                "script": "if (!['move', 'basic', 'both'].includes(args.source)) return;\nconst srcUuid = thisEffect?.getFlag?.('xjzl-system', 'sourceActorUuid') ?? thisEffect?.flags?.['xjzl-system']?.sourceActorUuid;\nif (srcUuid && args.attacker?.uuid !== srcUuid) return;\nconst slug = thisEffect?.getFlag?.('xjzl-system', 'slug') ?? thisEffect?.flags?.['xjzl-system']?.slug;\nif (slug) {\n  await game.xjzl.api.effects.removeEffect(actor, slug);\n}",
                                 "active": true
                             }
                         ]
@@ -1162,11 +1201,6 @@
                 },
                 "system": {
                     "changes": [
-                        {
-                            "key": "flags.xjzl-system.blockStance",
-                            "value": "true",
-                            "type": "override"
-                        },
                         {
                             "key": "flags.xjzl-system.forceDodgeZero",
                             "value": "true",

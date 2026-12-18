@@ -74,7 +74,7 @@ globalThis.foundry = {
   },
   applications: {
     handlebars: {
-      renderTemplate: async (path, data) => `<div data-template="${path}" data-label="${data?.label ?? ""}"></div>`
+      renderTemplate: async (path, data) => `<div data-template="${path}" data-label="${data?.label ?? ""}" data-default-bonus="${data?.defaultBonus ?? 0}"></div>`
     },
     api: {}
   },
@@ -1441,5 +1441,170 @@ test("Macros.runContest 发送战报异常时不丢弃已算出的胜负并给�
     assert.ok(notices.some(n => n.includes("发送战报消息失败")));
   } finally {
     ChatMessage.create = origCreate;
+  }
+});
+
+test("《天魔策-总纲》真实合集数据：三阶段定力加值、过滤、破除架招与命中移除混沌全流程", async () => {
+  const neigongList = JSON.parse(readFileSync(resolve(root, "data/neigong/jianghushili4.json"), "utf8"));
+  const tianmo = neigongList.find(n => n.name === "《天魔策-总纲》");
+  assert.ok(tianmo, "data/neigong/jianghushili4.json 中应存在《天魔策-总纲》");
+
+  const hundunTemplate = tianmo.effects.find(e => e.name === "混沌");
+  assert.ok(hundunTemplate);
+  assert.equal(hundunTemplate.transfer, false);
+  assert.equal(hundunTemplate.showIcon, 2);
+  assert.ok(hundunTemplate.system.changes.some(c => c.key === "flags.xjzl-system.forceDodgeZero"));
+  assert.equal(hundunTemplate.system.changes.some(c => c.key === "flags.xjzl-system.blockStance"), false, "【混沌】不应禁用架招，原规则为解除架招");
+
+  const prevXjzl = game.xjzl;
+  const wrapEffect = data => Object.assign(new ActiveEffect(), {
+    ...structuredClone(data),
+    getFlag: (scope, key) => data.flags?.[scope]?.[key],
+    toObject: () => structuredClone(data)
+  });
+  game.xjzl = {
+    api: {
+      effects: {
+        addEffect: async (targetActor, data) => {
+          const slug = data.flags?.["xjzl-system"]?.slug ?? "hundun";
+          targetActor.effects = targetActor.effects.filter(e => e.getFlag("xjzl-system", "slug") !== slug);
+          const created = wrapEffect(data);
+          targetActor.effects.push(created);
+          return created;
+        },
+        removeEffect: async (targetActor, slug) => {
+          targetActor.effects = targetActor.effects.filter(e => e.getFlag("xjzl-system", "slug") !== slug);
+        }
+      }
+    }
+  };
+
+  try {
+    const buildAttackerWithStage = (stageKey, uuidSuffix) => {
+      const stageScripts = tianmo.system.config[stageKey].scripts;
+      assert.equal(stageScripts.length, 2, `${stageKey} 应包含 check 与 hit 两条脚本`);
+      let neigongItem;
+      const att = createHost({
+        uuid: `Actor.tmc${uuidSuffix}`,
+        name: `天魔策-${stageKey}`,
+        ownership: { pA: 3 },
+        dingliTotal: 40, // base = 4
+        scripts: stageScripts.map(s => ({
+          ...s,
+          source: null // 下方绑定为实体 Item
+        }))
+      });
+      neigongItem = Object.assign(new XJZLItem(), {
+        id: `item-tmc-${stageKey}`,
+        uuid: `Item.tmc${uuidSuffix}`,
+        name: tianmo.name,
+        type: "neigong",
+        actor: att,
+        effects: Object.assign([wrapEffect(hundunTemplate)], {
+          getName(name) { return this.find(e => e.name === name); }
+        })
+      });
+      registry.set(neigongItem.uuid, neigongItem);
+      att.collectScripts = t => stageScripts.filter(s => s.trigger === t).map(s => ({ ...s, source: neigongItem }));
+      return { att, neigongItem };
+    };
+
+    const makeDefender = (uuidSuffix, dingliTotal = 60) => {
+      let stopStanceCount = 0;
+      const def = createHost({
+        uuid: `Actor.tmcDef${uuidSuffix}`,
+        name: `守方${uuidSuffix}`,
+        ownership: { pB: 3 },
+        dingliTotal
+      });
+      def.system.martial = { stanceActive: true };
+      def.stopStance = async () => {
+        stopStanceCount += 1;
+        def.system.martial.stanceActive = false;
+      };
+      def.getStopStanceCount = () => stopStanceCount;
+      return def;
+    };
+
+    setClient(playerA, [playerA, playerB, gmUser], "gm1");
+    dialogWaitImpl = async config => ({
+      bonus: Number(config?.content?.match(/data-default-bonus="([^"]+)"/)?.[1] ?? 0),
+      level: 0
+    });
+    playerB.queryHandler = async payload => {
+      setClient(playerB, [playerA, playerB, gmUser], "gm1");
+      remoteDialogScripted.push({ action: "roll", values: { bonus: 0, level: 0 } });
+      try {
+        return await ScriptInteractionManager.handleInteractionQuery(payload, { user: playerA });
+      } finally {
+        setClient(playerA, [playerA, playerB, gmUser], "gm1");
+      }
+    };
+
+    // 1. 过滤语义：heal / buff / 普通普攻不触发对抗；趁虚而入触发对抗
+    const { att: att1 } = buildAttackerWithStage("stage1", "1");
+    const def1 = makeDefender("1", 20); // base = 2
+    dialogWaitCount = 0;
+    nextRollDie = 10; // stage1: 14 vs 12
+    await att1.runScripts(SCRIPT_TRIGGERS.CHECK, { target: def1, attacker: att1, actionType: "heal", move: { type: "qi" }, flags: { ignoreDodge: false } });
+    await att1.runScripts(SCRIPT_TRIGGERS.CHECK, { target: def1, attacker: att1, actionType: "attack", move: { id: "basic-attack", type: "basic" }, flags: { ignoreDodge: false } });
+    await att1.runScripts(SCRIPT_TRIGGERS.CHECK, { target: att1, attacker: att1, actionType: "attack", move: { id: "m1", type: "real" }, flags: { ignoreDodge: false } });
+    assert.equal(dialogWaitCount, 0, "heal、普通普攻与自指目标不应触发天魔策对抗");
+
+    const oppCtx = { target: def1, attacker: att1, actionType: "attack", move: { id: "opportunity-attack", type: "basic" }, flags: { ignoreDodge: false } };
+    await att1.runScripts(SCRIPT_TRIGGERS.CHECK, oppCtx);
+    assert.equal(dialogWaitCount, 1, "趁虚而入应触发天魔策对抗");
+    assert.equal(oppCtx.flags.ignoreDodge, true);
+    assert.equal(def1.getStopStanceCount(), 1);
+    assert.equal(def1.effects.length, 1);
+
+    // 2. 阶段加值对比（攻方定力4 vs 守方定力6，固定骰面10）：领悟(+0)败、小成(+3)胜、圆满(+5)胜
+    const defLose = makeDefender("Stage1Lose", 60);
+    const s1Ctx = { target: defLose, attacker: att1, actionType: "attack", move: { id: "m1", type: "real" }, flags: { ignoreDodge: false } };
+    await att1.runScripts(SCRIPT_TRIGGERS.CHECK, s1Ctx);
+    assert.equal(s1Ctx.flags.ignoreDodge, false, "领悟无加值 14 vs 16 应失败");
+    assert.equal(defLose.getStopStanceCount(), 0);
+    assert.equal(defLose.effects.length, 0);
+
+    const { att: att2 } = buildAttackerWithStage("stage2", "2");
+    const defWin2 = makeDefender("Stage2Win", 60);
+    const s2Ctx = { target: defWin2, attacker: att2, actionType: "attack", move: { id: "m1", type: "real" }, flags: { ignoreDodge: false } };
+    await att2.runScripts(SCRIPT_TRIGGERS.CHECK, s2Ctx);
+    assert.equal(s2Ctx.flags.ignoreDodge, true, "小成 +3 后 17 vs 16 应胜出");
+    assert.equal(defWin2.getStopStanceCount(), 1);
+    assert.equal(defWin2.effects.length, 1);
+    const expectedSlug2 = `hundun_${att2.uuid.replaceAll(".", "_")}`;
+    assert.equal(defWin2.effects[0].getFlag("xjzl-system", "slug"), expectedSlug2);
+
+    const { att: att3 } = buildAttackerWithStage("stage3", "3");
+    const defWin3 = makeDefender("Stage3Win", 60);
+    const s3Ctx = { target: defWin3, attacker: att3, actionType: "attack", move: { id: "m1", type: "real" }, flags: { ignoreDodge: false } };
+    await att3.runScripts(SCRIPT_TRIGGERS.CHECK, s3Ctx);
+    assert.equal(s3Ctx.flags.ignoreDodge, true, "圆满 +5 后 19 vs 16 应胜出");
+    assert.equal(defWin3.effects.length, 1);
+
+    // 3. hit 解除混沌：未命中保留，命中解除自身混沌，不影响其他施加者
+    await att2.runScripts(SCRIPT_TRIGGERS.HIT, { target: defWin2, attacker: att2, actionType: "attack", isHit: false, move: { id: "m1", type: "real" } });
+    assert.equal(defWin2.effects.length, 1, "未命中时应继续保留【混沌】");
+
+    await att3.runScripts(SCRIPT_TRIGGERS.HIT, { target: defWin2, attacker: att3, actionType: "attack", isHit: true, move: { id: "m1", type: "real" } });
+    assert.equal(defWin2.effects.length, 1, "第三者命中不应误删原施加者的【混沌】");
+
+    await att2.runScripts(SCRIPT_TRIGGERS.HIT, { target: defWin2, attacker: att2, actionType: "attack", isHit: true, move: { id: "m1", type: "real" } });
+    assert.equal(defWin2.effects.length, 0, "原施加者命中后应移除对应的【混沌】");
+
+    // 4. 【混沌】AE damaged 兜底移除：dot 与第三者不移除，原施加者 move 伤害时移除
+    const appliedAE = defWin3.effects[0];
+    defWin3.collectScripts = t => appliedAE.flags["xjzl-system"].scripts
+      .filter(s => s.trigger === t)
+      .map(s => ({ ...s, source: appliedAE }));
+    await defWin3.runScripts(SCRIPT_TRIGGERS.DAMAGED, { attacker: att3, source: "dot" });
+    assert.equal(defWin3.effects.length, 1, "持续伤害 dot 不应移除【混沌】");
+    await defWin3.runScripts(SCRIPT_TRIGGERS.DAMAGED, { attacker: att2, source: "move" });
+    assert.equal(defWin3.effects.length, 1, "他人攻击不应移除【混沌】");
+    await defWin3.runScripts(SCRIPT_TRIGGERS.DAMAGED, { attacker: att3, source: "move" });
+    assert.equal(defWin3.effects.length, 0, "原施加者造成受击时应兜底移除【混沌】");
+  } finally {
+    game.xjzl = prevXjzl;
   }
 });
