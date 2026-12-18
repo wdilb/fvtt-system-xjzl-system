@@ -9,6 +9,7 @@
 import { xjzlSocket } from "../socket.mjs";
 import { openScriptInteractionDialog } from "../applications/script-interaction-dialog.mjs";
 import { isCombatEventLive } from "../utils/combat-lifecycle.mjs";
+import { createAutomaticDetailAccess, getDetailAccessPolicy } from "../utils/chat-detail-access.mjs";
 import {
   SCRIPT_INTERACTION_QUERY_NAME,
   SCRIPT_INTERACTION_CLOSE_COMMAND,
@@ -97,13 +98,15 @@ function buildSourceInfo(source) {
  * @param {string} params.trigger - 当前脚本触发器
  * @param {string} params.label - 脚本标签，用于日志定位
  * @param {Document|null} params.source - 脚本来源（Item/AE 等，可为 null）
- * @param {Combat|null} [params.combat] - 生命周期触发器的事件 Combat 作用域
+ * @param {Actor|null} [params.requester=null] - 跨角色向受检目标控制者中继时的发起宿主（如攻击者）；
+ *   提供时路由按受检目标控制者（HOST_CONTROLLER）选择，接收端以真实发送者对 requester 的所有权鉴权
+ * @param {Combat|null} [params.combat=null] - 生命周期触发器的事件 Combat 作用域
  * @param {object} params.check - validateTestConfigContext 形状的面板数据
  * @returns {Promise<{requestId, status, action, values, reason}>}
  *   answered 且 action 为 "roll" 时 values 为 { bonus, level }。
  */
-export function promptControllerAttributeTestConfig({ actor, trigger, label, source, combat = null, check }) {
-  const decision = resolveInteractionDecision(trigger);
+export function promptControllerAttributeTestConfig({ actor, trigger, label, source, requester = null, combat = null, check }) {
+  let decision = resolveInteractionDecision(trigger);
   if (!decision) {
     throw new Error(`XJZL | 未知触发器不能发起检定配置问询 [${actor?.name}, ${trigger}, ${label}]`);
   }
@@ -114,12 +117,36 @@ export function promptControllerAttributeTestConfig({ actor, trigger, label, sou
       { actorName: actor?.name, trigger, label }
     );
   }
+  let requesterActorUuid = null;
+  if (requester !== null && requester !== undefined) {
+    if (typeof requester !== "object" || typeof requester.uuid !== "string" || !requester.uuid.trim()) {
+      console.warn(`XJZL | 检定配置跨角色发起者无效 [${actor?.name}, ${trigger}, ${label}]`);
+      return Promise.resolve(failedResult(null, SCRIPT_INTERACTION_STATUS.ERROR, "requester-invalid"));
+    }
+    requesterActorUuid = requester.uuid.trim();
+    // 跨角色中继明确指向受检目标的控制者，不受主动侧触发器默认 ACTIVE_OPERATOR 路由限制。
+    decision = INTERACTION_DECISION.HOST_CONTROLLER;
+  }
   const checkResult = validateTestConfigContext(check);
   if (!checkResult.ok) {
     console.warn(`XJZL | 检定配置数据无效 [${actor?.name}, ${trigger}, ${label}]: ${checkResult.reason}`);
     return Promise.resolve(failedResult(null, SCRIPT_INTERACTION_STATUS.ERROR, checkResult.reason));
   }
+  const suffix = requesterActorUuid && label && label !== checkResult.normalized.label ? `（${label}）` : "";
+  const baseTitle = requesterActorUuid
+    ? `${actor?.name ?? ""} · ${checkResult.normalized.label} 检定配置`
+    : undefined;
+  const title = requesterActorUuid ? `${baseTitle}${suffix}` : undefined;
+  // 敌对隐藏名称开启时，发给非 GM 玩家的跨角色窗口标题不泄露来源招式/内功名。
+  let maskedTitle = null;
+  if (requesterActorUuid && suffix) {
+    const access = createAutomaticDetailAccess(requester, ChatMessage.getSpeaker({ actor: requester }));
+    if (getDetailAccessPolicy(access)?.hideName) {
+      maskedTitle = baseTitle;
+    }
+  }
   const spec = buildTestConfigSpec(checkResult.normalized, {
+    ...(title ? { title } : {}),
     roll: game.i18n.localize("XJZL.ScriptInteraction.TestConfig.Roll"),
     bonus: game.i18n.localize("XJZL.ScriptInteraction.TestConfig.Bonus"),
     level: game.i18n.localize("XJZL.ScriptInteraction.TestConfig.Level")
@@ -131,6 +158,8 @@ export function promptControllerAttributeTestConfig({ actor, trigger, label, sou
     sourceInfo: buildSourceInfo(source),
     decision,
     combat,
+    requesterActorUuid,
+    maskedTitle,
     spec
   });
 }
@@ -152,7 +181,17 @@ function failedResult(requestId, status, reason) {
  * @returns {Promise<{requestId, status, action, values, reason}>}
  *   宿主/来源删除时以 XJZLScriptAbortError 拒绝，交由脚本运行器透传。
  */
-async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, combat = null }) {
+async function executeAsk({
+  actor,
+  trigger,
+  label,
+  sourceInfo,
+  decision,
+  spec,
+  combat = null,
+  requesterActorUuid = null,
+  maskedTitle = null
+}) {
   const specCheck = validateInteractionSpec(spec);
   if (!specCheck.ok) {
     console.warn(`XJZL | 脚本交互声明无效 [${actor?.name}, ${trigger}, ${label}]: ${specCheck.reason}`);
@@ -185,6 +224,10 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
   if (combat && !isCombatEventLive(combat)) {
     return failedResult(null, SCRIPT_INTERACTION_STATUS.CANCELLED, "combat-ended");
   }
+  const recipientUser = game.users?.get?.(target.userId) ?? null;
+  const effectiveSpec = maskedTitle && !recipientUser?.isGM
+    ? { ...specCheck.normalized, title: maskedTitle }
+    : specCheck.normalized;
   const payload = {
     version: SCRIPT_INTERACTION_PROTOCOL_VERSION,
     requestId,
@@ -195,9 +238,12 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
     trigger,
     source: sourceInfo,
     formType,
-    spec: specCheck.normalized,
+    spec: effectiveSpec,
     expiresAt
   };
+  if (formType === "attributeTestConfig" && requesterActorUuid) {
+    payload.requesterActorUuid = requesterActorUuid;
+  }
   // 确属事件作用域（生命周期触发器且上下文带 Combat）时才携带战斗标识。
   if (combatId) payload.combatUuid = combat.uuid;
 
@@ -207,6 +253,7 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
     const record = {
       requestId,
       actorUuid: actor.uuid,
+      requesterActorUuid: requesterActorUuid ?? null,
       recipientUserId: target.userId,
       remote: !target.local,
       hostController: decision === INTERACTION_DECISION.HOST_CONTROLLER,
@@ -310,7 +357,7 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
           status: validated.status,
           action: null,
           values: null,
-          reason: validated.reason ?? null
+          reason: typeof answer?.reason === "string" ? answer.reason : (validated.reason ?? null)
         });
         return;
       }
@@ -322,9 +369,20 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
       if (!host) {
         abort(new XJZLScriptAbortError(
           `XJZL | 脚本交互宿主已删除，中止余下业务 [${actor.name}, ${trigger}, ${label}, ${requestId}]`,
-          { requestId, actorUuid: record.actorUuid, reason: "host-deleted" }
+          { requestId, actorUuid: record.requesterActorUuid ?? record.actorUuid, reason: "host-deleted" }
         ));
         return;
+      }
+      if (record.requesterActorUuid) {
+        const requesterDoc = await fromUuid(record.requesterActorUuid);
+        if (finished) return;
+        if (!requesterDoc) {
+          abort(new XJZLScriptAbortError(
+            `XJZL | 脚本交互发起者已删除，中止余下业务 [${actor.name}, ${trigger}, ${label}, ${requestId}]`,
+            { requestId, actorUuid: record.requesterActorUuid, reason: "requester-deleted" }
+          ));
+          return;
+        }
       }
       if (record.sourceUuid) {
         const sourceDoc = await fromUuid(record.sourceUuid);
@@ -332,7 +390,7 @@ async function executeAsk({ actor, trigger, label, sourceInfo, decision, spec, c
         if (!sourceDoc) {
           abort(new XJZLScriptAbortError(
             `XJZL | 脚本交互来源已删除，中止余下业务 [${actor.name}, ${trigger}, ${label}, ${requestId}]`,
-            { requestId, actorUuid: record.actorUuid, reason: "source-deleted" }
+            { requestId, actorUuid: record.requesterActorUuid ?? record.actorUuid, reason: "source-deleted" }
           ));
           return;
         }
@@ -436,7 +494,24 @@ async function handleInteractionQuery(payload, context) {
   }
   const actor = await fromUuid(payload.actorUuid);
   if (!actor) return failedResult(requestId, SCRIPT_INTERACTION_STATUS.UNAVAILABLE, "host-missing");
-  if (!sender.isGM && !isEffectiveOwner(getInteractionOwnership(actor), sender)) {
+  if (payload.requesterActorUuid !== undefined) {
+    if (payload.formType !== "attributeTestConfig") {
+      return failedResult(requestId, SCRIPT_INTERACTION_STATUS.ERROR, "requester-not-allowed");
+    }
+    if (typeof payload.requesterActorUuid !== "string" || !payload.requesterActorUuid.trim()) {
+      return failedResult(requestId, SCRIPT_INTERACTION_STATUS.ERROR, "requester-invalid");
+    }
+    const requesterActor = await fromUuid(payload.requesterActorUuid.trim());
+    if (!requesterActor) {
+      return failedResult(requestId, SCRIPT_INTERACTION_STATUS.UNAVAILABLE, "requester-missing");
+    }
+    if (!sender.isGM && !isEffectiveOwner(getInteractionOwnership(requesterActor), sender)) {
+      return failedResult(requestId, SCRIPT_INTERACTION_STATUS.UNAVAILABLE, "sender-forbidden");
+    }
+    if (!game.user.isGM && !isEffectiveOwner(getInteractionOwnership(actor), game.user)) {
+      return failedResult(requestId, SCRIPT_INTERACTION_STATUS.UNAVAILABLE, "recipient-forbidden");
+    }
+  } else if (!sender.isGM && !isEffectiveOwner(getInteractionOwnership(actor), sender)) {
     return failedResult(requestId, SCRIPT_INTERACTION_STATUS.UNAVAILABLE, "sender-forbidden");
   }
 
@@ -601,8 +676,11 @@ function cancelByCombatId(combatId) {
 function abortOutboundByHostUuid(actorUuid, reason) {
   if (!actorUuid) return;
   for (const record of [...outboundAsks.values()]) {
-    if (record.actorUuid !== actorUuid) continue;
-    record.abort?.(buildHostAbortError(record, reason));
+    if (record.actorUuid === actorUuid) {
+      record.abort?.(buildHostAbortError(record, reason));
+    } else if (record.requesterActorUuid === actorUuid) {
+      record.abort?.(buildRequesterAbortError(record, "requester-deleted"));
+    }
   }
   // 接收端不依赖原端的关闭通知：宿主删除时直接关闭本地窗口。
   closeInboundByHost(actorUuid);
@@ -611,8 +689,11 @@ function abortOutboundByHostUuid(actorUuid, reason) {
 /** 按文档 UUID 前缀中止匹配的原端等待（非链接 Token 场景），并同步关闭接收窗口。 */
 function abortOutboundByHostPrefix(prefix, reason) {
   for (const record of [...outboundAsks.values()]) {
-    if (!record.actorUuid?.startsWith(prefix)) continue;
-    record.abort?.(buildHostAbortError(record, reason));
+    if (record.actorUuid?.startsWith(prefix)) {
+      record.abort?.(buildHostAbortError(record, reason));
+    } else if (record.requesterActorUuid?.startsWith(prefix)) {
+      record.abort?.(buildRequesterAbortError(record, "requester-token-deleted"));
+    }
   }
   closeInboundByHostPrefix(prefix);
 }
@@ -624,7 +705,7 @@ function abortOutboundBySourceUuid(sourceUuid, reason) {
     if (record.sourceUuid !== sourceUuid) continue;
     record.abort?.(new XJZLScriptAbortError(
       `XJZL | 脚本交互来源已删除，中止余下业务 [${record.requestId}]`,
-      { requestId: record.requestId, actorUuid: record.actorUuid, reason }
+      { requestId: record.requestId, actorUuid: record.requesterActorUuid ?? record.actorUuid, reason }
     ));
   }
 }
@@ -660,7 +741,14 @@ function closeInboundByHostPrefix(prefix) {
 function buildHostAbortError(record, reason) {
   return new XJZLScriptAbortError(
     `XJZL | 脚本交互宿主已删除，中止余下业务 [${record.requestId}]`,
-    { requestId: record.requestId, actorUuid: record.actorUuid, reason }
+    { requestId: record.requestId, actorUuid: record.requesterActorUuid ?? record.actorUuid, reason }
+  );
+}
+
+function buildRequesterAbortError(record, reason) {
+  return new XJZLScriptAbortError(
+    `XJZL | 脚本交互发起者已删除，中止余下业务 [${record.requestId}]`,
+    { requestId: record.requestId, actorUuid: record.requesterActorUuid, reason }
   );
 }
 

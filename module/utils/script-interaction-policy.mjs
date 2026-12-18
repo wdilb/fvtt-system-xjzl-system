@@ -255,12 +255,13 @@ export function validateTestConfigContext(check) {
  * 并把面板展示数据挂在 check 块上。答案校验复用 validateInteractionAnswer，
  * 原端与接收端按同一声明拦截越界值。
  * @param {object} checkNormalized - validateTestConfigContext 产出的规范化数据
- * @param {object} labels - { roll, bonus, level } 按钮与字段标签（由调用端本地化）
+ * @param {object} labels - { roll, bonus, level, title? } 按钮、字段与可选标题（由调用端本地化）
  * @returns {object} 可交给 validateInteractionSpec 复核的完整声明
  */
 export function buildTestConfigSpec(checkNormalized, labels) {
+  const customTitle = typeof labels?.title === "string" && labels.title.trim() ? labels.title.trim() : null;
   return {
-    title: `${checkNormalized.label} 检定配置`,
+    title: customTitle ?? `${checkNormalized.label} 检定配置`,
     buttons: [{ action: "roll", label: labels.roll, default: true }],
     fields: [
       {

@@ -1169,6 +1169,7 @@ export class ChatCardManager {
         const baseIgnoreDefense = s.ignoreDefense || false;
         const baseIgnoreStance = s.ignoreStance || false;
 
+        const checkContestRollCache = new Map();
         for (const target of targets) {
             const uuid = target.uuid;
             const safeKey = uuid.replaceAll(".", "_");
@@ -1197,6 +1198,7 @@ export class ChatCardManager {
                     ignoreBlock: false,
                     ignoreDefense: false,
                     ignoreStance: false,
+                    ignoreDodge: false,
                     critThresholdMod: 0, // 允许 CHECK 脚本针对特定目标修改暴击阈值
                     forceCrit: false,    // 允许 CHECK 脚本针对特定目标强制暴击
                     grantHit: 0,      // 针对此人的命中修正
@@ -1208,7 +1210,18 @@ export class ChatCardManager {
 
             if (!isCreatureAttack) {
                 const cardCastAction = ChatCardManager.resolveCardCastAction(flags, move);
+                // 普攻聊天卡用 flags.actionType = "basic-attack" 区分卡片类型，脚本侧统一按 "attack" 对齐。
+                const checkActionType = flags.actionType === "basic-attack" ? "attack" : (flags.actionType || "attack");
                 // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
+                Object.defineProperty(checkContext, "actionType", {
+                    value: checkActionType,
+                    enumerable: false,
+                    configurable: true
+                });
+                Object.defineProperty(checkContext, "_contestRollCache", {
+                    value: checkContestRollCache,
+                    enumerable: false
+                });
                 injectWeaponArg(checkContext, flags.weapon ?? null);
                 injectCastActionArgs(checkContext, cardCastAction);
                 await attacker.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
@@ -1257,6 +1270,7 @@ export class ChatCardManager {
                 ignoreBlock: finalIgnoreBlock,
                 ignoreDefense: finalIgnoreDefense,
                 ignoreStance: finalIgnoreStance,
+                ignoreDodge: Boolean(checkContext.flags.ignoreDodge),
                 critThresholdMod: checkContext.flags.critThresholdMod || 0,
                 forceCrit: checkContext.flags.forceCrit || false,
                 grantHit: checkContext.flags.grantHit || 0,
@@ -1341,7 +1355,7 @@ export class ChatCardManager {
                     // 公式: 最终骰子 + 全局修正 + 目标修正
                     const targetHitMod = states.grantHit || 0;
                     const total = finalDie + globalHitMod + targetHitMod;
-                    dodge = tActor.system.combat.dodgeTotal ?? 10;
+                    dodge = states.ignoreDodge ? 0 : (tActor.system.combat.dodgeTotal ?? 10);
                     displayTotal = total
 
                     // 判定命中 (含20必中/1必失)
@@ -1445,7 +1459,7 @@ export class ChatCardManager {
 
                 // C. 计算数值（与出招缓存及预览卡片一致：基础 + 手动 + 全局脚本 + 该目标脚本加值）
                 total = finalDie + globalHitMod + (states.grantHit || 0);
-                const dodge = targetActor.system.combat.dodgeTotal ?? 10;
+                const dodge = states.ignoreDodge ? 0 : (targetActor.system.combat.dodgeTotal ?? 10);
 
                 // D. 判定命中
                 // 规则：20必中，1必失

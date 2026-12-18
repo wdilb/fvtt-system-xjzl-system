@@ -11,9 +11,11 @@ import { xjzlSocket } from "../socket.mjs";
 import { queueActionEffect } from "../managers/action-fx-manager.mjs";
 import { queueUltimateEffect } from "../managers/ultimate-fx-manager.mjs";
 import { unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
+import { isScriptAbortError } from "../utils/script-interaction-policy.mjs";
 import { XJZLActiveEffect } from "./active-effect.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 import {
+  buildResourceRefundUpdates,
   buildWeaponSnapshot,
   getCastActionChoices,
   getCastActionLabel,
@@ -1901,11 +1903,12 @@ export class XJZLItem extends Item {
     // 这里的 _rolling 只是一个临时标记，不需要存入数据库
     if (this._rolling) return;
     this._rolling = true;
+    const actor = this.actor;
+    let committedCostRefund = null;
 
     try {
       //  基础校验
       if (this.type !== "wuxue") return;
-      const actor = this.actor;
       if (!actor) {
         ui.notifications.warn("该武学不在角色身上。");
         return;
@@ -2228,13 +2231,31 @@ export class XJZLItem extends Item {
       }
 
       if (!foundry.utils.isEmpty(resourceUpdates)) {
-        await actor.changeResources(resourceUpdates, {
-          cause: "moveCost",
-          sourceActor: actor,
-          item: this,
-          move
-        });
+        try {
+          const costResult = await actor.changeResources(resourceUpdates, {
+            cause: "moveCost",
+            sourceActor: actor,
+            item: this,
+            move,
+            returnChanges: true
+          });
+          committedCostRefund = buildResourceRefundUpdates(costResult?.changes);
+        } catch (costErr) {
+          if (isScriptAbortError(costErr) && costErr.committed) {
+            committedCostRefund = buildResourceRefundUpdates(costErr.resourceChanges);
+          }
+          throw costErr;
+        }
       }
+
+      // 构建一个对象，记录本次实际扣掉的数值，供撤回使用
+      const costConsumed = {
+        mp: finalCost.mp + desperateBonus,
+        hp: finalCost.hp,
+        rage: finalCost.rage,
+        morale: moraleSpent,
+        desperateBonus: desperateBonus
+      };
 
       // 按实际施展动作消耗 ActionTracker（free / 无 / 不消耗动作 会自动跳过）
       if (effectiveCastAction) {
@@ -2246,16 +2267,6 @@ export class XJZLItem extends Item {
       // =====================================================
       // 这里的时机：资源已扣除，ATTACK 脚本尚未执行。
       await actor.processRegen("Attack");
-
-      // 构建一个对象，记录本次实际扣掉的数值，供撤回使用
-      // 这里的逻辑包含：基础消耗 + 濒死消耗
-      const costConsumed = {
-        mp: finalCost.mp + desperateBonus, // 核心：如果是濒死一击，这里存的是 总消耗
-        hp: finalCost.hp,
-        rage: finalCost.rage,
-        morale: moraleSpent,  //记录一下士气用于撤回
-        desperateBonus: desperateBonus // 额外记录一下，虽然撤回时主要是看 mp，但留个记录也好
-      };
 
       // === [战斗统计] 武学出招 ===
       if (game.settings.get("xjzl-system", "enableCombatStats")) {
@@ -2491,6 +2502,7 @@ export class XJZLItem extends Item {
       if (targets.length > 0) {
         // 出招阶段 flags 快照：attack 脚本写入的自定义键可被本卡的 check/hit/hit_once 读取
         const attackFlagsSnapshot = foundry.utils.deepClone(attackContext.flags);
+        const checkContestRollCache = new Map();
         for (const targetToken of targets) {
           const targetActor = targetToken.actor;
           if (!targetActor) continue;
@@ -2510,6 +2522,7 @@ export class XJZLItem extends Item {
               ignoreBlock: false,
               ignoreDefense: false,
               ignoreStance: false,
+              ignoreDodge: false,
               critThresholdMod: 0, // 添加这个字段，让 CHECK 脚本可以修改
               forceCrit: false, // 允许脚本针对该目标强制暴击
               grantHit: 0,    // 针对该目标的命中加值
@@ -2521,6 +2534,15 @@ export class XJZLItem extends Item {
 
           // 即使是治疗，也跑一遍 CHECK 脚本 (脚本自己决定要不要对友方生效)
           // 与 attack 阶段同一份武器快照，不可枚举注入（契约见 utils.mjs injectWeaponArg）。
+          Object.defineProperty(checkContext, "actionType", {
+            value: effectiveMode,
+            enumerable: false,
+            configurable: true
+          });
+          Object.defineProperty(checkContext, "_contestRollCache", {
+            value: checkContestRollCache,
+            enumerable: false
+          });
           injectWeaponArg(checkContext, weaponSnapshot);
           injectCastActionArgs(checkContext, effectiveCastAction);
           await actor.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
@@ -2561,6 +2583,7 @@ export class XJZLItem extends Item {
             ignoreBlock: finalIgnoreBlock,
             ignoreDefense: finalIgnoreDefense,
             ignoreStance: finalIgnoreStance,
+            ignoreDodge: Boolean(checkContext.flags.ignoreDodge),
             critThresholdMod: checkContext.flags.critThresholdMod || 0,
             forceCrit: checkContext.flags.forceCrit || false,
             grantHit: checkContext.flags.grantHit || 0,
@@ -2682,7 +2705,7 @@ export class XJZLItem extends Item {
             total = finalDie + hitMod + (ctx.grantHit || 0);
             // 获取目标闪避
             // 这里只是预览命中，不做逻辑判定
-            dodge = t.actor.system.combat.dodgeTotal ?? 10;
+            dodge = ctx.ignoreDodge ? 0 : (t.actor.system.combat.dodgeTotal ?? 10);
             // alwaysHit 干预
             const isGlobalAlwaysHit = attackContext.flags.alwaysHit || false;
             // 规则：20必中，1必失
@@ -2973,6 +2996,7 @@ export class XJZLItem extends Item {
         ChatMessage.applyMode(chatData, game.settings.get("core", "messageMode"));
       }
       const message = await ChatMessage.create(chatData);
+      committedCostRefund = null;
 
       // 播放 3D 骰子 (如果装了 Dice So Nice)
       if (attackRoll && game.dice3d) {
@@ -3018,6 +3042,27 @@ export class XJZLItem extends Item {
       Hooks.callAll("xjzl.rollMove", this, move, message, calcResult);
 
     } catch (err) {
+      if (isScriptAbortError(err)) {
+        let refunded = false;
+        if (committedCostRefund && actor?.isOwner && await fromUuid(actor.uuid)) {
+          try {
+            await actor.changeResources(committedCostRefund, {
+              cause: "moveCostRefund",
+              sourceActor: actor
+            });
+            refunded = true;
+          } catch (refundErr) {
+            console.warn("XJZL | 出招中止后返还资源失败:", refundErr);
+          }
+        }
+        console.warn("XJZL | 招式执行已中止:", err);
+        ui.notifications.warn(
+          refunded
+            ? "目标或脚本来源已移除，本次出招已中止并返还资源消耗（动作与已触发效果请手动核对）。"
+            : "目标或脚本来源已移除，本次出招已中止。"
+        );
+        return;
+      }
       // 统一的错误捕获，防止报错后锁没有解开
       console.error(err);
       ui.notifications.error("招式执行过程中发生未知错误，请检查控制台。");

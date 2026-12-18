@@ -14,6 +14,7 @@ import { ActionTracker } from "../applications/action-tracker.mjs";
 import { TargetManager, getTargetSelectionMode } from "../managers/target-manager.mjs";
 import { XJZLResourceCommitError, unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
 import {
+  buildResourceRefundUpdates,
   buildWeaponSnapshot,
   getCastActionChoices,
   getCastActionLabel,
@@ -1617,16 +1618,17 @@ export class XJZLActor extends Actor {
    * 当脚本按常规只传入 target: args.target 或 defender: args.target 时自动补全 targetTokenUuid。
    * @param {String} trigger - 当前触发器
    * @param {Object} context - 脚本上下文对象
+   * @param {String} [contestScope=""] - 当前脚本条目的闭包隔离对抗作用域
    * @returns {typeof XJZLMacros} 脚本内使用的 Macros 引用
    */
-  _createScriptMacros(trigger, context) {
-    if (typeof context?.targetTokenUuid !== "string" || !context.targetTokenUuid) return XJZLMacros;
+  _createScriptMacros(trigger, context, contestScope = "") {
+    const hasTargetTokenUuid = typeof context?.targetTokenUuid === "string" && Boolean(context.targetTokenUuid);
+    const contestRollCache = context?._contestRollCache instanceof Map ? context._contestRollCache : null;
+    if (!hasTargetTokenUuid && !contestRollCache) return XJZLMacros;
 
     const isDefenderTrigger = DEFENSIVE_TARGET_TOKEN_TRIGGERS.has(trigger);
     const injectTargetTokenUuid = (options, docKey) => {
-      const tokenUuid = typeof context?.targetTokenUuid === "string" && context.targetTokenUuid
-        ? context.targetTokenUuid
-        : null;
+      const tokenUuid = hasTargetTokenUuid ? context.targetTokenUuid : null;
       if (!tokenUuid || !options || typeof options !== "object" || options.targetTokenUuid !== undefined) {
         return options;
       }
@@ -1646,11 +1648,14 @@ export class XJZLActor extends Actor {
 
     return new Proxy(XJZLMacros, {
       get: (target, prop, receiver) => {
-        if (prop === "requestSave") {
+        if (hasTargetTokenUuid && prop === "requestSave") {
           return (options, ...rest) => XJZLMacros.requestSave(injectTargetTokenUuid(options, "target"), ...rest);
         }
-        if (prop === "requestContest") {
+        if (hasTargetTokenUuid && prop === "requestContest") {
           return options => XJZLMacros.requestContest(injectTargetTokenUuid(options, "defender"), context._contestGroup);
+        }
+        if (contestRollCache && prop === "runContest") {
+          return options => XJZLMacros.runContest(options, contestRollCache, contestScope);
         }
         return Reflect.get(target, prop, receiver);
       }
@@ -1844,6 +1849,9 @@ export class XJZLActor extends Actor {
       || isExternalDamageInputLocked(sandbox.trigger, sandbox.args);
     // 原始动作招式引用：在临时注入（背景招式 contextData）前保存，用于区分自身与外部脚本来源。
     const actionMove = sandbox.move;
+    const hasContestRollCache = sandbox.args?._contestRollCache instanceof Map;
+    const baseMacros = sandbox.Macros;
+    const contestEntrySeq = hasContestRollCache ? new Map() : null;
 
     for (const entry of scripts) {
       let restoreMove = null;
@@ -1876,6 +1884,12 @@ export class XJZLActor extends Actor {
         restoreMove = this._injectContextMove(sandbox, entry.contextData);
         // 为当前条目绑定闭包隔离的 ask；passive/calc 为同步抛错桩。
         restoreAsk = this._bindScriptAsk(sandbox, entry);
+        if (hasContestRollCache) {
+          const scopeBase = `${entry.source?.uuid ?? thisItem?.uuid ?? ""}|${entry.label ?? ""}|${entry.script ?? ""}`;
+          const seq = (contestEntrySeq.get(scopeBase) ?? 0) + 1;
+          contestEntrySeq.set(scopeBase, seq);
+          sandbox.Macros = this._createScriptMacros(sandbox.trigger, sandbox.args, `${scopeBase}#${seq}`);
+        }
         sandbox.thisItem = thisItem;
         sandbox.thisEffect = thisEffect;
         // 每个脚本都可能通过 await 更新 Actor；重新绑定可避免同一触发批次中的后续脚本读取旧 system。
@@ -1902,6 +1916,7 @@ export class XJZLActor extends Actor {
         console.error(`[XJZL] 异步脚本错误 [${entry.label}]:`, err);
         ui.notifications.error(game.i18n.format("XJZL.Script.Notifications.EffectExecutionFailed", { label: entry.label }));
       } finally {
+        if (hasContestRollCache) sandbox.Macros = baseMacros;
         restoreExternalDamageInput(sandbox, externalDamageInput);
         restoreMove?.();
         restoreAsk?.();
@@ -1993,11 +2008,15 @@ export class XJZLActor extends Actor {
       trigger: options.interactionTrigger,
       label: options.interactionLabel ?? context.label,
       source: sourceDoc,
+      requester: options.interactionRequester ?? null,
       combat: options.interactionCombat ?? null,
       check: context
     });
     // 只有 answered 携带 action/values；取消/超时按既有契约返回 null，中止错误向上透传。
-    if (answer.status !== "answered" || answer.action !== "roll") return null;
+    if (answer.status !== "answered" || answer.action !== "roll") {
+      options._onControllerCancel?.(answer);
+      return null;
+    }
     return { bonus: answer.values.bonus, level: answer.values.level };
   }
 
@@ -2020,6 +2039,8 @@ export class XJZLActor extends Actor {
    *   显式绑定（沙盒变量 `trigger`），不得传其他触发器。
    * @param {Document} [options.interactionSource] controller 中继的脚本来源（Item/AE），
    *   用于来源删除中止与日志定位；省略时不做来源复核。
+   * @param {Actor} [options.interactionRequester] 跨角色向受检目标控制者中继时的发起宿主（如攻击者）；
+   *   提供时按目标控制者路由，并校验发送者对该发起宿主的所有权。
    * @param {String} [options.interactionLabel] controller 中继的脚本标签（日志用）。
    * @returns {Promise<Roll>} 返回 Roll 实例；取消配置弹窗时返回 null
    */
@@ -3913,6 +3934,9 @@ export class XJZLActor extends Actor {
     const castActionLabel = getCastActionLabel(effectiveCastAction);
 
     // 资源处理 (趁虚而入特供)
+    let committedCostRefund = null;
+
+    try {
     const resourceUpdates = {};
     let moraleSpent = 0;
 
@@ -3922,12 +3946,21 @@ export class XJZLActor extends Actor {
       if (moraleSpent > 0) {
         resourceUpdates["system.resources.morale.value"] = 0;
         // 执行扣除
-        await this.changeResources(resourceUpdates, {
-          cause: "moveCost",
-          sourceActor: this,
-          item: null,
-          move: virtualMove
-        });
+        try {
+          const costResult = await this.changeResources(resourceUpdates, {
+            cause: "moveCost",
+            sourceActor: this,
+            item: null,
+            move: virtualMove,
+            returnChanges: true
+          });
+          committedCostRefund = buildResourceRefundUpdates(costResult?.changes);
+        } catch (costErr) {
+          if (isScriptAbortError(costErr) && costErr.committed) {
+            committedCostRefund = buildResourceRefundUpdates(costErr.resourceChanges);
+          }
+          throw costErr;
+        }
       }
     }
 
@@ -4082,6 +4115,7 @@ export class XJZLActor extends Actor {
     const baseIgnoreStance = isOpportunity ? true : (postAttackStatuses.ignoreStance || false); //趁虚而入必定无视架招
 
     // 遍历目标运行 CHECK 脚本
+    const checkContestRollCache = new Map();
     for (const targetToken of targets) {
       const targetActor = targetToken.actor;
       if (!targetActor) continue;
@@ -4098,6 +4132,7 @@ export class XJZLActor extends Actor {
           ignoreBlock: false,
           ignoreDefense: false,
           ignoreStance: false,
+          ignoreDodge: false,
           grantFeintLevel: 0,  // 虚招等级修正
           targetKanpoLevel: 0, // 当前动作给予目标看破检定的层级修正
           critThresholdMod: 0, // 针对该目标的暴击阈值修正
@@ -4111,6 +4146,15 @@ export class XJZLActor extends Actor {
 
       // 野兽攻击隔离人物脚本；人物普攻仍触发原有 CHECK 脚本。
       // 与 attack 阶段同一份武器快照，不可枚举注入（契约见 utils.mjs injectWeaponArg）。
+      Object.defineProperty(checkContext, "actionType", {
+        value: "attack",
+        enumerable: false,
+        configurable: true
+      });
+      Object.defineProperty(checkContext, "_contestRollCache", {
+        value: checkContestRollCache,
+        enumerable: false
+      });
       injectWeaponArg(checkContext, weaponSnapshot);
       injectCastActionArgs(checkContext, effectiveCastAction);
       if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, virtualMove);
@@ -4129,6 +4173,7 @@ export class XJZLActor extends Actor {
         ignoreBlock: baseIgnoreBlock || checkContext.flags.ignoreBlock,
         ignoreDefense: baseIgnoreDefense || checkContext.flags.ignoreDefense,
         ignoreStance: baseIgnoreStance || checkContext.flags.ignoreStance,
+        ignoreDodge: Boolean(checkContext.flags.ignoreDodge),
         critThresholdMod: checkContext.flags.critThresholdMod || 0,
         forceCrit: checkContext.flags.forceCrit || false,
         grantHit: checkContext.flags.grantHit || 0,
@@ -4232,7 +4277,7 @@ export class XJZLActor extends Actor {
         else if (state === -1) { finalDie = Math.min(d1, d2); outcomeLabel = "劣"; }
 
         total = finalDie + hitMod + (ctx.grantHit || 0);
-        dodge = t.actor?.system.combat.dodgeTotal ?? 10;
+        dodge = ctx.ignoreDodge ? 0 : (t.actor?.system.combat.dodgeTotal ?? 10);
         // alwaysHit 干预
         const isGlobalAlwaysHit = attackContext.flags.alwaysHit || false;
 
@@ -4422,6 +4467,7 @@ export class XJZLActor extends Actor {
 
     ChatMessage.applyMode(chatData, game.settings.get("core", "messageMode"));
     const message = await ChatMessage.create(chatData);
+    committedCostRefund = null;
 
     if (attackRoll && game.dice3d) {
       game.dice3d.showForRoll(attackRoll, game.user, true);
@@ -4461,6 +4507,25 @@ export class XJZLActor extends Actor {
 
     // 返回消息供融合流程读取命中快照（野兽检定型特性按 targetsResultMap 过滤发起对象）
     return message;
+    } catch (err) {
+      if (!isScriptAbortError(err)) throw err;
+      let refunded = false;
+      if (committedCostRefund && this.isOwner && await fromUuid(this.uuid)) {
+        try {
+          await this.changeResources(committedCostRefund, { cause: "moveCostRefund", sourceActor: this });
+          refunded = true;
+        } catch (refundErr) {
+          console.warn("XJZL | 普攻中止后返还士气失败:", refundErr);
+        }
+      }
+      console.warn("XJZL | 普攻执行已中止:", err);
+      ui.notifications.warn(
+        refunded
+          ? "目标或脚本来源已移除，本次普攻已中止并返还士气消耗（动作与已触发效果请手动核对）。"
+          : "目标或脚本来源已移除，本次普攻已中止。"
+      );
+      return null;
+    }
   }
 
   /**

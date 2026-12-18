@@ -323,6 +323,7 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `target` | `Actor` | 只读 | 当前目标。 |
 | `attacker` | `Actor` | 只读 | 出招者。 |
 | `item` / `move` | `Item` / `Object` | 只读 | 所属武学和当前招式。 |
+| `actionType` | `string` | 只读（不可枚举） | 动作类型，例如 `attack`、`heal` 或 `buff`。 |
 | `weapon` | `Object` / `null` | 只读 | [出招武器快照](#出招武器快照)。 |
 | `castAction` | `string` / `null` | 只读（不可枚举） | [施展动作上下文](#施展动作上下文)。 |
 | `isReaction` / `isFreeAction` | `boolean` | 只读（不可枚举） | 本次是否为反应动作 / 不消耗动作。 |
@@ -333,6 +334,7 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 | `flags.critThresholdMod` | `number` | **可写** | 仅针对当前目标的暴击阈值修正。 |
 | `flags.forceCrit` | `boolean` | **可写** | 仅针对当前目标强制暴击。 |
 | `flags.ignoreBlock` / `.ignoreDefense` / `.ignoreStance` | `boolean` | **可写** | 仅针对当前目标忽略格挡、防御或架招。 |
+| `flags.ignoreDodge` | `boolean` | **可写** | 本次命中检定中，该目标的闪避按 `0` 计算，仍沿用原有的自然骰点和必中规则。 |
 | `flags.forceHit` / `flags.alwaysHit` | `boolean` | **可写** | 仅针对当前目标的必中设置。 |
 
 ### `preDamage`（异步，攻击者侧）
@@ -1118,6 +1120,33 @@ await Macros.requestContest({
 
 伤害后果中，请求级来源参数只用于 `targetDamage`，包括发起者、`item`/`move`、`source`/`isBroken`/`isSkill` 和 `targetKanpo`。`selfDamage` 不继承原攻击来源，按伤害或资源 API 的默认行为结算；单笔后果不支持来源覆盖参数。
 
+### 阻塞式双方对抗（`Macros.runContest`）
+
+使用 `await Macros.runContest(options)` 在当前脚本阶段取得胜负。下面的 `check` 脚本在发起方获胜时忽略当前目标的闪避。
+
+```javascript
+const res = await Macros.runContest({
+  attacker: actor,
+  defender: args.target,
+  type: "dingli",
+  attBonus: 3,
+  trigger,
+  source: thisItem,
+  label: "天魔策 - 定力对抗",
+  winText: "目标精神陷入混沌！",
+  loseText: "目标守住心神。"
+});
+if (res.status === "completed" && res.winner === "attacker") {
+  args.flags.ignoreDodge = true;
+}
+```
+
+- **检定参数**　传入 `attacker`、`defender` 和检定键 `type`。`defType` 默认与 `type` 相同，双方可分别设置 `attBonus` / `defBonus` 和 `attLevel` / `defLevel`。平局由发起方获胜。
+- **配置与回退**　发起方在本机配置，防守方由其控制者配置。两方可分别用 `skipAttackerDialog: true` 和 `skipDefenderDialog: true` 直接投骰。防守方需要配置时，传入当前 `trigger`，可选传入脚本来源 `source`（物品或效果）和所属战斗 `combat`。默认在防守方取消、超时或无法联系控制者时按默认配置投骰，返回 `defenderFallback: true`。设 `defenderFallbackOnCancel: false` 可关闭这项回退。
+- **中止与返回值**　返回 `{ status, winner, attRoll, defRoll, defenderFallback, message, reason }`。完成时 `status` 为 `completed`，`winner` 为 `attacker` 或 `defender`。未回退的取消或所绑定战斗结束时返回 `cancelled`，中继或鉴权失败返回 `error`，参与方缺少对应检定项时返回 `skipped`。防守方问询期间参与方或来源被删除时抛出 `XJZLScriptAbortError`。`passive` 和 `calc` 中的调用会同步抛错。
+- **多目标**　同一脚本在一批目标上发起相同对抗时，默认共用发起方骰果。发起方取消后，该批对抗返回 `attacker-cancelled`。用 `shareAttackerRoll: false` 可分别投骰，也可显式传入 `attackerRoll`。
+- **战报**　默认公开显示双方骰面、总值和胜负，公式和加值构成遵循敌对聊天卡设置。可用 `label`、`winText`、`loseText` 自定义文案。设 `chatMessage: false` 时跳过战报，战报跳过或发送失败时仍返回结算结果，`message` 为 `null`。
+
 ### 请求状态后果
 
 `onSuccess` / `onFail` 和 `selfEffect` / `targetEffect` 均支持 `{ id: "chengfeng", count: 3, duration: { value: 1, units: "rounds", expiry: "turnStart" } }`：`id` 引用系统状态，其余 AE 字段覆盖该状态模板。
@@ -1215,6 +1244,7 @@ if (!roll) return;
 
 - 需要配置框时，`interactionTrigger` 必填，传当前脚本的 `trigger`；缺失、未知值及 `passive` / `calc` 会立即报错。
 - `interactionSource` 传当前脚本来源，例如 `thisItem`，使来源被删除时中止交互；省略时不检查来源。可选 `interactionLabel` 用于标识脚本报错。
+- 跨角色中继限用于检定配置。在 `args.target.rollAttributeTest(...)` 的选项中传入 `interactionRequester: actor`，由受检角色的[决策人](#决策人)填写配置。中继时会检查发起角色是否存在，以及非 GM 发送者和接收者是否分别拥有发起角色和受检角色。
 - 进战/回合脚本传 `interactionCombat: args.combat`，使配置框随本次战斗结束而取消；省略时不随战斗结束取消。
 - 取消、超时、决策人不可用或问询失败时返回 `null`，脚本须判空并保留默认后果。
 - `skipDialog: true` 直接投骰，不需要交互参数。

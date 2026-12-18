@@ -425,3 +425,20 @@ export function getModifierChoices() {
 
   return groups;
 }
+
+/**
+ * 根据本次资源事务提交的实际变化数组，生成中止时的原子增量返还更新对象。
+ * 仅对本笔实际发生的负增量（delta < 0）按 { delta: -delta } 返还。
+ * @param {Array<{path?: string, delta?: number}>|null|undefined} changes
+ * @returns {Record<string, {delta: number}>|null}
+ */
+export function buildResourceRefundUpdates(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) return null;
+  const updates = {};
+  for (const change of changes) {
+    if (change?.path && Number.isFinite(change.delta) && change.delta < 0) {
+      updates[change.path] = { delta: -change.delta };
+    }
+  }
+  return Object.keys(updates).length > 0 ? updates : null;
+}

@@ -1,3 +1,18 @@
+import {
+    INTERACTION_DECISION,
+    resolveInteractionDecision,
+    SCRIPT_INTERACTION_STATUS,
+    XJZLScriptInteractionForbiddenError
+} from "./script-interaction-policy.mjs";
+import { isInSyncScript } from "./sync-script-guard.mjs";
+import { createAutomaticDetailAccess } from "./chat-detail-access.mjs";
+
+const FALLBACK_UNAVAILABLE_REASONS = new Set([
+    "no-available-controller",
+    "controller-unreachable",
+    "no-active-user"
+]);
+
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
 /**
@@ -53,6 +68,44 @@ function resolveActorParticipant(docOrToken) {
         name: actor?.name || docOrToken.name || "",
         img: actor?.img || docOrToken.texture?.src || docOrToken.document?.texture?.src || ""
     };
+}
+
+/** 转义战报 HTML 文本节点，避免角色名或自定义文案中的符号破坏排版。 */
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll("\"", "&quot;")
+        .replaceAll("'", "&#39;");
+}
+
+/** 校验角色是否支持指定属性、技能、技艺或武器等级检定（例如野兽无属性与技能）。 */
+function canRollAttributeKey(actor, key) {
+    if (!actor || actor.type === "container" || !key) return false;
+    const xjzl = CONFIG.XJZL || {};
+    if (xjzl.attributes?.[key]) return actor.system?.stats?.[key] !== undefined;
+    if (xjzl.skills?.[key]) return actor.system?.skills?.[key] !== undefined;
+    if (xjzl.arts?.[key]) return actor.system?.arts?.[key] !== undefined;
+    if (xjzl.weaponTypes?.[key]) return actor.system?.combat?.weaponRanks?.[key] !== undefined;
+    return false;
+}
+
+/** 本地化属性/技能/技艺/武器等级名称。 */
+function getTraitLabel(key) {
+    const labelKey = CONFIG.XJZL?.attributes?.[key]
+        || CONFIG.XJZL?.skills?.[key]
+        || CONFIG.XJZL?.arts?.[key]
+        || CONFIG.XJZL?.weaponTypes?.[key]
+        || key;
+    return game.i18n.localize(labelKey);
+}
+
+/** 仅格式化原始骰面，供隐藏加值构成的战报继续公开投掷点数。 */
+function formatContestDice(roll) {
+    return roll.dice?.flatMap(die => die.results.map(({ result }) => result))
+        .filter(Number.isFinite)
+        .join("、") ?? "";
 }
 
 /**
@@ -468,6 +521,245 @@ export class XJZLMacros {
             content: content,
             flags: { "xjzl-system": flags }
         });
+    }
+
+    /**
+     * 阻塞式双方对抗（同步校验入口）：用于必须在当前出招阶段内立即拿到胜负结果的对抗
+     * （例如 check 阶段命中前对抗）。非跳过防守方弹窗时会在同步入口校验 trigger，
+     * 未知或 passive/calc 触发器立即抛错，不产生 rejected Promise。
+     * @param {Object} options - 对抗配置（attacker, defender, type, trigger, ...）
+     * @param {Map|null} [contestRollCache=null] - 同批次多目标共用发起方骰果的瞬态缓存
+     * @param {String} [contestScope=""] - 当前脚本条目的闭包隔离作用域标识
+     * @returns {Promise<{status: string, winner: string|null, attRoll: Roll|null, defRoll: Roll|null, defenderFallback: boolean, message: ChatMessage|null, reason: string|null}>}
+     */
+    static runContest(options = {}, contestRollCache = null, contestScope = "") {
+        const decision = options?.trigger !== undefined ? resolveInteractionDecision(options.trigger) : null;
+        if (isInSyncScript() || decision === INTERACTION_DECISION.FORBIDDEN) {
+            throw new XJZLScriptInteractionForbiddenError(
+                `passive/calc 同步脚本禁止阻塞式对抗（Macros.runContest）[${options?.trigger ?? "sync"}]`,
+                { trigger: options?.trigger ?? null, label: options?.label }
+            );
+        }
+        if (!options?.skipDefenderDialog && !decision) {
+            throw new Error(`XJZL | 未知触发器不能发起阻塞式对抗 [${options?.trigger}]`);
+        }
+        return this._runContestAsync(options, contestRollCache, contestScope);
+    }
+
+    /** runContest 的异步实现体。 */
+    static async _runContestAsync(options = {}, contestRollCache = null, contestScope = "") {
+        const {
+            attacker,
+            defender,
+            type,
+            defType,
+            label = "属性对抗",
+            attBonus = 0,
+            defBonus = 0,
+            attLevel = 0,
+            defLevel = 0,
+            trigger,
+            source = null,
+            combat = null,
+            winText = "发起方胜出。",
+            loseText = "发起方失败。",
+            skipAttackerDialog = false,
+            skipDefenderDialog = false,
+            shareAttackerRoll = true,
+            defenderFallbackOnCancel = true,
+            attackerRoll = null,
+            chatMessage = true,
+            detailAccess = null
+        } = options;
+
+        const attackerInfo = resolveActorParticipant(attacker);
+        const defenderInfo = resolveActorParticipant(defender);
+        const attackerActor = attackerInfo.actor;
+        const defenderActor = defenderInfo.actor;
+        const defenderType = defType || type;
+
+        if (!attackerActor || !defenderActor || !type) {
+            ui.notifications?.warn?.("Macros.runContest 缺少有效的参与方或检定类型。");
+            return {
+                status: "skipped",
+                winner: null,
+                attRoll: null,
+                defRoll: null,
+                defenderFallback: false,
+                message: null,
+                reason: "invalid-params"
+            };
+        }
+
+        if (!canRollAttributeKey(attackerActor, type) || !canRollAttributeKey(defenderActor, defenderType)) {
+            return {
+                status: "skipped",
+                winner: null,
+                attRoll: null,
+                defRoll: null,
+                defenderFallback: false,
+                message: null,
+                reason: "unsupported-actor"
+            };
+        }
+
+        let attRoll = attackerRoll || null;
+        const canShareAttacker = shareAttackerRoll !== false && contestRollCache instanceof Map && !attRoll;
+        const sourceId = typeof source === "string" ? source : (source?.uuid ?? "");
+        const scopeKey = typeof contestScope === "string" ? contestScope : "";
+        const cacheKey = canShareAttacker
+            ? `${attackerActor.uuid ?? attackerInfo.uuid ?? ""}|${sourceId}|${scopeKey}|${type}|${attBonus}|${attLevel}|${Boolean(skipAttackerDialog)}|${label}`
+            : null;
+
+        if (cacheKey && contestRollCache.has(cacheKey)) {
+            const cached = contestRollCache.get(cacheKey);
+            if (cached?.cancelled) {
+                return {
+                    status: "cancelled",
+                    winner: null,
+                    attRoll: null,
+                    defRoll: null,
+                    defenderFallback: false,
+                    message: null,
+                    reason: "attacker-cancelled"
+                };
+            }
+            attRoll = cached?.roll ?? null;
+        }
+
+        if (!attRoll) {
+            attRoll = await attackerActor.rollAttributeTest(type, {
+                bonus: attBonus,
+                level: attLevel,
+                skipDialog: skipAttackerDialog,
+                chatMessage: false
+            });
+            if (!attRoll) {
+                if (cacheKey) contestRollCache.set(cacheKey, { cancelled: true, roll: null });
+                return {
+                    status: "cancelled",
+                    winner: null,
+                    attRoll: null,
+                    defRoll: null,
+                    defenderFallback: false,
+                    message: null,
+                    reason: "attacker-cancelled"
+                };
+            }
+            if (cacheKey) contestRollCache.set(cacheKey, { cancelled: false, roll: attRoll });
+        }
+
+        let defenderFallback = false;
+        let defenderCancelAnswer = null;
+        let defRoll = await defenderActor.rollAttributeTest(defenderType, {
+            bonus: defBonus,
+            level: defLevel,
+            skipDialog: skipDefenderDialog,
+            chatMessage: false,
+            ...(skipDefenderDialog ? {} : {
+                promptTarget: "controller",
+                interactionTrigger: trigger,
+                interactionSource: source,
+                interactionRequester: attackerActor,
+                interactionLabel: label,
+                interactionCombat: combat,
+                _onControllerCancel: answer => { defenderCancelAnswer = answer; }
+            })
+        });
+
+        if (!defRoll) {
+            const cancelStatus = defenderCancelAnswer?.status ?? SCRIPT_INTERACTION_STATUS.CANCELLED;
+            const cancelReason = defenderCancelAnswer?.reason ?? null;
+            // 仅玩家取消、超时或离线/无控制者时回退默认直投；战斗结束与鉴权/协议异常保持中止或错误返回。
+            const canFallback = !skipDefenderDialog
+                && defenderFallbackOnCancel !== false
+                && (
+                    cancelStatus === SCRIPT_INTERACTION_STATUS.TIMED_OUT
+                    || (cancelStatus === SCRIPT_INTERACTION_STATUS.CANCELLED && cancelReason !== "combat-ended")
+                    || (cancelStatus === SCRIPT_INTERACTION_STATUS.UNAVAILABLE && FALLBACK_UNAVAILABLE_REASONS.has(cancelReason))
+                );
+            if (canFallback) {
+                defRoll = await defenderActor.rollAttributeTest(defenderType, {
+                    bonus: defBonus,
+                    level: defLevel,
+                    skipDialog: true,
+                    chatMessage: false
+                });
+                if (defRoll) defenderFallback = true;
+            }
+            if (!defRoll) {
+                const isError = cancelStatus === SCRIPT_INTERACTION_STATUS.ERROR
+                    || (cancelStatus === SCRIPT_INTERACTION_STATUS.UNAVAILABLE && !FALLBACK_UNAVAILABLE_REASONS.has(cancelReason));
+                return {
+                    status: isError ? SCRIPT_INTERACTION_STATUS.ERROR : SCRIPT_INTERACTION_STATUS.CANCELLED,
+                    winner: null,
+                    attRoll,
+                    defRoll: null,
+                    defenderFallback: false,
+                    message: null,
+                    reason: cancelReason || (isError ? "defender-error" : "defender-cancelled")
+                };
+            }
+        }
+
+        const winner = attRoll.total >= defRoll.total ? "attacker" : "defender";
+        let message = null;
+        if (chatMessage !== false) {
+            try {
+                const speaker = ChatMessage.getSpeaker({ actor: attackerActor });
+                const resolvedDetailAccess = detailAccess ?? createAutomaticDetailAccess(attackerActor, speaker, {
+                    maskedName: "属性对抗"
+                });
+                const attLabel = getTraitLabel(type);
+                const defLabel = getTraitLabel(defenderType);
+                const attDice = formatContestDice(attRoll);
+                const defDice = formatContestDice(defRoll);
+                const attTooltip = typeof attRoll.getTooltip === "function" ? await attRoll.getTooltip() : "";
+                const defTooltip = typeof defRoll.getTooltip === "function" ? await defRoll.getTooltip() : "";
+                const outcomeText = winner === "attacker" ? winText : loseText;
+                const winnerColor = winner === "attacker" ? "#2e7d32" : "#c62828";
+                const fallbackNote = defenderFallback
+                    ? `<div style="font-size:0.8em; color:#666; margin-top:4px;">（防守方未配置，已按默认面板自动投掷）</div>`
+                    : "";
+                const content = `
+                <div class="xjzl-chat-card" style="font-size: 13px; padding: 2px 6px;">
+                    <div class="card-content-wrapper" style="border-left: 3px solid ${winnerColor}; background: rgba(0, 0, 0, 0.03); padding: 6px 8px; border-radius: 2px;">
+                        <div data-protected-card-name style="font-weight: bold; color: #333; margin-bottom: 6px; border-bottom: 1px solid #ccc; padding-bottom: 4px;">
+                            ${escapeHtml(label)}
+                        </div>
+                        <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:4px;">
+                            <span><b>${escapeHtml(attackerInfo.name)}</b> (${escapeHtml(attLabel)}): <b>${attRoll.total}</b>${attDice ? `（骰面 ${attDice}）` : ""}</span>
+                            <span><b>${escapeHtml(defenderInfo.name)}</b> (${escapeHtml(defLabel)}): <b>${defRoll.total}</b>${defDice ? `（骰面 ${defDice}）` : ""}</span>
+                        </div>
+                        ${(attTooltip || defTooltip) ? `<details data-protected-roll-breakdown style="margin:4px 0; font-size:0.85em;"><summary style="cursor:pointer; color:#666;">骰子详情</summary>${attTooltip}${defTooltip}</details>` : ""}
+                        <div style="margin-top: 4px; font-weight: bold; color: ${winnerColor};">
+                            ${escapeHtml(outcomeText)}
+                        </div>
+                        ${fallbackNote}
+                    </div>
+                </div>`;
+
+                message = await ChatMessage.create({
+                    speaker,
+                    content,
+                    ...(resolvedDetailAccess ? { flags: { "xjzl-system": { detailAccess: resolvedDetailAccess } } } : {})
+                });
+            } catch (err) {
+                console.error(`XJZL | 阻塞式对抗战报发送失败 [${label}]:`, err);
+                ui.notifications?.warn?.("对抗已完成，但发送战报消息失败。");
+                message = null;
+            }
+        }
+
+        return {
+            status: "completed",
+            winner,
+            attRoll,
+            defRoll,
+            defenderFallback,
+            message,
+            reason: null
+        };
     }
 
     /**
