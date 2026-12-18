@@ -1,4 +1,6 @@
 
+import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+
 const PACK_NAME = "xjzl-system.consumables";
 
 /**
@@ -86,7 +88,7 @@ export async function seedConsumables() {
                 flags: e.flags,
                 description: e.description,
                 // 补上 duration
-                duration: e.duration || {},
+                duration: normalizeSeedEffectDuration(e.duration),
                 // 补上 statuses (V11+ 系统状态标识) 和 tint (颜色)
                 statuses: e.statuses || [],
                 tint: e.tint || null,

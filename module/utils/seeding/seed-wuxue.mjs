@@ -1,5 +1,7 @@
 /* module/utils/seeding/seed-wuxue.mjs */
 
+import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+
 const PACK_NAME = "xjzl-system.wuxue";
 
 // 门派映射
@@ -347,17 +349,13 @@ export async function seedWuxue() {
                     flags: e.flags || {},
                     description: e.description || "",
                     // 补上 duration
-                    duration: e.duration || {},
+                    duration: normalizeSeedEffectDuration(e.duration),
                     // 补上 statuses (V11+ 系统状态标识) 和 tint (颜色)
                     statuses: e.statuses || [],
                     tint: e.tint || null,
                     // 补上 origin，虽然通常是空的，但保持结构完整
                     origin: e.origin || null
                 };
-                // 只有当 JSON 里显式定义了 duration 时才写入
-                if (e.duration) {
-                    effectData.duration = e.duration;
-                }
                 return effectData;
             });
 

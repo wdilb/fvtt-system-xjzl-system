@@ -1,3 +1,5 @@
+import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+
 const PACK_NAME = "xjzl-system.traits";
 
 export async function seedTraits() {
@@ -60,7 +62,10 @@ export async function seedTraits() {
                         active: s.active ?? true
                     })) : []
                 },
-                effects: Array.isArray(t.effects) ? t.effects : []
+                effects: Array.isArray(t.effects) ? t.effects.map(e => ({
+                    ...e,
+                    duration: normalizeSeedEffectDuration(e.duration)
+                })) : []
             };
         });
 
