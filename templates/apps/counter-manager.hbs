@@ -1,0 +1,431 @@
+{{!-- 角色计数器管理窗口模板：分为「关注」速览页与「全部管理」配置页，仅接收经 CounterManager.forActor().list() 处理后的视图模型。 --}}
+<div class="xjzl-cm-shell">
+  {{!-- 顶部栏：角色名、页签切换、搜索（管理页）与新建 --}}
+  <header class="xjzl-cm-header">
+    <div class="xjzl-cm-identity">
+      <img class="xjzl-cm-avatar" src="{{actorImg}}" alt="{{actorName}}" onerror="this.src='icons/svg/mystery-man.svg';" />
+      <div class="xjzl-cm-identity-text">
+        <div class="xjzl-cm-actor-name">{{actorName}}</div>
+        <div class="xjzl-cm-subtitle">
+          <span>{{localize "XJZL.Counters.Manager.Subtitle"}}</span>
+          {{#if isSyntheticToken}}
+          <span class="xjzl-cm-token-badge">{{localize "XJZL.Counters.Badges.SyntheticToken"}}</span>
+          {{/if}}
+          {{#unless canEdit}}
+          <span class="xjzl-cm-readonly-badge">{{localize "XJZL.Counters.Badges.ReadOnly"}}</span>
+          {{/unless}}
+        </div>
+      </div>
+    </div>
+
+    <div class="xjzl-cm-toolbar">
+      {{#if isManageTab}}
+      <div class="xjzl-cm-search-box">
+        <i class="fas fa-search" aria-hidden="true"></i>
+        <input type="text" class="xjzl-cm-search-input" value="{{query}}"
+          placeholder="{{localize 'XJZL.Counters.Manager.SearchPlaceholder'}}"
+          aria-label="{{localize 'XJZL.Counters.Manager.SearchPlaceholder'}}" />
+      </div>
+      {{/if}}
+      {{#if canEdit}}
+      <button type="button" class="xjzl-counter-btn is-primary" data-action="createCustom">
+        <i class="fas fa-plus" aria-hidden="true"></i>
+        <span>{{localize "XJZL.Counters.Actions.Create"}}</span>
+      </button>
+      {{/if}}
+    </div>
+  </header>
+
+  {{!-- 主页签：关注（置顶 & 有值激活项） / 全部管理 --}}
+  <nav class="xjzl-cm-tabs" aria-label="{{localize 'XJZL.Counters.Manager.TabsAria'}}">
+    <button type="button" class="xjzl-cm-tab-btn {{#if isFocusTab}}is-active{{/if}}"
+      data-action="setTab" data-tab="focus" aria-pressed="{{isFocusTab}}">
+      <i class="fas fa-thumbtack" aria-hidden="true"></i>
+      <span>{{localize "XJZL.Counters.Tabs.Focus"}}</span>
+      {{#if counts.focus}}
+      <span class="xjzl-cm-tab-badge is-alert">{{counts.focus}}</span>
+      {{else}}
+      <span class="xjzl-cm-tab-badge">0</span>
+      {{/if}}
+    </button>
+    <button type="button" class="xjzl-cm-tab-btn {{#if isManageTab}}is-active{{/if}}"
+      data-action="setTab" data-tab="manage" aria-pressed="{{isManageTab}}">
+      <i class="fas fa-list-check" aria-hidden="true"></i>
+      <span>{{localize "XJZL.Counters.Tabs.Manage"}}</span>
+      <span class="xjzl-cm-tab-badge">{{counts.all}}</span>
+    </button>
+  </nav>
+
+  {{!-- 远端冲突提示条 --}}
+  <div class="xjzl-cm-conflict-banner" {{#unless conflictNotice}}hidden{{/unless}}>
+    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+    <span class="xjzl-cm-conflict-text">{{conflictText}}</span>
+    <div class="xjzl-cm-conflict-actions">
+      <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="reloadConflict">{{localize "XJZL.Counters.Conflict.Reload"}}</button>
+      <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="dismissConflict">{{localize "XJZL.Counters.Conflict.Dismiss"}}</button>
+    </div>
+  </div>
+
+  {{#if isFocusTab}}
+  {{!-- ===================================== --}}
+  {{!--  页签一：关注（战斗中需留意项卡片视图） --}}
+  {{!-- ===================================== --}}
+  <div class="xjzl-cm-list-scroll">
+    {{#if isEmptyFocus}}
+    <div class="xjzl-cm-empty">
+      <i class="fas fa-bell-slash" aria-hidden="true"></i>
+      <p>{{localize "XJZL.Counters.Empty.FocusTitle"}}</p>
+      <small>{{localize "XJZL.Counters.Empty.FocusHint"}}</small>
+      <button type="button" class="xjzl-counter-btn is-subtle" data-action="setTab" data-tab="manage">
+        <i class="fas fa-list-check" aria-hidden="true"></i>
+        <span>{{localize "XJZL.Counters.Tabs.GoManage"}}</span>
+      </button>
+    </div>
+    {{else}}
+    <div class="xjzl-cm-focus-grid">
+      {{#each focusItems as |item|}}
+      <article class="xjzl-cm-focus-card {{#if item.isPinned}}is-pinned{{else}}is-nonzero{{/if}} {{#if item.isJustUpdated}}is-just-updated{{/if}} {{#if item.isHighlighted}}is-just-updated{{/if}}"
+        data-counter-id="{{item.id}}">
+        <header class="xjzl-cm-card-head">
+          <img class="xjzl-cm-card-icon" src="{{item.sourceIcon}}" alt="" onerror="this.src='icons/svg/dice-target.svg';"
+            data-tooltip="{{item.tooltipHtml}}" />
+          <div class="xjzl-cm-card-title-wrap" data-tooltip="{{item.tooltipHtml}}">
+            <div class="xjzl-cm-card-title">{{item.name}}</div>
+            <div class="xjzl-cm-card-meta">
+              {{#if item.isPinned}}
+              <span class="xjzl-cm-badge is-pinned">{{localize "XJZL.Counters.Displays.pinned"}}</span>
+              {{else}}
+              <span class="xjzl-cm-badge is-nonzero">{{localize "XJZL.Counters.Badges.ActiveValue"}}</span>
+              {{/if}}
+              {{#if item.isCastTemp}}
+              <span class="xjzl-cm-badge is-temp">{{localize "XJZL.Counters.Badges.CastTemp"}}</span>
+              {{/if}}
+              <span class="xjzl-cm-reset-tag is-{{item.reset}}">{{item.resetLabel}}</span>
+            </div>
+          </div>
+          <div class="xjzl-cm-card-tools">
+            {{#if item.canEdit}}
+            <button type="button" class="xjzl-counter-icon-btn" data-action="resetRow" data-counter-id="{{item.id}}"
+              data-tooltip="{{localize 'XJZL.Counters.Actions.Reset'}}"
+              aria-label="{{localize 'XJZL.Counters.Actions.Reset'}}"
+              {{#unless item.canReset}}disabled{{/unless}}>
+              <i class="fas fa-rotate-left" aria-hidden="true"></i>
+            </button>
+            {{/if}}
+            <button type="button" class="xjzl-counter-icon-btn" data-action="openRowMenu" data-counter-id="{{item.id}}"
+              data-tooltip="{{localize 'XJZL.Counters.Actions.More'}}"
+              aria-label="{{localize 'XJZL.Counters.Actions.More'}}">
+              <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
+            </button>
+          </div>
+        </header>
+
+        <div class="xjzl-cm-card-body">
+          {{#if item.isNumber}}
+            <div class="xjzl-cm-number-ctrl is-card-ctrl">
+              {{#if item.canEdit}}
+              <button type="button" class="xjzl-counter-icon-btn" data-action="stepNumber" data-counter-id="{{item.id}}"
+                data-delta="-1" aria-label="{{localize 'XJZL.Counters.Actions.MinusOne'}}" {{#unless item.canDecrement}}disabled{{/unless}}>−</button>
+              <input type="number" step="any" class="xjzl-cm-inline-input is-number"
+                data-counter-id="{{item.id}}" data-input-type="number" data-original-value="{{item.valueText}}"
+                value="{{item.valueText}}" aria-label="{{item.name}}" />
+              {{#if item.hasMax}}<span class="xjzl-cm-max">/ {{item.max}}</span>{{/if}}
+              <button type="button" class="xjzl-counter-icon-btn" data-action="stepNumber" data-counter-id="{{item.id}}"
+                data-delta="1" aria-label="{{localize 'XJZL.Counters.Actions.PlusOne'}}" {{#unless item.canIncrement}}disabled{{/unless}}>+</button>
+              {{else}}
+              <span class="xjzl-cm-readonly-val is-large">{{item.summary}}</span>
+              {{/if}}
+            </div>
+          {{else if item.isBoolean}}
+            {{#if item.canEdit}}
+            <button type="button" class="xjzl-cm-bool-btn {{#if item.boolValue}}is-on{{else}}is-off{{/if}}"
+              data-action="toggleBoolean" data-counter-id="{{item.id}}" aria-pressed="{{item.boolValue}}">
+              <i class="fas {{#if item.boolValue}}fa-toggle-on{{else}}fa-toggle-off{{/if}}" aria-hidden="true"></i>
+              <span>{{item.summary}}</span>
+            </button>
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{item.summary}}</span>
+            {{/if}}
+          {{else if item.isString}}
+            {{#if item.canEdit}}
+            <input type="text" class="xjzl-cm-inline-input is-string is-full"
+              data-counter-id="{{item.id}}" data-input-type="string" data-original-value="{{item.valueText}}"
+              value="{{item.valueText}}" placeholder="{{localize 'XJZL.Counters.EmptyValue'}}" aria-label="{{item.name}}" />
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{item.summary}}</span>
+            {{/if}}
+          {{else if item.isSelect}}
+            {{#if item.canEdit}}
+            <select class="xjzl-cm-inline-select is-full" data-counter-id="{{item.id}}" aria-label="{{item.name}}">
+              {{#if item.hasUnselectedOption}}
+              <option value="" {{#unless item.selectValue}}selected{{/unless}}>{{localize "XJZL.Counters.Unselected"}}</option>
+              {{/if}}
+              {{#each item.choicesList as |opt|}}
+              <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+              {{/each}}
+            </select>
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{item.summary}}</span>
+            {{/if}}
+          {{else}}
+            {{#if item.collectionEntries.length}}
+            <ul class="xjzl-cm-card-entries">
+              {{#each item.collectionEntries as |entry|}}
+              <li>
+                <span class="xjzl-cm-entry-label">{{entry.label}}</span>
+                <span class="xjzl-cm-entry-val">{{entry.value}}</span>
+              </li>
+              {{/each}}
+            </ul>
+            {{else}}
+            <div class="xjzl-cm-card-empty">{{localize "XJZL.Counters.ValueEditor.EmptyCompact"}}</div>
+            {{/if}}
+            <button type="button" class="xjzl-counter-btn is-subtle is-small is-full"
+              data-action="editComplexValue" data-counter-id="{{item.id}}">
+              <i class="fas {{#if item.canEdit}}fa-pen-to-square{{else}}fa-eye{{/if}}" aria-hidden="true"></i>
+              <span>{{#if item.canEdit}}{{localize "XJZL.Counters.Actions.EditValue"}}{{else}}{{localize "XJZL.Counters.Actions.ViewValue"}}{{/if}}</span>
+            </button>
+          {{/if}}
+        </div>
+
+        {{#if item.sourceName}}
+        <footer class="xjzl-cm-card-foot">
+          {{#if item.sourceClickable}}
+          <button type="button" class="xjzl-cm-source-link" data-action="openSource" data-source-uuid="{{item.sourceUuid}}"
+            data-tooltip="{{localize 'XJZL.Counters.Actions.OpenSource'}}">
+            <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
+            <span>{{item.sourceName}}</span>
+          </button>
+          {{else}}
+          <span class="xjzl-cm-source-text">{{item.sourceName}}</span>
+          {{/if}}
+        </footer>
+        {{/if}}
+      </article>
+      {{/each}}
+    </div>
+    {{/if}}
+  </div>
+  {{else}}
+  {{!-- ===================================== --}}
+  {{!--  页签二：全部管理（筛选/批量/配置视图） --}}
+  {{!-- ===================================== --}}
+  <nav class="xjzl-cm-filters" aria-label="{{localize 'XJZL.Counters.Manager.FilterAria'}}">
+    <div class="xjzl-cm-filter-group">
+      <button type="button" class="xjzl-cm-filter-btn {{#if (eq filter 'all')}}is-active{{/if}}"
+        data-action="setFilter" data-filter="all">
+        {{localize "XJZL.Counters.Filters.All"}} <span class="xjzl-cm-count">{{counts.all}}</span>
+      </button>
+      <button type="button" class="xjzl-cm-filter-btn {{#if (eq filter 'pinned')}}is-active{{/if}}"
+        data-action="setFilter" data-filter="pinned">
+        {{localize "XJZL.Counters.Filters.Pinned"}} <span class="xjzl-cm-count">{{counts.pinned}}</span>
+      </button>
+      <button type="button" class="xjzl-cm-filter-btn {{#if (eq filter 'auto')}}is-active{{/if}}"
+        data-action="setFilter" data-filter="auto">
+        {{localize "XJZL.Counters.Filters.Auto"}} <span class="xjzl-cm-count">{{counts.auto}}</span>
+      </button>
+      <button type="button" class="xjzl-cm-filter-btn {{#if (eq filter 'custom')}}is-active{{/if}}"
+        data-action="setFilter" data-filter="custom">
+        {{localize "XJZL.Counters.Filters.Custom"}} <span class="xjzl-cm-count">{{counts.custom}}</span>
+      </button>
+    </div>
+
+    <button type="button" class="xjzl-cm-hide-initial-btn {{#if hideInitial}}is-active{{/if}}"
+      data-action="toggleHideInitial" aria-pressed="{{hideInitial}}">
+      <i class="fas {{#if hideInitial}}fa-check-square{{else}}fa-square{{/if}}" aria-hidden="true"></i>
+      <span>{{localize "XJZL.Counters.Filters.HideInitial"}}</span>
+    </button>
+  </nav>
+
+  {{!-- 批量操作条（仅用户手动勾选时出现，绝不默认全选） --}}
+  {{#if hasSelected}}
+  <div class="xjzl-cm-batch-bar">
+    <span class="xjzl-cm-batch-count">{{localize "XJZL.Counters.Batch.SelectedCount" count=selectedCount}}</span>
+    <div class="xjzl-cm-batch-actions">
+      <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="batchReset">
+        <i class="fas fa-rotate-left" aria-hidden="true"></i>
+        <span>{{localize "XJZL.Counters.Batch.ResetSelected"}}</span>
+      </button>
+      <button type="button" class="xjzl-counter-btn is-danger is-small" data-action="batchRemove">
+        <i class="fas fa-trash" aria-hidden="true"></i>
+        <span>{{removeBatchLabel}}</span>
+      </button>
+      <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="clearSelection">
+        {{localize "XJZL.Counters.Batch.CancelSelection"}}
+      </button>
+    </div>
+  </div>
+  {{/if}}
+
+  {{!-- 列表主体 --}}
+  <div class="xjzl-cm-list-scroll">
+    {{#if isEmptyAll}}
+    <div class="xjzl-cm-empty">
+      <i class="fas fa-clipboard-list" aria-hidden="true"></i>
+      <p>{{localize "XJZL.Counters.Empty.AllTitle"}}</p>
+      <small>{{localize "XJZL.Counters.Empty.AllHint"}}</small>
+      {{#if canEdit}}
+      <button type="button" class="xjzl-counter-btn is-primary" data-action="createCustom">
+        <i class="fas fa-plus" aria-hidden="true"></i>
+        <span>{{localize "XJZL.Counters.Actions.Create"}}</span>
+      </button>
+      {{/if}}
+    </div>
+    {{else if isEmptyFiltered}}
+    <div class="xjzl-cm-empty">
+      <i class="fas fa-filter-circle-xmark" aria-hidden="true"></i>
+      <p>{{localize "XJZL.Counters.Empty.FilteredTitle"}}</p>
+      {{#if hasActiveFilter}}
+      <button type="button" class="xjzl-counter-btn is-subtle" data-action="clearFilters">
+        {{localize "XJZL.Counters.Actions.ClearFilters"}}
+      </button>
+      {{/if}}
+    </div>
+    {{else}}
+    <div class="xjzl-cm-list">
+      {{#each rows as |row|}}
+      <article class="xjzl-cm-row {{#if row.isHighlighted}}is-just-updated{{/if}} {{#if row.isSelected}}is-selected{{/if}}"
+        data-counter-id="{{row.id}}">
+        {{#if row.canEdit}}
+        <div class="xjzl-cm-col-check">
+          <input type="checkbox" class="xjzl-cm-row-check" data-counter-id="{{row.id}}"
+            {{checked row.isSelected}} aria-label="{{row.name}}" />
+        </div>
+        {{/if}}
+
+        <div class="xjzl-cm-col-icon" data-tooltip="{{row.tooltipHtml}}">
+          <img src="{{row.sourceIcon}}" alt="" onerror="this.src='icons/svg/dice-target.svg';" />
+        </div>
+
+        <div class="xjzl-cm-col-main" data-tooltip="{{row.tooltipHtml}}">
+          <div class="xjzl-cm-title-line">
+            <span class="xjzl-cm-name">{{row.name}}</span>
+            {{#if row.custom}}
+            <span class="xjzl-cm-badge is-custom">{{localize "XJZL.Counters.Badges.Custom"}}</span>
+            {{else}}
+            <span class="xjzl-cm-badge is-auto">{{localize "XJZL.Counters.Badges.Auto"}}</span>
+            {{/if}}
+            {{#if row.isCastTemp}}
+            <span class="xjzl-cm-badge is-temp">{{localize "XJZL.Counters.Badges.CastTemp"}}</span>
+            {{/if}}
+            {{#if row.hasDefaults}}
+            <span class="xjzl-cm-badge is-modified" data-tooltip="{{localize 'XJZL.Counters.Badges.ModifiedHint'}}">{{localize "XJZL.Counters.Badges.Modified"}}</span>
+            {{/if}}
+          </div>
+          <div class="xjzl-cm-meta-line">
+            {{#if row.sourceName}}
+              {{#if row.sourceClickable}}
+              <button type="button" class="xjzl-cm-source-link" data-action="openSource" data-source-uuid="{{row.sourceUuid}}"
+                data-tooltip="{{localize 'XJZL.Counters.Actions.OpenSource'}}">
+                <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                <span>{{row.sourceName}}</span>
+              </button>
+              {{else}}
+              <span class="xjzl-cm-source-text">{{row.sourceName}}</span>
+              {{/if}}
+            {{else}}
+            <span class="xjzl-cm-source-text is-muted">{{localize "XJZL.Counters.NoSource"}}</span>
+            {{/if}}
+            <span class="xjzl-cm-meta-dot">·</span>
+            <span class="xjzl-cm-scope">{{row.scopeLabel}}</span>
+            <span class="xjzl-cm-meta-dot">·</span>
+            <span class="xjzl-cm-reset-tag is-{{row.reset}}">{{row.resetLabel}}</span>
+          </div>
+        </div>
+
+        <div class="xjzl-cm-col-value">
+          {{#if row.isNumber}}
+            <div class="xjzl-cm-number-ctrl">
+              {{#if row.canEdit}}
+              <button type="button" class="xjzl-counter-icon-btn" data-action="stepNumber" data-counter-id="{{row.id}}"
+                data-delta="-1" aria-label="{{localize 'XJZL.Counters.Actions.MinusOne'}}" {{#unless row.canDecrement}}disabled{{/unless}}>−</button>
+              <input type="number" step="any" class="xjzl-cm-inline-input is-number"
+                data-counter-id="{{row.id}}" data-input-type="number" data-original-value="{{row.valueText}}"
+                value="{{row.valueText}}" aria-label="{{row.name}}" />
+              {{#if row.hasMax}}<span class="xjzl-cm-max">/ {{row.max}}</span>{{/if}}
+              <button type="button" class="xjzl-counter-icon-btn" data-action="stepNumber" data-counter-id="{{row.id}}"
+                data-delta="1" aria-label="{{localize 'XJZL.Counters.Actions.PlusOne'}}" {{#unless row.canIncrement}}disabled{{/unless}}>+</button>
+              {{else}}
+              <span class="xjzl-cm-readonly-val">{{row.summary}}</span>
+              {{/if}}
+            </div>
+          {{else if row.isBoolean}}
+            {{#if row.canEdit}}
+            <button type="button" class="xjzl-cm-bool-btn {{#if row.boolValue}}is-on{{else}}is-off{{/if}}"
+              data-action="toggleBoolean" data-counter-id="{{row.id}}" aria-pressed="{{row.boolValue}}">
+              <i class="fas {{#if row.boolValue}}fa-toggle-on{{else}}fa-toggle-off{{/if}}" aria-hidden="true"></i>
+              <span>{{row.summary}}</span>
+            </button>
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{row.summary}}</span>
+            {{/if}}
+          {{else if row.isString}}
+            {{#if row.canEdit}}
+            <input type="text" class="xjzl-cm-inline-input is-string"
+              data-counter-id="{{row.id}}" data-input-type="string" data-original-value="{{row.valueText}}"
+              value="{{row.valueText}}" placeholder="{{localize 'XJZL.Counters.EmptyValue'}}" aria-label="{{row.name}}" />
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{row.summary}}</span>
+            {{/if}}
+          {{else if row.isSelect}}
+            {{#if row.canEdit}}
+            <select class="xjzl-cm-inline-select" data-counter-id="{{row.id}}" aria-label="{{row.name}}">
+              {{#if row.hasUnselectedOption}}
+              <option value="" {{#unless row.selectValue}}selected{{/unless}}>{{localize "XJZL.Counters.Unselected"}}</option>
+              {{/if}}
+              {{#each row.choicesList as |opt|}}
+              <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+              {{/each}}
+            </select>
+            {{else}}
+            <span class="xjzl-cm-readonly-val">{{row.summary}}</span>
+            {{/if}}
+          {{else}}
+            <button type="button" class="xjzl-counter-btn is-subtle is-small xjzl-cm-complex-btn"
+              data-action="editComplexValue" data-counter-id="{{row.id}}">
+              <i class="fas {{#if row.isArray}}fa-list{{else}}fa-table-list{{/if}}" aria-hidden="true"></i>
+              <span class="xjzl-cm-complex-summary">{{row.summary}}</span>
+            </button>
+          {{/if}}
+        </div>
+
+        <div class="xjzl-cm-col-display">
+          {{#if row.canEdit}}
+          <select class="xjzl-cm-display-select" data-counter-id="{{row.id}}" aria-label="{{localize 'XJZL.Counters.Fields.Display'}}">
+            {{#each ../displayChoices as |choice|}}
+            <option value="{{choice.value}}" {{#if (eq choice.value row.display)}}selected{{/if}}>{{choice.label}}</option>
+            {{/each}}
+          </select>
+          {{else}}
+          <span class="xjzl-cm-display-text">{{row.displayLabel}}</span>
+          {{/if}}
+        </div>
+
+        <div class="xjzl-cm-col-actions">
+          {{#if row.canEdit}}
+          <button type="button" class="xjzl-counter-icon-btn" data-action="resetRow" data-counter-id="{{row.id}}"
+            data-tooltip="{{localize 'XJZL.Counters.Actions.Reset'}}"
+            aria-label="{{localize 'XJZL.Counters.Actions.Reset'}}"
+            {{#unless row.canReset}}disabled{{/unless}}>
+            <i class="fas fa-rotate-left" aria-hidden="true"></i>
+          </button>
+          {{/if}}
+          <button type="button" class="xjzl-counter-icon-btn" data-action="openRowMenu" data-counter-id="{{row.id}}"
+            data-tooltip="{{localize 'XJZL.Counters.Actions.More'}}"
+            aria-label="{{localize 'XJZL.Counters.Actions.More'}}">
+            <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
+          </button>
+        </div>
+      </article>
+      {{/each}}
+    </div>
+    {{/if}}
+  </div>
+  {{/if}}
+
+  {{!-- 底部说明 --}}
+  <footer class="xjzl-cm-footer">
+    <i class="fas fa-circle-info" aria-hidden="true"></i>
+    <span>{{localize "XJZL.Counters.Manager.FooterNotice"}}</span>
+  </footer>
+</div>

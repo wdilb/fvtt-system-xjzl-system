@@ -15,6 +15,7 @@ import { xjzlSocket } from "../socket.mjs";
 import { XJZLCharacterPreviewApp } from "../applications/character-preview.mjs";
 import { XJZLCharacterWizardApp } from "../applications/character-wizard.mjs";
 import { EffectSelectionDialog } from "../applications/effect-selection-dialog.mjs";
+import { prepareCounterBadge, openCounterManagerForActor } from "./behaviors/counter-interactions.mjs";
 
 const { ActorSheetV2 } = foundry.applications.sheets;
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -115,6 +116,8 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
             //休息
             "shortRest": XJZLCharacterSheet.prototype._onShortRest,
             "longRest": XJZLCharacterSheet.prototype._onLongRest,
+            // 计数器管理窗口
+            openCounters: XJZLCharacterSheet.prototype._onOpenCounters,
 
             //普通攻击
             rollBasicAttack: XJZLCharacterSheet.prototype._onRollBasicAttack,
@@ -1154,6 +1157,8 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
 
         // [特效计算]
         this._prepareEffects(context);
+        // [计数器入口角标：仅统计置顶及激活的有值项]
+        prepareCounterBadge(this, context);
         context.isSorting = this._isSorting || false;
 
         return context;
@@ -2608,6 +2613,11 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
     async _onOpenStatusPicker(event, target) {
         event.preventDefault();
         EffectSelectionDialog.openForActor(this.document);
+    }
+
+    _onOpenCounters(event) {
+        event.preventDefault();
+        openCounterManagerForActor(this.document);
     }
 
     _activateEffectRibbonScroll(row) {

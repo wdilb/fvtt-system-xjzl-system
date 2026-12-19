@@ -439,6 +439,18 @@ async function assertActorWritePermission(targetActor, user, payload) {
  * 在目标 Actor 的最新数据上执行单个操作并返回 { changes, result }。
  * 纯数据变更，不触发外部脚本/ask，杜绝锁内重入。
  */
+/** 校验权威队列内的编辑基线（仅在调用方显式传入 expectedRecord 时启用） */
+function assertExpectedRecord(id, existing, expectedRecord) {
+  if (expectedRecord === undefined) return;
+  const current = formatRecord(id, existing);
+  if (!deepEqualJson(current ?? null, expectedRecord ?? null)) {
+    throw createCounterError(
+      "XJZL | 该记录已被其他客户端更新，当前编辑未提交。请重新读取后再保存。",
+      "CONFLICT"
+    );
+  }
+}
+
 function computeCounterOperation(actor, payload) {
   const { op } = payload;
   const getExisting = id => getCounterEntry(actor, id);
@@ -465,6 +477,7 @@ function computeCounterOperation(actor, payload) {
   if (op === "set") {
     const id = resolveAuthoritativeId();
     const existing = getExisting(id);
+    assertExpectedRecord(id, existing, payload.expectedRecord);
     const value = sanitizeJsonValue(payload.value, "value");
     if (existing) {
       const normalized = validateAndNormalizeValue(existing.type, value, existing, { clamp: existing.type === "number" });
@@ -629,6 +642,7 @@ function computeCounterOperation(actor, payload) {
   if (op === "configure") {
     const id = validateStorageId(payload.id);
     const existing = getExisting(id);
+    assertExpectedRecord(id, existing, payload.expectedRecord);
     if (!existing) {
       throw createCounterError("XJZL | 目标计数器不存在，无法修改配置", "NOT_FOUND");
     }
@@ -1016,6 +1030,7 @@ export class CounterManager {
       id: locator.id,
       ...(locator.byId ? {} : { key: locator.key, scope: locator.scope, scopeId: locator.scopeId, castId: locator.castId }),
       value: sanitizeJsonValue(value, "value"),
+      ...(options.expectedRecord !== undefined ? { expectedRecord: sanitizeJsonValue(options.expectedRecord, "expectedRecord") } : {}),
       def
     };
     return dispatchCounterOperation(target, payload, boundContext);
@@ -1106,6 +1121,7 @@ export class CounterManager {
     const payload = {
       op: "configure",
       id: locator.id,
+      ...(options.expectedRecord !== undefined ? { expectedRecord: sanitizeJsonValue(options.expectedRecord, "expectedRecord") } : {}),
       patch: cleanPatch
     };
     return dispatchCounterOperation(target, payload, boundContext);

@@ -1463,7 +1463,7 @@ await game.xjzl.socket.executeAsGM("updateDocumentAtomic", documentUuid, {
 ```javascript
 if (args.move?.type === "basic" && args.move.id !== "opportunity-attack") return;
 const { before, after } = await counters.addDetailed("weapon_hunshifu_count", 1, {
-  name: "连击蓄劲", min: 0, max: 3, reset: "turnStart"
+  name: "连击蓄劲", min: 0, max: 3, reset: "turnStart", display: "nonzero"
 });
 if (before === 2 && after === 3) {
   await game.xjzl.api.effects.addEffect(actor, "xujin");
@@ -1511,7 +1511,11 @@ await counters.remove("temp_needle_spleen", { scope: "item", castId: args.castId
 | `createCustom(spec)` | 创建可重名的自定义记录，返回带独立 ID 的记录。 |
 | `batch(operations)` | 按 `{ id, action }` 列表（`reset` 或 `remove`）合并提交，返回 `{ succeeded, failed }`。重复 ID 仅处理第一项。 |
 
-首次写入可以指定 `type`，通常由值推断。`number`、`boolean`、`string`、`select`、`array`、`object` 的默认初值依次为 `0`、`false`、`""`、`null`、`[]`、`{}`。通过 `initial` 指定初值，数字可设 `min` 和 `max`，选项用 `choices` 映射中文名称。数组可设 `itemType`，对象可设 `fieldLabels`。另可设置 `name`、`description`、`source`、`reset` 和 `display`（`panel`、`pinned`、`nonzero`）。
+编辑已有记录时，`set` 和 `configure` 可传入 `{ id, expectedRecord }`。`expectedRecord` 使用开始编辑时由 `getRecord` 返回的完整记录。提交时若该记录已变更或删除，操作会抛出 `CONFLICT`，调用方可提示用户重新读取。
+
+首次写入可以指定 `type`，通常由值推断。`number`、`boolean`、`string`、`select`、`array`、`object` 的默认初值依次为 `0`、`false`、`""`、`null`、`[]`、`{}`。通过 `initial` 指定初值，数字可设 `min` 和 `max`，选项用 `choices` 映射中文名称。数组可设 `itemType`，对象可设 `fieldLabels`。另可设置 `name`、`description`、`source` 和 `reset`。
+
+角色卡和野兽卡的计数器入口打开管理窗口。`display` 默认为 `"panel"`（仅面板），用于永久记录和自动结算的内部值。`"pinned"`（置顶）始终进入「关注」并计入入口角标。`"nonzero"`（有值时显示）仅在数值非零、开关为真、文本或选项非空、集合非空时进入「关注」并计入角标。三种记录都可在「全部管理」查看。
 
 `mutate` 的数组操作包括 `append`、`appendUnique`、`removeItem`（传 `item`）、`removeAt`（传 `index`）、`setAt`（传 `index` 和 `value`）、`pop`、`shift`。对象操作包括 `setProp`、`addProp`、`deleteProp`，均传 `prop`，设置时传 `value`，增减时传 `delta`。示例见下方。
 

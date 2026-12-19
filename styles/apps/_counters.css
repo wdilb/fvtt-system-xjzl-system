@@ -1,0 +1,1398 @@
+/* ==========================================================================
+   角色计数器：入口角标、独立管理窗口（关注页 / 全部管理页）、编辑弹窗与上下文菜单
+   所有选择器均严格限定在本系统组件与对应 Sheet 类下，不覆盖 Foundry 全局定位。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. 角色卡 / 野兽卡入口按钮与关注项角标（仅统计置顶及激活的有值项）
+   -------------------------------------------------------------------------- */
+
+.xjzl-window.actor.character .life-tools-inline .counter-tool-btn {
+  position: relative;
+}
+
+.xjzl-window.actor.character .life-tools-inline .counter-tool-btn .count-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--c-cinnabar, #a63636);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.xjzl-window.actor.creature .counter-tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid rgba(213, 181, 122, 0.42);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0d5a0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.xjzl-window.actor.creature .counter-tool-btn:hover {
+  border-color: #f0d5a0;
+  background: rgba(213, 181, 122, 0.2);
+  color: #fff4de;
+}
+
+.xjzl-window.actor.creature .counter-tool-btn .count-badge {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #b53f34;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   2. 独立管理窗口 & 弹窗通用容器与控件
+   不挂 xjzl-window 类（该类的 .window-content 是角色卡三栏网格），
+   在此显式声明窗口自身 header / content flex 布局并还原最小化隐藏语义。
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-manager-window,
+.xjzl-counter-config-window,
+.xjzl-counter-value-window {
+  --xc-bg: #15181e;
+  --xc-surface: #1e222a;
+  --xc-surface-alt: #272c36;
+  --xc-border: rgba(213, 181, 122, 0.16);
+  --xc-border-subtle: rgba(255, 255, 255, 0.1);
+  --xc-text: #ece9e1;
+  --xc-muted: #9aa2b0;
+  --xc-gold: #d5b57a;
+  --xc-gold-dim: rgba(213, 181, 122, 0.16);
+  --xc-cinnabar: #b9443e;
+  --xc-cinnabar-hover: #cf544e;
+  --xc-ok: #5bb57b;
+  color-scheme: dark;
+  color: var(--xc-text);
+  background:
+    radial-gradient(circle at 12% 0%, rgba(185, 68, 62, 0.1), transparent 36%),
+    radial-gradient(circle at 100% 100%, rgba(213, 181, 122, 0.08), transparent 40%),
+    linear-gradient(180deg, #1b1f27 0%, #14171d 100%);
+  border: 1px solid rgba(213, 181, 122, 0.28);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.xjzl-counter-manager-window .window-header,
+.xjzl-counter-config-window .window-header,
+.xjzl-counter-value-window .window-header {
+  background: rgba(12, 14, 18, 0.78);
+  border-bottom: 1px solid rgba(213, 181, 122, 0.22);
+  color: #fff3da;
+}
+
+.xjzl-counter-manager-window .window-content,
+.xjzl-counter-config-window .window-content,
+.xjzl-counter-value-window .window-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.xjzl-counter-manager-window .window-content {
+  container: xjzl-cm / inline-size;
+}
+
+.xjzl-counter-manager-window.minimized .window-content,
+.xjzl-counter-manager-window.minimizing .window-content,
+.xjzl-counter-manager-window.maximizing .window-content,
+.xjzl-counter-config-window.minimized .window-content,
+.xjzl-counter-config-window.minimizing .window-content,
+.xjzl-counter-config-window.maximizing .window-content,
+.xjzl-counter-value-window.minimized .window-content,
+.xjzl-counter-value-window.minimizing .window-content,
+.xjzl-counter-value-window.maximizing .window-content {
+  display: none;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-shell,
+.xjzl-counter-config-window .xjzl-cc-shell,
+.xjzl-counter-value-window .xjzl-cv-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 10px;
+  padding: 14px 16px;
+  background: transparent;
+  color: var(--xc-text);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.xjzl-counter-manager-window select option,
+.xjzl-counter-config-window select option,
+.xjzl-counter-value-window select option {
+  background: #1c1f26;
+  color: #ece9e1;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list-scroll::-webkit-scrollbar,
+.xjzl-counter-config-window .xjzl-counter-config-scroll::-webkit-scrollbar,
+.xjzl-counter-value-window .xjzl-counter-value-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list-scroll::-webkit-scrollbar-track,
+.xjzl-counter-config-window .xjzl-counter-config-scroll::-webkit-scrollbar-track,
+.xjzl-counter-value-window .xjzl-counter-value-scroll::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 4px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list-scroll::-webkit-scrollbar-thumb,
+.xjzl-counter-config-window .xjzl-counter-config-scroll::-webkit-scrollbar-thumb,
+.xjzl-counter-value-window .xjzl-counter-value-scroll::-webkit-scrollbar-thumb {
+  background: rgba(213, 181, 122, 0.32);
+  border-radius: 4px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list-scroll::-webkit-scrollbar-thumb:hover,
+.xjzl-counter-config-window .xjzl-counter-config-scroll::-webkit-scrollbar-thumb:hover,
+.xjzl-counter-value-window .xjzl-counter-value-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(213, 181, 122, 0.55);
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn,
+.xjzl-counter-config-window .xjzl-counter-btn,
+.xjzl-counter-value-window .xjzl-counter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--xc-border);
+  border-radius: 5px;
+  background: var(--xc-surface-alt);
+  color: var(--xc-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-small,
+.xjzl-counter-config-window .xjzl-counter-btn.is-small,
+.xjzl-counter-value-window .xjzl-counter-btn.is-small {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-full {
+  width: 100%;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-primary,
+.xjzl-counter-config-window .xjzl-counter-btn.is-primary,
+.xjzl-counter-value-window .xjzl-counter-btn.is-primary {
+  border-color: var(--xc-cinnabar);
+  background: var(--xc-cinnabar);
+  color: #fff;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-primary:hover,
+.xjzl-counter-config-window .xjzl-counter-btn.is-primary:hover,
+.xjzl-counter-value-window .xjzl-counter-btn.is-primary:hover {
+  background: var(--xc-cinnabar-hover);
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-danger,
+.xjzl-counter-config-window .xjzl-counter-btn.is-danger,
+.xjzl-counter-value-window .xjzl-counter-btn.is-danger {
+  border-color: rgba(185, 68, 62, 0.55);
+  background: rgba(185, 68, 62, 0.16);
+  color: #ffaaa5;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-danger:hover {
+  background: var(--xc-cinnabar);
+  color: #fff;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-btn.is-subtle:hover,
+.xjzl-counter-config-window .xjzl-counter-btn.is-subtle:hover,
+.xjzl-counter-value-window .xjzl-counter-btn.is-subtle:hover {
+  border-color: rgba(213, 181, 122, 0.45);
+  background: #333744;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-icon-btn,
+.xjzl-counter-config-window .xjzl-counter-icon-btn,
+.xjzl-counter-value-window .xjzl-counter-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--xc-border);
+  border-radius: 5px;
+  background: var(--xc-surface-alt);
+  color: var(--xc-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-icon-btn:hover:not(:disabled),
+.xjzl-counter-config-window .xjzl-counter-icon-btn:hover:not(:disabled),
+.xjzl-counter-value-window .xjzl-counter-icon-btn:hover:not(:disabled) {
+  border-color: var(--xc-gold);
+  color: #fff;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-icon-btn.is-danger:hover:not(:disabled),
+.xjzl-counter-config-window .xjzl-counter-icon-btn.is-danger:hover:not(:disabled),
+.xjzl-counter-value-window .xjzl-counter-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--xc-cinnabar);
+  background: rgba(185, 68, 62, 0.22);
+  color: #ffaaa5;
+}
+
+.xjzl-counter-manager-window .xjzl-counter-icon-btn:disabled,
+.xjzl-counter-config-window .xjzl-counter-icon-btn:disabled,
+.xjzl-counter-value-window .xjzl-counter-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* --------------------------------------------------------------------------
+   3. 管理窗口顶部、页签导航（关注 / 全部管理）与筛选条
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-manager-window .xjzl-cm-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  border: 1px solid rgba(213, 181, 122, 0.45);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-actor-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff6e6;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-token-badge,
+.xjzl-counter-manager-window .xjzl-cm-readonly-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: rgba(213, 181, 122, 0.18);
+  color: var(--xc-gold);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  justify-content: flex-end;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  max-width: 280px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-search-box i {
+  position: absolute;
+  left: 9px;
+  color: var(--xc-muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border: 1px solid var(--xc-border);
+  border-radius: 5px;
+  background: var(--xc-surface);
+  color: var(--xc-text);
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--xc-border);
+  padding-bottom: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--xc-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tab-btn:hover {
+  color: #fff3da;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tab-btn.is-active {
+  border-color: var(--xc-border);
+  border-bottom: 2px solid var(--xc-gold);
+  background: rgba(213, 181, 122, 0.1);
+  color: #fff6e6;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tab-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--xc-muted);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-tab-badge.is-alert {
+  background: var(--xc-cinnabar);
+  color: #fff;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-filter-btn,
+.xjzl-counter-manager-window .xjzl-cm-hide-initial-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--xc-border);
+  border-radius: 999px;
+  background: var(--xc-surface);
+  color: var(--xc-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-filter-btn.is-active,
+.xjzl-counter-manager-window .xjzl-cm-hide-initial-btn.is-active {
+  border-color: var(--xc-gold);
+  background: rgba(213, 181, 122, 0.16);
+  color: #fff3d6;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-count {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 10px;
+}
+
+/* --------------------------------------------------------------------------
+   4. 页签一：「关注」卡片网格视图
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-manager-window .xjzl-cm-focus-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--xc-border);
+  border-radius: 8px;
+  background: var(--xc-surface);
+  transition: border-color 0.2s ease, background-color 0.35s ease;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-focus-card.is-pinned {
+  border-color: rgba(213, 181, 122, 0.42);
+  background: linear-gradient(180deg, rgba(213, 181, 122, 0.08), var(--xc-surface) 44%);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-focus-card.is-just-updated {
+  border-color: var(--xc-gold);
+  background: rgba(213, 181, 122, 0.2);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--xc-border);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff6e6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-number-ctrl.is-card-ctrl {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-inline-input.is-full,
+.xjzl-counter-manager-window .xjzl-cm-inline-select.is-full {
+  width: 100%;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-readonly-val.is-large {
+  font-size: 18px;
+  color: #ffe3a8;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-entries li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-entry-label {
+  color: var(--xc-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-entry-val {
+  color: #fff3da;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-empty {
+  padding: 6px;
+  text-align: center;
+  color: var(--xc-muted);
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-card-foot {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+/* --------------------------------------------------------------------------
+   5. 页签二：「全部管理」列表视图与冲突/批量条
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-manager-window .xjzl-cm-conflict-banner,
+.xjzl-counter-config-window .xjzl-cm-conflict-banner,
+.xjzl-counter-value-window .xjzl-cm-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(226, 174, 72, 0.55);
+  border-radius: 5px;
+  background: rgba(226, 174, 72, 0.14);
+  color: #ffe3a8;
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-conflict-banner[hidden],
+.xjzl-counter-config-window .xjzl-cm-conflict-banner[hidden],
+.xjzl-counter-value-window .xjzl-cm-conflict-banner[hidden] {
+  display: none;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-conflict-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(213, 181, 122, 0.35);
+  border-radius: 5px;
+  background: rgba(213, 181, 122, 0.1);
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list-scroll {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--xc-border);
+  border-radius: 6px;
+  background: var(--xc-surface);
+  transition: border-color 0.2s ease, background-color 0.35s ease;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-row.is-selected {
+  border-color: rgba(213, 181, 122, 0.65);
+  background: rgba(213, 181, 122, 0.08);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-row.is-just-updated {
+  border-color: var(--xc-gold);
+  background: rgba(213, 181, 122, 0.2);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-check {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-icon {
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-icon img {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  border: 1px solid var(--xc-border);
+  object-fit: cover;
+  display: block;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-main {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-title-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-name {
+  font-weight: 700;
+  color: #fff6e6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-custom {
+  background: rgba(91, 181, 123, 0.2);
+  color: #9ae0b2;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-auto {
+  background: rgba(114, 152, 214, 0.18);
+  color: #a9c6f7;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-pinned {
+  background: rgba(213, 181, 122, 0.22);
+  color: #ffe3a8;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-nonzero {
+  background: rgba(114, 152, 214, 0.22);
+  color: #b7d2ff;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-temp {
+  background: rgba(213, 181, 122, 0.2);
+  color: #f3d79e;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-badge.is-modified {
+  background: rgba(185, 68, 62, 0.22);
+  color: #ffb2ad;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--xc-gold);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-source-link:hover {
+  text-decoration: underline;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-source-text {
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-source-text.is-muted {
+  opacity: 0.7;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-reset-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  min-width: 145px;
+  max-width: 240px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-number-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-readonly-val {
+  color: #fff3da;
+  font-family: "Consolas", monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-display-text {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--xc-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-inline-input {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--xc-border);
+  border-radius: 4px;
+  background: var(--xc-bg);
+  color: var(--xc-text);
+  font-size: 12px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-inline-input.is-number {
+  width: 62px;
+  text-align: center;
+  font-family: "Consolas", monospace;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-inline-input.is-string {
+  width: 140px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-max {
+  color: var(--xc-muted);
+  font-family: "Consolas", monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-bool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--xc-border);
+  border-radius: 999px;
+  background: var(--xc-bg);
+  color: var(--xc-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-bool-btn.is-on {
+  border-color: rgba(91, 181, 123, 0.55);
+  background: rgba(91, 181, 123, 0.16);
+  color: #a9e6be;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-inline-select,
+.xjzl-counter-manager-window .xjzl-cm-display-select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--xc-border);
+  border-radius: 4px;
+  background: var(--xc-bg);
+  color: var(--xc-text);
+  font-size: 11px;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-complex-btn {
+  max-width: 210px;
+  overflow: hidden;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-complex-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-display {
+  flex: 0 0 auto;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-col-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-empty,
+.xjzl-counter-value-window .xjzl-cm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-manager-window .xjzl-cm-empty i,
+.xjzl-counter-value-window .xjzl-cm-empty i {
+  font-size: 28px;
+  opacity: 0.55;
+}
+
+.xjzl-counter-manager-window .xjzl-cm-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--xc-border);
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+/* --------------------------------------------------------------------------
+   6. 配置/新建弹窗与复杂值结构化编辑器
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-config-window .xjzl-counter-config-scroll,
+.xjzl-counter-value-window .xjzl-counter-value-scroll {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 62vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-error,
+.xjzl-counter-value-window .xjzl-cc-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid rgba(185, 68, 62, 0.65);
+  border-radius: 5px;
+  background: rgba(185, 68, 62, 0.18);
+  color: #ffc2be;
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid rgba(114, 152, 214, 0.45);
+  border-radius: 5px;
+  background: rgba(114, 152, 214, 0.12);
+  color: #c2d7fb;
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-immutable {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--xc-border);
+  border-radius: 5px;
+  background: var(--xc-surface);
+  font-size: 12px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-config-window .xjzl-cc-immutable code,
+.xjzl-counter-value-window .xjzl-cv-meta code {
+  font-family: "Consolas", monospace;
+  font-size: 11px;
+  color: var(--xc-gold);
+}
+
+.xjzl-counter-config-window .xjzl-cc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-field.is-span-2 {
+  grid-column: span 2;
+}
+
+.xjzl-counter-config-window .xjzl-cc-field > span {
+  color: var(--xc-muted);
+  font-weight: 600;
+}
+
+.xjzl-counter-config-window .xjzl-cc-field :is(input, select, textarea) {
+  padding: 5px 8px;
+  border: 1px solid var(--xc-border);
+  border-radius: 4px;
+  background: var(--xc-surface);
+  color: var(--xc-text);
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--xc-border);
+}
+
+.xjzl-counter-config-window .xjzl-cc-section h3,
+.xjzl-counter-config-window .xjzl-cc-struct-block h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--xc-gold);
+}
+
+.xjzl-counter-config-window .xjzl-cc-rows-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xjzl-counter-config-window .xjzl-cc-rows-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-config-window .xjzl-cc-pair-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.xjzl-counter-config-window .xjzl-cc-pair-row input {
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--xc-border);
+  border-radius: 4px;
+  background: var(--xc-surface);
+  color: var(--xc-text);
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-counter-switch,
+.xjzl-counter-value-window .xjzl-counter-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.xjzl-counter-config-window .xjzl-cc-footer,
+.xjzl-counter-value-window .xjzl-cc-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--xc-border);
+}
+
+.xjzl-counter-config-window .xjzl-cc-footer-right,
+.xjzl-counter-value-window .xjzl-cc-footer-right {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.xjzl-counter-value-window .xjzl-cv-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff6e6;
+}
+
+.xjzl-counter-value-window .xjzl-cv-meta,
+.xjzl-counter-value-window .xjzl-cv-hint {
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-value-window .xjzl-cv-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--xc-text);
+  opacity: 0.85;
+}
+
+/* 递归结构化编辑树（配置弹窗与复杂值弹窗共用） */
+.xjzl-counter-config-window .xjzl-struct-node,
+.xjzl-counter-value-window .xjzl-struct-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-list,
+.xjzl-counter-value-window .xjzl-struct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-row,
+.xjzl-counter-value-window .xjzl-struct-row {
+  border: 1px solid var(--xc-border);
+  border-radius: 5px;
+  background: var(--xc-surface);
+  padding: 6px 8px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-row-head,
+.xjzl-counter-value-window .xjzl-struct-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-index,
+.xjzl-counter-value-window .xjzl-struct-index {
+  min-width: 28px;
+  font-family: "Consolas", monospace;
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-config-window .xjzl-struct-key-wrap,
+.xjzl-counter-value-window .xjzl-struct-key-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 90px;
+  max-width: 150px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-key-label,
+.xjzl-counter-value-window .xjzl-struct-key-label {
+  font-weight: 600;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xjzl-counter-config-window .xjzl-struct-key-raw,
+.xjzl-counter-value-window .xjzl-struct-key-raw {
+  font-family: "Consolas", monospace;
+  font-size: 10px;
+  color: var(--xc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xjzl-counter-config-window .xjzl-struct-value-box,
+.xjzl-counter-value-window .xjzl-struct-value-box {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.xjzl-counter-config-window .xjzl-struct-primitive-input,
+.xjzl-counter-value-window .xjzl-struct-primitive-input,
+.xjzl-counter-config-window .xjzl-struct-key-input,
+.xjzl-counter-value-window .xjzl-struct-key-input,
+.xjzl-counter-config-window .xjzl-struct-type-select,
+.xjzl-counter-value-window .xjzl-struct-type-select {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--xc-border);
+  border-radius: 4px;
+  background: var(--xc-bg);
+  color: var(--xc-text);
+  font-size: 12px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-primitive-input,
+.xjzl-counter-value-window .xjzl-struct-primitive-input {
+  flex: 1 1 120px;
+  min-width: 80px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-ref-badge,
+.xjzl-counter-value-window .xjzl-struct-ref-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(213, 181, 122, 0.16);
+  color: var(--xc-gold);
+  font-size: 11px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-type-tag,
+.xjzl-counter-value-window .xjzl-struct-type-tag {
+  flex: 1 1 auto;
+  font-size: 11px;
+  color: var(--xc-muted);
+}
+
+.xjzl-counter-config-window .xjzl-struct-row-tools,
+.xjzl-counter-value-window .xjzl-struct-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.xjzl-counter-config-window .xjzl-struct-nested,
+.xjzl-counter-value-window .xjzl-struct-nested {
+  margin-top: 6px;
+  padding-left: 12px;
+  border-left: 2px solid rgba(213, 181, 122, 0.25);
+}
+
+.xjzl-counter-config-window .xjzl-struct-add-bar,
+.xjzl-counter-value-window .xjzl-struct-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.xjzl-counter-config-window .xjzl-struct-empty,
+.xjzl-counter-value-window .xjzl-struct-empty {
+  padding: 8px 10px;
+  border: 1px dashed var(--xc-border);
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--xc-muted);
+  text-align: center;
+}
+
+/* --------------------------------------------------------------------------
+   7. 计数器快捷上下文菜单
+   -------------------------------------------------------------------------- */
+
+.xjzl-counter-context-menu {
+  position: fixed;
+  z-index: 9000;
+  min-width: 170px;
+  padding: 5px;
+  border: 1px solid rgba(213, 181, 122, 0.36);
+  border-radius: 6px;
+  background: #1c1e24;
+  color: #ece9e1;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item i {
+  width: 14px;
+  text-align: center;
+  opacity: 0.85;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item:hover:not(:disabled) {
+  background: rgba(213, 181, 122, 0.18);
+  color: #fff6e6;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item.is-danger {
+  color: #ffaaa5;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item.is-danger:hover:not(:disabled) {
+  background: rgba(185, 68, 62, 0.32);
+  color: #fff;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-item.is-active {
+  color: #f3d79e;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-check {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.xjzl-counter-context-menu .xjzl-counter-menu-separator {
+  height: 1px;
+  margin: 3px 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 响应式窄窗口优化（容器查询随 Foundry 窗口自身宽度响应，而非浏览器视口） */
+@container xjzl-cm (max-width: 680px) {
+  .xjzl-counter-manager-window .xjzl-cm-row {
+    flex-wrap: wrap;
+  }
+
+  .xjzl-counter-manager-window .xjzl-cm-col-main {
+    flex: 1 1 calc(100% - 90px);
+  }
+
+  .xjzl-counter-manager-window .xjzl-cm-col-value {
+    min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+  }
+}

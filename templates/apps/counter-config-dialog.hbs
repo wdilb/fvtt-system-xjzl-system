@@ -1,0 +1,268 @@
+{{!-- 新建自定义计数器 / 编辑计数器配置弹窗 --}}
+<div class="xjzl-cc-shell">
+  <div class="xjzl-counter-config-scroll">
+    <div class="xjzl-cm-conflict-banner" {{#unless hasRemoteConflict}}hidden{{/unless}}>
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span class="xjzl-cm-conflict-text">{{localize "XJZL.Counters.Conflict.ConfigUpdated"}}</span>
+      <div class="xjzl-cm-conflict-actions">
+        <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="reloadFromRemote">{{localize "XJZL.Counters.Conflict.Reload"}}</button>
+      </div>
+    </div>
+
+    {{#if errorMessage}}
+    <div class="xjzl-cc-error" role="alert">
+      <i class="fas fa-circle-exclamation" aria-hidden="true"></i>
+      <span>{{errorMessage}}</span>
+    </div>
+    {{/if}}
+
+    {{#if isAutomated}}
+    <div class="xjzl-cc-notice">
+      <i class="fas fa-circle-info" aria-hidden="true"></i>
+      <span>{{localize "XJZL.Counters.Config.AutoRuleNotice"}}</span>
+    </div>
+    {{/if}}
+
+    {{#if isEdit}}
+    <section class="xjzl-cc-immutable">
+      <div><strong>{{localize "XJZL.Counters.Fields.Key"}}：</strong><code>{{immutableKey}}</code></div>
+      <div><strong>{{localize "XJZL.Counters.Fields.Type"}}：</strong><span>{{immutableTypeLabel}}</span></div>
+      <div><strong>{{localize "XJZL.Counters.Fields.Scope"}}：</strong><span>{{immutableScopeLabel}}</span></div>
+      {{#if immutableSourceName}}
+      <div><strong>{{localize "XJZL.Counters.Fields.Source"}}：</strong><span>{{immutableSourceName}}</span></div>
+      {{/if}}
+    </section>
+    {{/if}}
+
+    <div class="xjzl-cc-grid">
+      <label class="xjzl-cc-field is-span-2">
+        <span>{{localize "XJZL.Counters.Fields.Name"}}</span>
+        <input type="text" data-draft-field="name" value="{{draft.name}}"
+          placeholder="{{localize 'XJZL.Counters.Config.NamePlaceholder'}}" {{#unless canEdit}}disabled{{/unless}} />
+      </label>
+
+      {{#if isCreate}}
+      <label class="xjzl-cc-field">
+        <span>{{localize "XJZL.Counters.Fields.Type"}}</span>
+        <select data-draft-field="type" {{#unless canEdit}}disabled{{/unless}}>
+          {{#each typeOptions as |opt|}}
+          <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+      {{/if}}
+
+      <label class="xjzl-cc-field">
+        <span>{{localize "XJZL.Counters.Fields.Reset"}}</span>
+        <select data-draft-field="reset" {{#unless canEdit}}disabled{{/unless}}>
+          {{#each resetOptions as |opt|}}
+          <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+
+      <label class="xjzl-cc-field">
+        <span>{{localize "XJZL.Counters.Fields.Display"}}</span>
+        <select data-draft-field="display" {{#unless canEdit}}disabled{{/unless}}>
+          {{#each displayOptions as |opt|}}
+          <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+
+      <label class="xjzl-cc-field is-span-2">
+        <span>{{localize "XJZL.Counters.Fields.Description"}}</span>
+        <textarea rows="2" data-draft-field="description"
+          placeholder="{{localize 'XJZL.Counters.Config.DescriptionPlaceholder'}}" {{#unless canEdit}}disabled{{/unless}}>{{draft.description}}</textarea>
+      </label>
+    </div>
+
+    {{!-- 类型专属配置 --}}
+    <section class="xjzl-cc-section">
+      <h3>{{localize "XJZL.Counters.Config.TypeSettingsHeading"}}</h3>
+
+      {{#if isNumber}}
+      <div class="xjzl-cc-grid">
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.Min"}}</span>
+          <input type="number" step="any" data-draft-field="min" value="{{draft.min}}"
+            placeholder="{{localize 'XJZL.Counters.Config.OptionalUnbounded'}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.Max"}}</span>
+          <input type="number" step="any" data-draft-field="max" value="{{draft.max}}"
+            placeholder="{{localize 'XJZL.Counters.Config.OptionalUnbounded'}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.Initial"}}</span>
+          <input type="number" step="any" data-draft-field="initialNumber" value="{{draft.initialNumber}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        {{#if isCreate}}
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.CurrentValue"}}</span>
+          <input type="number" step="any" data-draft-field="valueNumber" value="{{draft.valueNumber}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{#if isBoolean}}
+      <div class="xjzl-cc-grid">
+        <label class="xjzl-counter-switch">
+          <input type="checkbox" data-draft-field="initialBool" {{checked draft.initialBool}} {{#unless canEdit}}disabled{{/unless}} />
+          <span>{{localize "XJZL.Counters.Fields.Initial"}}</span>
+        </label>
+        {{#if isCreate}}
+        <label class="xjzl-counter-switch">
+          <input type="checkbox" data-draft-field="valueBool" {{checked draft.valueBool}} {{#unless canEdit}}disabled{{/unless}} />
+          <span>{{localize "XJZL.Counters.Fields.CurrentValue"}}</span>
+        </label>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{#if isString}}
+      <div class="xjzl-cc-grid">
+        <label class="xjzl-cc-field is-span-2">
+          <span>{{localize "XJZL.Counters.Fields.Initial"}}</span>
+          <input type="text" data-draft-field="initialString" value="{{draft.initialString}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        {{#if isCreate}}
+        <label class="xjzl-cc-field is-span-2">
+          <span>{{localize "XJZL.Counters.Fields.CurrentValue"}}</span>
+          <input type="text" data-draft-field="valueString" value="{{draft.valueString}}" {{#unless canEdit}}disabled{{/unless}} />
+        </label>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{#if isSelect}}
+      <div class="xjzl-cc-rows-editor">
+        <div class="xjzl-cc-rows-head">
+          <span>{{localize "XJZL.Counters.Config.ChoicesLabel"}}</span>
+          {{#if canEdit}}
+          <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="addChoiceRow">
+            <i class="fas fa-plus" aria-hidden="true"></i>
+            <span>{{localize "XJZL.Counters.Config.AddChoice"}}</span>
+          </button>
+          {{/if}}
+        </div>
+        {{#each draft.choiceRows as |row|}}
+        <div class="xjzl-cc-pair-row">
+          <input type="text" data-choice-idx="{{@index}}" data-choice-part="value" value="{{row.value}}"
+            placeholder="{{localize 'XJZL.Counters.Config.ChoiceValuePlaceholder'}}" {{#unless ../canEdit}}disabled{{/unless}} />
+          <input type="text" data-choice-idx="{{@index}}" data-choice-part="label" value="{{row.label}}"
+            placeholder="{{localize 'XJZL.Counters.Config.ChoiceLabelPlaceholder'}}" {{#unless ../canEdit}}disabled{{/unless}} />
+          {{#if ../canEdit}}
+          <button type="button" class="xjzl-counter-icon-btn is-danger" data-action="removeChoiceRow" data-index="{{@index}}"
+            aria-label="{{localize 'XJZL.UI.Delete'}}">
+            <i class="fas fa-trash" aria-hidden="true"></i>
+          </button>
+          {{/if}}
+        </div>
+        {{/each}}
+      </div>
+
+      <div class="xjzl-cc-grid">
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.Initial"}}</span>
+          <select data-draft-field="initialSelect" {{#unless canEdit}}disabled{{/unless}}>
+            <option value="">{{localize "XJZL.Counters.Unselected"}}</option>
+            {{#each selectPreviewOptions as |opt|}}
+            <option value="{{opt.value}}" {{#if opt.selectedInitial}}selected{{/if}}>{{opt.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+        {{#if isCreate}}
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Fields.CurrentValue"}}</span>
+          <select data-draft-field="valueSelect" {{#unless canEdit}}disabled{{/unless}}>
+            <option value="">{{localize "XJZL.Counters.Unselected"}}</option>
+            {{#each selectPreviewOptions as |opt|}}
+            <option value="{{opt.value}}" {{#if opt.selectedValue}}selected{{/if}}>{{opt.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{#if isArray}}
+      <div class="xjzl-cc-grid">
+        <label class="xjzl-cc-field">
+          <span>{{localize "XJZL.Counters.Config.ItemTypeLabel"}}</span>
+          <select data-draft-field="itemType" {{#unless canEdit}}disabled{{/unless}}>
+            {{#each itemTypeOptions as |opt|}}
+            <option value="{{opt.value}}" {{#if opt.selected}}selected{{/if}}>{{opt.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+      </div>
+      {{/if}}
+
+      {{#if isComplex}}
+      <div class="xjzl-cc-rows-editor">
+        <div class="xjzl-cc-rows-head">
+          <span>{{localize "XJZL.Counters.Config.FieldLabelsTitle"}}</span>
+          {{#if canEdit}}
+          <button type="button" class="xjzl-counter-btn is-subtle is-small" data-action="addLabelRow">
+            <i class="fas fa-plus" aria-hidden="true"></i>
+            <span>{{localize "XJZL.Counters.Config.AddFieldLabel"}}</span>
+          </button>
+          {{/if}}
+        </div>
+        {{#each draft.fieldLabelRows as |row|}}
+        <div class="xjzl-cc-pair-row">
+          <input type="text" data-label-idx="{{@index}}" data-label-part="key" value="{{row.key}}"
+            placeholder="{{localize 'XJZL.Counters.Config.FieldKeyPlaceholder'}}" {{#unless ../canEdit}}disabled{{/unless}} />
+          <input type="text" data-label-idx="{{@index}}" data-label-part="label" value="{{row.label}}"
+            placeholder="{{localize 'XJZL.Counters.Config.FieldLabelPlaceholder'}}" {{#unless ../canEdit}}disabled{{/unless}} />
+          {{#if ../canEdit}}
+          <button type="button" class="xjzl-counter-icon-btn is-danger" data-action="removeLabelRow" data-index="{{@index}}"
+            aria-label="{{localize 'XJZL.UI.Delete'}}">
+            <i class="fas fa-trash" aria-hidden="true"></i>
+          </button>
+          {{/if}}
+        </div>
+        {{else}}
+        <div class="xjzl-struct-empty">{{localize "XJZL.Counters.Config.NoFieldLabels"}}</div>
+        {{/each}}
+      </div>
+
+      <div class="xjzl-cc-struct-block">
+        <h4>{{localize "XJZL.Counters.Fields.Initial"}}</h4>
+        <div data-struct-mount="initial"></div>
+      </div>
+
+      {{#if isCreate}}
+      <div class="xjzl-cc-struct-block">
+        <h4>{{localize "XJZL.Counters.Fields.CurrentValue"}}</h4>
+        <div data-struct-mount="value"></div>
+      </div>
+      {{/if}}
+      {{/if}}
+    </section>
+  </div>
+
+  <footer class="xjzl-cc-footer">
+    <div class="xjzl-cc-footer-left">
+      {{#if hasDefaults}}
+        {{#if canEdit}}
+        <button type="button" class="xjzl-counter-btn is-subtle" data-action="restoreDefaults">
+          <i class="fas fa-clock-rotate-left" aria-hidden="true"></i>
+          <span>{{localize "XJZL.Counters.Actions.RestoreDefaults"}}</span>
+        </button>
+        {{/if}}
+      {{/if}}
+    </div>
+    <div class="xjzl-cc-footer-right">
+      <button type="button" class="xjzl-counter-btn is-subtle" data-action="cancelConfig">{{localize "XJZL.UI.Cancel"}}</button>
+      {{#if canEdit}}
+      <button type="button" class="xjzl-counter-btn is-primary" data-action="submitConfig">
+        <i class="fas fa-check" aria-hidden="true"></i>
+        <span>{{#if isCreate}}{{localize "XJZL.Counters.Actions.CreateSubmit"}}{{else}}{{localize "XJZL.Counters.Actions.Save"}}{{/if}}</span>
+      </button>
+      {{/if}}
+    </div>
+  </footer>
+</div>

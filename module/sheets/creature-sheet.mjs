@@ -5,6 +5,7 @@ import { localizeConfig } from "../utils/utils.mjs";
 import { prepareEffects, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
 import { CreatureCheckEditor } from "../applications/creature-check-editor.mjs";
+import { prepareCounterBadge, openCounterManagerForActor } from "./behaviors/counter-interactions.mjs";
 const { ActorSheetV2 } = foundry.applications.sheets;
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -38,7 +39,9 @@ export class XJZLCreatureSheet extends HandlebarsApplicationMixin(ActorSheetV2) 
             // 特效交互（与人物卡一致）
             deleteEffect: XJZLCreatureSheet.prototype._onDeleteEffect,
             // 设为常用
-            togglePinnedAbility: XJZLCreatureSheet.prototype._onTogglePinnedAbility
+            togglePinnedAbility: XJZLCreatureSheet.prototype._onTogglePinnedAbility,
+            // 计数器管理窗口
+            openCounters: XJZLCreatureSheet.prototype._onOpenCounters
         }
     };
 
@@ -70,6 +73,8 @@ export class XJZLCreatureSheet extends HandlebarsApplicationMixin(ActorSheetV2) 
 
         // 准备非被动 AE（与人物卡共享同一逻辑）
         prepareEffects(this, context);
+        // 准备计数器入口角标（仅统计置顶及激活的有值项）
+        prepareCounterBadge(this, context);
 
         // 阅读信息独立于编辑入口，避免打开配置才能获知规则；派生标记只放在展示副本中。
         const pinnedList = actor.getFlag("xjzl-system", "pinnedMoves") || [];
@@ -319,6 +324,11 @@ export class XJZLCreatureSheet extends HandlebarsApplicationMixin(ActorSheetV2) 
 
     async _onDeleteEffect(event, target) {
         return onDeleteEffect(this, event, target);
+    }
+
+    _onOpenCounters(event) {
+        event.preventDefault();
+        openCounterManagerForActor(this.document);
     }
 
     /**

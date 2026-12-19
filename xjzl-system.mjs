@@ -2212,6 +2212,9 @@ async function preloadHandlebarsTemplates() {
     "systems/xjzl-system/templates/apps/combat-meter.hbs",//数据统计
     "systems/xjzl-system/templates/apps/combat-score.hbs",//数据评分
     "systems/xjzl-system/templates/apps/encounter-runtime.hbs", // 战局运行 HUD
+    "systems/xjzl-system/templates/apps/counter-manager.hbs", // 角色计数器管理窗口
+    "systems/xjzl-system/templates/apps/counter-config-dialog.hbs", // 角色计数器配置/新建弹窗
+    "systems/xjzl-system/templates/apps/counter-value-dialog.hbs", // 角色计数器复杂值编辑器
     // 向导界面
     "systems/xjzl-system/templates/apps/character-wizard/sidebar.hbs",
     "systems/xjzl-system/templates/apps/character-wizard/main.hbs",
