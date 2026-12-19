@@ -4,6 +4,22 @@
  * ==============================================================================
  */
 
+import {
+    MAX_DRAW_AMOUNT,
+    CREATURE_GRADE_RANK,
+    normalizeDrawAmount,
+    normalizePickCount,
+    getDefaultThemeForTab,
+    normalizeDrawTheme,
+    getCompatiblePoolTabs,
+    normalizeMixMode,
+    rollWeightedItems,
+    rollFromSources,
+    buildRarityPresentation,
+    createLootChatCard,
+    CompendiumDrawManager
+} from "../managers/compendium-draw-manager.mjs";
+
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
@@ -11,15 +27,6 @@ const renderTemplate = foundry.applications.handlebars.renderTemplate;
 const INITIAL_PAGE = 60;
 const PAGE_STEP = 60;
 const MAX_RENDER = 500;
-
-/** 单次随机抽取的数量上限：宏参数与弹窗输入共用，防止 Infinity/笔误大数让抽取循环卡死页面。 */
-const MAX_DRAW_AMOUNT = 100;
-
-/**
- * 野兽品级 → 品质序（与武学/内功的 tier 1-3 同构）。
- * 排序、抽取权重、卡片稀有度表现共用此映射，把野兽纳入既有"品阶"体系。
- */
-const CREATURE_GRADE_RANK = { fan: 1, meng: 2, zhen: 3 };
 
 /** 野兽体型 → 本地化键（creature-sheet 同源；CONFIG 未提供，仅供筛选器与卡片徽标使用）。 */
 const CREATURE_SIZES = {
@@ -29,18 +36,6 @@ const CREATURE_SIZES = {
     large: "XJZL.Creature.Sizes.Large",
     huge: "XJZL.Creature.Sizes.Huge"
 };
-
-/**
- * 归一化抽取数量：收敛到 [1, MAX_DRAW_AMOUNT] 的整数。
- * Infinity 必须在此拦下——它能穿透 Math.max/Math.floor 原样进入抽取循环造成死循环。
- * @param {number} value 原始数量（宏/弹窗/调用方传入，可能为 NaN、Infinity 或超大数）
- * @returns {number} 合法整数数量
- */
-function normalizeDrawAmount(value) {
-    const parsed = Math.floor(Number(value));
-    if (!Number.isFinite(parsed)) return 1;
-    return Math.min(MAX_DRAW_AMOUNT, Math.max(1, parsed));
-}
 
 export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(ApplicationV2) {
 
@@ -499,6 +494,7 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
             state.visibleCount = INITIAL_PAGE; // 搜索变化回到初屏
             // 局部刷新：只更新内容区，保持侧边栏状态和光标
             this.render({ parts: ["content"] });
+            this._syncNavFilterBadges();
         }
     }
 
@@ -577,6 +573,7 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
 
         state.visibleCount = INITIAL_PAGE;
         this.render({ parts: ["content"] });
+        this._syncNavFilterBadges();
     }
 
     _onResetFilters() {
@@ -597,6 +594,53 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
         });
 
         this.render({ parts: ["content"] });
+        this._syncNavFilterBadges();
+    }
+
+    /** 判断指定分类当前是否有生效的筛选或搜索条件。 */
+    _hasActiveTabFilter(tab) {
+        const state = this.browserState.tabs[tab];
+        if (!state) return false;
+        if (state.searchQuery?.trim()) return true;
+        return Object.values(state.filters || {}).some(set => set?.size > 0);
+    }
+
+    /** 生成指定分类当前筛选条件的可读摘要（用于顶部 Tab 与合池胶囊悬浮提示）。 */
+    _buildTabFilterSummary(tab) {
+        const state = this.browserState.tabs[tab];
+        if (!state) return "";
+        const parts = [];
+        const query = state.searchQuery?.trim();
+        if (query) {
+            parts.push(game.i18n.format("XJZL.CompendiumBrowser.Random.TabFilterSearch", { query }));
+        }
+        const configs = this.filterConfig[tab] || [];
+        for (const [key, set] of Object.entries(state.filters || {})) {
+            if (!set?.size) continue;
+            const cfg = configs.find(c => c.key === key);
+            const groupLabel = cfg ? game.i18n.localize(cfg.label) : key;
+            const valueLabels = [...set].map(val => {
+                const labelKey = cfg?.options?.[val];
+                return labelKey ? game.i18n.localize(labelKey) : val;
+            });
+            parts.push(`${groupLabel}：${valueLabels.join("/")}`);
+        }
+        if (parts.length === 0) return "";
+        return game.i18n.format("XJZL.CompendiumBrowser.Random.TabFilterTooltip", { summary: parts.join(" · ") });
+    }
+
+    /** 就地同步顶部导航栏各 Tab 的筛选金点与 tooltip，避免局部筛选时重绘整条导航。 */
+    _syncNavFilterBadges() {
+        const nav = this.element?.querySelector(".xjzl-nav-tabs");
+        if (!nav) return;
+        for (const btn of nav.querySelectorAll(".xjzl-cb-tab-btn[data-tab]")) {
+            const tabId = btn.dataset.tab;
+            const hasFilter = this._hasActiveTabFilter(tabId);
+            btn.classList.toggle("has-active-filter", hasFilter);
+            const tip = hasFilter ? this._buildTabFilterSummary(tabId) : "";
+            if (tip) btn.dataset.tooltip = tip;
+            else delete btn.dataset.tooltip;
+        }
     }
 
     /**
@@ -736,7 +780,15 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
 
         return {
             isLoaded: this.isLoaded,
-            tabs: XJZLCompendiumBrowser.TABS.map(tab => ({ ...tab, label: game.i18n.localize(tab.label) })),
+            tabs: XJZLCompendiumBrowser.TABS.map(tab => {
+                const hasFilter = this._hasActiveTabFilter(tab.id);
+                return {
+                    ...tab,
+                    label: game.i18n.localize(tab.label),
+                    hasFilter,
+                    filterTooltip: hasFilter ? this._buildTabFilterSummary(tab.id) : ""
+                };
+            }),
             activeTab: activeTab,
             cardListHtml: cardListHtml,
             totalCount: totalCount,
@@ -998,91 +1050,63 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
     /* -------------------------------------------- */
 
     /**
-     * 从指定范围随机抽取物品。
-     * 抽取范围由筛选集合与搜索词共同决定；可用 options.filters / options.query 显式覆盖，
-     * 未传入时回退到指定 Tab 当前的已选筛集与搜索框内容（维持 UI 对话框行为）。
+     * 从指定范围（单分类或多分类合池）随机抽取物品。
+     * 抽取范围由筛选集合与搜索词共同决定；可用 options.sources 或 options.tab/filters/query 显式覆盖，
+     * 未传入时回退到指定 Tab 当前的已选筛集与搜索框内容。
      */
     async randomize(options = {}) {
-        const tab = options.tab || this.browserState.activeTab;
-        const filters = options.filters || this.browserState.tabs[tab]?.filters || {};
-        const query = options.query ?? this.browserState.tabs[tab]?.searchQuery ?? "";
         const amount = normalizeDrawAmount(options.amount);
         const useWeight = options.weighted ?? true;
-        const rawItems = this.cachedData[tab] || [];
+        const mixMode = normalizeMixMode(options.mixMode);
 
-        // 1. 获取候选池
-        const pool = this._filterItems(rawItems, filters, query);
-        if (pool.length === 0) {
-            ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.State.NoFilteredItems", { tab }));
+        // 支持多来源合池与单分类回退
+        const hasSources = Array.isArray(options.sources) && options.sources.length > 0;
+        let rolled;
+        if (hasSources) {
+            const builtSources = options.sources.map(src => {
+                const srcTab = src.tab || this.browserState.activeTab;
+                const srcFilters = src.filters
+                    ? this._normalizeFilters(src.filters)
+                    : (this.browserState.tabs[srcTab]?.filters || {});
+                const srcQuery = src.query ?? this.browserState.tabs[srcTab]?.searchQuery ?? "";
+                const pool = this._filterItems(this.cachedData[srcTab] || [], srcFilters, srcQuery);
+                return { tab: srcTab, pool, poolWeight: src.poolWeight };
+            }).filter(src => src.pool.length > 0);
+
+            if (builtSources.length === 0) {
+                ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.State.EmptyPool"));
+                return [];
+            }
+            rolled = rollFromSources(builtSources, {
+                amount,
+                weighted: useWeight,
+                customWeights: options.customWeights || null,
+                mixMode
+            });
+        } else {
+            const tab = options.tab || this.browserState.activeTab;
+            const filters = options.filters || this.browserState.tabs[tab]?.filters || {};
+            const query = options.query ?? this.browserState.tabs[tab]?.searchQuery ?? "";
+            const rawItems = this.cachedData[tab] || [];
+            const pool = this._filterItems(rawItems, filters, query);
+            if (pool.length === 0) {
+                ui.notifications.warn(game.i18n.format("XJZL.CompendiumBrowser.State.NoFilteredItems", { tab }));
+                return [];
+            }
+            rolled = rollWeightedItems(pool, {
+                amount,
+                weighted: useWeight,
+                customWeights: options.customWeights || null
+            });
+        }
+
+        if (rolled.zeroWeight) {
+            ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.State.ZeroWeight"));
             return [];
         }
 
-        // 2. 权重配置
-        const tierWeights = options.customWeights || { 1: 100, 2: 20, 3: 5 };
-        const qualityWeights = options.customWeights || { 0: 100, 1: 60, 2: 30, 3: 10, 4: 2 };
-
-        /**
-         * 辅助函数：获取单个物品权重
-         * @param {Object} item
-         */
-        const getWeight = (item) => {
-            if (!useWeight) return 1;
-            const sys = item.system;
-            const isTier = item.type === "wuxue" || item.type === "neigong" || item.type === "creature";
-            // 野兽品级 fan/meng/zhen 先映射为 1-3，与武学/内功共用 tier 权重表
-            const grade = item.type === "creature" ? CREATURE_GRADE_RANK[sys.type] ?? 1 : sys.tier ?? 1;
-            const weight = isTier ? tierWeights[grade] : qualityWeights[sys.quality ?? 0];
-            // 仅对"权重表未覆盖该品级"兜底为 10；不能用 || 10，否则显式配置的 0（排除该品级）会被改写成 10
-            return Number.isFinite(weight) ? weight : 10;
-        };
-
-        const results = [];
-
-        // 3. 抽取逻辑
-        if (useWeight) {
-            // 避免 map 创建大量临时对象。采用即时计算法。
-            // 如果抽取数量很大，可以先计算总权重，再二分查找（CDF），但此处 loop amount 较小，直接遍历即可。
-
-            // 3.1 计算总权重
-            let totalWeight = 0;
-            for (const item of pool) {
-                totalWeight += getWeight(item);
-            }
-
-            // 全部品级权重为 0 时没有可抽对象；否则游标法里 random<=0 恒成立，会固定抽到第一个
-            if (totalWeight <= 0) {
-                ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.State.ZeroWeight"));
-                return [];
-            }
-
-            // 3.2 循环抽取
-            for (let i = 0; i < amount; i++) {
-                let random = Math.random() * totalWeight;
-                let selected = null;
-
-                // 游标法选择：命中必须用严格小于——Math.random() 可能恰为 0，
-                // 用 <= 0 时累计权重仍为 0 的零权重项会被误选
-                for (const item of pool) {
-                    random -= getWeight(item);
-                    if (random < 0) {
-                        selected = item;
-                        break;
-                    }
-                }
-                // 浮点数兜底同样只取正权重项；前置的 totalWeight 守卫保证正权重项必然存在
-                if (!selected) selected = pool.findLast(item => getWeight(item) > 0);
-                results.push(foundry.utils.deepClone(selected));
-            }
-        } else {
-            // 纯随机
-            for (let i = 0; i < amount; i++) {
-                const idx = Math.floor(Math.random() * pool.length);
-                results.push(foundry.utils.deepClone(pool[idx]));
-            }
-        }
-
-        console.log(`XJZL Randomizer | Results:`, results);
-        return results;
+        console.log(`XJZL Randomizer | Results:`, rolled.items);
+        return rolled.items;
     }
 
     /**
@@ -1114,22 +1138,28 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
      * @returns {Promise<Array>} 抽中的索引条目；候选池为空或全部品级权重为 0 时返回空数组
      */
     async randomDraw(options = {}) {
-        const tab = options.tab || this.browserState.activeTab;
-
         // 世界刚就绪时自动索引可能仍在进行；loadData 内部做并发去重，宏不会触发二次全量重建
         if (!this.isLoaded) await this.loadData();
 
-        const filters = this._normalizeFilters(options.filters);
-
         const amount = normalizeDrawAmount(options.amount);
-        const items = await this.randomize({
-            tab,
-            filters,
-            query: options.query ?? "",
-            amount,
-            weighted: true,
-            customWeights: options.weights
-        });
+        const hasSources = Array.isArray(options.sources) && options.sources.length > 0;
+        const tab = hasSources ? (options.sources[0]?.tab || this.browserState.activeTab) : (options.tab || this.browserState.activeTab);
+        const items = await this.randomize(hasSources
+            ? {
+                sources: options.sources,
+                mixMode: options.mixMode,
+                amount,
+                weighted: true,
+                customWeights: options.weights
+            }
+            : {
+                tab,
+                filters: this._normalizeFilters(options.filters),
+                query: options.query ?? "",
+                amount,
+                weighted: true,
+                customWeights: options.weights
+            });
 
         if (items.length) {
             await this._generateLootChatCard(items, {
@@ -1141,8 +1171,72 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
     }
 
     /**
-     * 抽取/导出宏的共用侧边栏入口：打开配置弹窗（数量/发送者/标题/权重），
-     * 按弹窗内点击的动作分派——"抽取"走演出与战利品卡，"导出宏"把配置复制为宏代码。
+     * 公开宏入口：GM 向在线玩家（或指定用户列表）派发宝匣抽取机会。
+     * 支持单分类（tab + filters + query）与多分类合池（sources + mixMode）。
+     */
+    async dispatchDraw(options = {}) {
+        if (!game.user?.isGM) {
+            ui.notifications.error(game.i18n.localize("XJZL.CompendiumBrowser.Dispatch.ErrorGmOnly"));
+            return null;
+        }
+        if (!this.isLoaded) await this.loadData();
+
+        const hasSources = Array.isArray(options.sources) && options.sources.length > 0;
+        const sources = hasSources
+            ? options.sources.map(src => {
+                const srcTab = src.tab || this.browserState.activeTab;
+                return {
+                    tab: srcTab,
+                    filters: Object.fromEntries(
+                        Object.entries(this._normalizeFilters(src.filters)).map(([key, set]) => [key, [...set]])
+                    ),
+                    query: src.query ?? "",
+                    poolWeight: src.poolWeight
+                };
+            })
+            : [{
+                tab: options.tab || this.browserState.activeTab,
+                filters: Object.fromEntries(
+                    Object.entries(this._normalizeFilters(options.filters)).map(([key, set]) => [key, [...set]])
+                ),
+                query: options.query ?? "",
+                poolWeight: 1
+            }];
+
+        const primaryTab = sources[0].tab;
+        const amount = normalizeDrawAmount(options.amount);
+        const pickCount = normalizePickCount(options.pickCount, amount);
+        const theme = normalizeDrawTheme(options.theme, primaryTab);
+
+        let recipientIds;
+        if (Array.isArray(options.recipients)) {
+            recipientIds = options.recipients.map(String);
+        } else {
+            recipientIds = game.users.filter(u => u.active && !u.isGM).map(u => u.id);
+        }
+        if (recipientIds.length === 0) {
+            ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.Dispatch.ErrorNoRecipients"));
+            return null;
+        }
+
+        return CompendiumDrawManager.dispatchFromBrowser(this, {
+            amount,
+            pickCount,
+            uniqueAcrossUsers: Boolean(options.uniqueAcrossUsers),
+            theme,
+            mixMode: options.mixMode,
+            sources,
+            weights: options.weights || null,
+            alias: options.alias ?? game.i18n.localize("XJZL.CompendiumBrowser.Random.DefaultAlias"),
+            title: options.title ?? game.i18n.localize("XJZL.CompendiumBrowser.Random.Title"),
+            recipientIds,
+            snapshot: sources[0]
+        });
+    }
+
+    /**
+     * 抽取/导出宏的共用侧边栏入口：打开配置弹窗（模式/来源合池/外观/受邀玩家/数量/择取/权重），
+     * 按弹窗内点击的动作分派——"派发"走多人宝匣，"自抽"走本地抽取，"导出宏"复制宏代码。
      */
     async _onRandomizeClick(event) {
         event.preventDefault();
@@ -1151,20 +1245,30 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
 
         if (result.action === "export") return this._exportRandomMacro(result);
 
-        // 用打开弹窗时的快照抽取，而非提交时的实时状态（弹窗期间用户可能已切换分类/筛选）
+        if (result.mode === "dispatch") {
+            return CompendiumDrawManager.dispatchFromBrowser(this, result);
+        }
+
+        // 用打开弹窗时的快照（支持多分类合池），而非提交时的实时状态
         const items = await this.randomize({
-            tab: result.snapshot.tab,
-            filters: this._normalizeFilters(result.snapshot.filters),
-            query: result.snapshot.query,
+            sources: result.sources,
+            mixMode: result.mixMode,
             amount: result.amount,
             weighted: true,
             customWeights: result.weights
         });
         if (items.length) {
-            if (game.settings.get("xjzl-system", "enableCompendiumDrawAnimation")) {
-                await this._playDrawAnimation(items, result);
+            const shouldAnimate = game.user?.isGM
+                ? Boolean(result.playAnimation)
+                : Boolean(game.settings.get("xjzl-system", "enableCompendiumDrawAnimation"));
+            if (shouldAnimate) {
+                await this._playDrawAnimation(items, { title: result.title });
             }
-            await this._generateLootChatCard(items, result);
+            await this._generateLootChatCard(items, {
+                alias: result.alias,
+                title: result.title,
+                theme: game.user?.isGM ? "archive" : getDefaultThemeForTab(result.snapshot.tab)
+            });
         }
     }
 
@@ -1212,28 +1316,74 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
     async _showRandomDialog() {
         const { DialogV2 } = foundry.applications.api;
         const activeTab = this.browserState.activeTab;
-        const state = this._currentTabState;
-        // 候选池与 randomize 同条件：当前 Tab 筛选 + 搜索框输入（空参即回退到当前 Tab 状态）
-        const currentPool = this._filterItems(this.cachedData[activeTab] || []);
 
-        // 空池终止必须显式返回 null：V14 的 ui.notifications.warn 返回通知对象（真值），
-        // 直接 return 会被调用方当成有效表单结果继续抽取，造成重复警告
-        if (currentPool.length === 0) {
+        // 先计算同品级体系所有可合池分类（如武学+内功）各自筛选后的候选数，
+        // 避免当前分类筛空时误拦住仍有候选的同体系其他分类。
+        const compatibleTabs = getCompatiblePoolTabs(activeTab);
+        const tabMetaMap = new Map(XJZLCompendiumBrowser.TABS.map(t => [t.id, t]));
+        const snapshotByTab = {};
+        const poolSources = compatibleTabs.map(tabId => {
+            const tabState = this.browserState.tabs[tabId] || { searchQuery: "", filters: {} };
+            const tabPool = this._filterItems(this.cachedData[tabId] || [], tabState.filters || {}, tabState.searchQuery ?? "");
+            const meta = tabMetaMap.get(tabId);
+            const hasFilter = this._hasActiveTabFilter(tabId);
+            snapshotByTab[tabId] = {
+                tab: tabId,
+                query: tabState.searchQuery ?? "",
+                filters: Object.fromEntries(Object.entries(tabState.filters || {}).map(([key, set]) => [key, [...set]]))
+            };
+            return {
+                tab: tabId,
+                label: meta ? game.i18n.localize(meta.label) : tabId,
+                count: tabPool.length,
+                isEmpty: tabPool.length === 0,
+                checked: false,
+                hasFilter,
+                filterTooltip: hasFilter ? this._buildTabFilterSummary(tabId) : ""
+            };
+        });
+
+        const firstNonEmpty = poolSources.find(src => src.tab === activeTab && !src.isEmpty)
+            || poolSources.find(src => !src.isEmpty);
+        // 空池终止必须显式返回 null：V14 的 ui.notifications.warn 返回通知对象（真值）
+        if (!firstNonEmpty) {
             ui.notifications.warn(game.i18n.localize("XJZL.CompendiumBrowser.State.EmptyPool"));
             return null;
         }
-
-        // 打开弹窗即定格分类/筛选/搜索，抽取与导出都以此为准
-        const snapshot = {
-            tab: activeTab,
-            query: state.searchQuery,
-            filters: Object.fromEntries(Object.entries(state.filters).map(([key, set]) => [key, [...set]]))
-        };
+        firstNonEmpty.checked = true;
+        const snapshot = snapshotByTab[firstNonEmpty.tab];
+        const hasMultiSourceOptions = poolSources.length > 1;
 
         // 野兽与武学/内功同为三档品级（w_1..w_3 表单结构）
         const isTier = ["wuxue", "neigong", "creature"].includes(activeTab);
+        const isGM = Boolean(game.user?.isGM);
+        const defaultMode = isGM ? "dispatch" : "self";
+        const defaultTheme = getDefaultThemeForTab(activeTab);
 
         const localize = key => game.i18n.localize(`XJZL.CompendiumBrowser.Random.${key}`);
+        const dLoc = key => game.i18n.localize(`XJZL.CompendiumBrowser.Dispatch.${key}`);
+
+        // 受邀玩家列表：默认勾选所有在线非 GM 玩家；末尾附自己（默认未勾选）供单人测试
+        const recipientOptions = [];
+        if (isGM) {
+            const onlinePlayers = game.users.filter(u => u.active && !u.isGM);
+            for (const u of onlinePlayers) {
+                const actorName = u.character?.name || "";
+                recipientOptions.push({
+                    id: u.id,
+                    label: actorName && actorName !== u.name ? `${actorName}（${u.name}）` : (actorName || u.name),
+                    checked: true,
+                    isSelfGm: false
+                });
+            }
+            recipientOptions.push({
+                id: game.user.id,
+                label: dLoc("SelfTestOption"),
+                checked: false,
+                isSelfGm: true
+            });
+        }
+        const hasOnlinePlayers = recipientOptions.some(opt => !opt.isSelfGm);
 
         // 权重行数据驱动模板渲染；input name 保持 w_* 命名，callback 的取值逻辑不变
         const weightList = this._getWeightRows(activeTab);
@@ -1241,43 +1391,194 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
         const content = await renderTemplate(
             "systems/xjzl-system/templates/apps/compendiumbrowser/random-dialog.hbs",
             {
+                isGM,
+                defaultMode,
+                defaultTheme,
+                hasMultiSourceOptions,
+                poolSources,
+                sourcesLabel: localize("SourcesLabel"),
+                sourcesHint: localize("SourcesHint"),
+                mixModeLabel: localize("MixModeLabel"),
+                mixModeRatioLabel: localize("MixModeRatio"),
+                mixModeNaturalLabel: localize("MixModeNatural"),
+                ratioWeightHint: localize("RatioWeightHint"),
                 amount: 1,
+                pickCount: 0,
                 alias: game.i18n.localize("XJZL.CompendiumBrowser.Random.DefaultAlias"),
                 title: game.i18n.localize("XJZL.CompendiumBrowser.Random.Title"),
                 amountLabel: localize("Amount"),
+                pickCountLabel: localize("PickCount"),
+                pickCountHint: localize("PickCountHint"),
                 senderLabel: localize("Sender"),
                 titleLabel: localize("TitleField"),
                 weightLegend: localize("WeightTitle"),
-                poolLabel: game.i18n.localize("XJZL.CompendiumBrowser.Random.Pool", { count: currentPool.length }),
-                isTier: isTier,
-                weights: weightList
+                poolLabel: game.i18n.format("XJZL.CompendiumBrowser.Random.Pool", { count: firstNonEmpty.count }),
+                isTier,
+                weights: weightList,
+                recipientOptions,
+                hasOnlinePlayers,
+                modeDispatchLabel: dLoc("ModeDispatch"),
+                modeSelfLabel: dLoc("ModeSelf"),
+                recipientsLabel: dLoc("RecipientsLabel"),
+                selectAllLabel: dLoc("SelectAll"),
+                clearAllLabel: dLoc("ClearAll"),
+                noOnlinePlayersHint: dLoc("NoOnlinePlayers"),
+                uniqueLabel: dLoc("UniqueAcrossUsers"),
+                playAnimLabel: localize("PlayAnimation")
             }
         );
+
+        const submitDispatchLabel = dLoc("SubmitDispatch");
+        const submitSelfLabel = localize("Draw");
 
         // 两个动作读取同一份表单，仅在返回值里带上各自 action 供调用方分派
         const readForm = action => (event, button) => {
             const form = button.form;
             const w = {};
             if (isTier) [1, 2, 3].forEach(i => w[i] = parseInt(form.elements[`w_${i}`].value) || 0);
-            else[0, 1, 2, 3, 4].forEach(i => w[i] = parseInt(form.elements[`w_${i}`].value) || 0);
+            else [0, 1, 2, 3, 4].forEach(i => w[i] = parseInt(form.elements[`w_${i}`].value) || 0);
+
+            const mode = isGM ? (form.elements.drawMode?.value || defaultMode) : "self";
+            const amount = normalizeDrawAmount(form.elements.amount?.value);
+            const pickCount = normalizePickCount(form.elements.pickCount?.value, amount);
+            const theme = normalizeDrawTheme(form.elements.drawTheme?.value, activeTab);
+            const recipientIds = Array.from(form.querySelectorAll("input[name='recipientIds']:checked"))
+                .map(el => el.value);
+            const selectedTabs = Array.from(form.querySelectorAll("input[name='poolTabs']:checked"))
+                .map(el => el.value);
+            const mixMode = normalizeMixMode(form.elements.mixMode?.value);
+            const sources = (selectedTabs.length > 0 ? selectedTabs : [activeTab]).map(tabId => {
+                const rawPw = Number(form.elements[`pw_${tabId}`]?.value);
+                return {
+                    ...(snapshotByTab[tabId] || { tab: tabId, filters: {}, query: "" }),
+                    poolWeight: Number.isFinite(rawPw) ? Math.max(0, rawPw) : 1
+                };
+            });
 
             return {
                 action,
-                amount: parseInt(form.elements.amount.value) || 1,
+                mode,
+                theme,
+                recipientIds,
+                pickCount,
+                uniqueAcrossUsers: Boolean(form.elements.uniqueAcrossUsers?.checked),
+                playAnimation: Boolean(form.elements.playAnimation?.checked),
+                amount,
                 alias: form.elements.alias.value || game.i18n.localize("XJZL.CompendiumBrowser.Random.DefaultAlias"),
                 title: form.elements.title.value || game.i18n.localize("XJZL.CompendiumBrowser.Random.Title"),
                 weights: w,
-                snapshot
+                mixMode,
+                sources,
+                snapshot: sources[0] || snapshot
             };
         };
 
         return DialogV2.wait({
             window: { title: localize("Title"), icon: "fas fa-dice-d20", resizable: false },
+            position: { width: isGM ? 480 : 420 },
             content: content,
             buttons: [
-                { action: "draw", label: localize("Draw"), icon: "fas fa-check", callback: readForm("draw") },
-                { action: "export", label: game.i18n.localize("XJZL.CompendiumBrowser.Filter.ExportMacro"), icon: "fas fa-scroll", callback: readForm("export") }
+                {
+                    action: "draw",
+                    label: isGM ? submitDispatchLabel : submitSelfLabel,
+                    icon: isGM ? "fas fa-gift" : "fas fa-check",
+                    callback: readForm("draw")
+                },
+                {
+                    action: "export",
+                    label: game.i18n.localize("XJZL.CompendiumBrowser.Filter.ExportMacro"),
+                    icon: "fas fa-scroll",
+                    callback: readForm("export")
+                }
             ],
+            render: (event, dialog) => {
+                const root = dialog?.element || event?.target?.element;
+                if (!root) return;
+                const dialogBox = root.querySelector(".xjzl-cb-random-dialog");
+                if (!dialogBox) return;
+
+                const syncModeUI = () => {
+                    const mode = dialogBox.querySelector("input[name='drawMode']:checked")?.value || defaultMode;
+                    dialogBox.dataset.mode = mode;
+                    const primaryBtn = root.querySelector("button[data-action='draw']");
+                    if (primaryBtn && isGM) {
+                        const icon = primaryBtn.querySelector("i");
+                        primaryBtn.textContent = mode === "dispatch" ? ` ${submitDispatchLabel}` : ` ${submitSelfLabel}`;
+                        if (icon) {
+                            icon.className = mode === "dispatch" ? "fas fa-gift" : "fas fa-check";
+                            primaryBtn.prepend(icon);
+                        }
+                    }
+                };
+
+                const syncSourcesUI = () => {
+                    const checkedInputs = Array.from(dialogBox.querySelectorAll("input[name='poolTabs']:checked"));
+                    dialogBox.querySelectorAll(".rd-source-pill").forEach(pill => {
+                        const input = pill.querySelector("input[name='poolTabs']");
+                        pill.classList.toggle("is-checked", Boolean(input?.checked));
+                    });
+                    const mixBox = dialogBox.querySelector(".rd-mix-box");
+                    const isMulti = checkedInputs.length > 1;
+                    if (mixBox) mixBox.hidden = !isMulti;
+
+                    const mixMode = dialogBox.querySelector("input[name='mixMode']:checked")?.value || "ratio";
+                    const ratioRow = dialogBox.querySelector(".rd-ratio-row");
+                    if (ratioRow) ratioRow.hidden = !isMulti || mixMode !== "ratio";
+                    dialogBox.querySelectorAll(".rd-ratio-chip").forEach(chip => {
+                        const tabId = chip.dataset.ratioTab;
+                        chip.hidden = !checkedInputs.some(input => input.value === tabId);
+                    });
+                    dialogBox.querySelectorAll(".rd-mix-radios .rd-theme-pill").forEach(pill => {
+                        pill.classList.toggle("is-checked", Boolean(pill.querySelector("input")?.checked));
+                    });
+
+                    const poolTextEl = dialogBox.querySelector(".rd-pool");
+                    if (poolTextEl && checkedInputs.length > 0) {
+                        const total = checkedInputs.reduce((sum, input) => sum + (Number(input.dataset.count) || 0), 0);
+                        poolTextEl.innerHTML = isMulti
+                            ? game.i18n.format("XJZL.CompendiumBrowser.Random.PoolMulti", {
+                                count: total,
+                                breakdown: checkedInputs.map(input => `${input.dataset.label} ${input.dataset.count}`).join(" + ")
+                            })
+                            : game.i18n.format("XJZL.CompendiumBrowser.Random.Pool", { count: total });
+                    }
+                };
+
+                dialogBox.querySelectorAll("input[name='drawMode']").forEach(radio => {
+                    radio.addEventListener("change", syncModeUI);
+                });
+                dialogBox.querySelectorAll("input[name='poolTabs']").forEach(cb => {
+                    cb.addEventListener("change", () => {
+                        // 至少保留一个有效来源，防止误取消到空集合
+                        if (!dialogBox.querySelector("input[name='poolTabs']:checked")) {
+                            cb.checked = true;
+                        }
+                        syncSourcesUI();
+                    });
+                });
+                dialogBox.querySelectorAll("input[name='mixMode']").forEach(radio => {
+                    radio.addEventListener("change", syncSourcesUI);
+                });
+                dialogBox.querySelectorAll(".rd-recipient-pill input").forEach(cb => {
+                    cb.addEventListener("change", () => {
+                        cb.closest(".rd-recipient-pill")?.classList.toggle("is-checked", cb.checked);
+                    });
+                });
+                dialogBox.querySelector("[data-rd-action='select-players']")?.addEventListener("click", () => {
+                    dialogBox.querySelectorAll("input[name='recipientIds']").forEach(cb => {
+                        cb.checked = cb.dataset.selfGm !== "true";
+                        cb.closest(".rd-recipient-pill")?.classList.toggle("is-checked", cb.checked);
+                    });
+                });
+                dialogBox.querySelector("[data-rd-action='clear-players']")?.addEventListener("click", () => {
+                    dialogBox.querySelectorAll("input[name='recipientIds']").forEach(cb => {
+                        cb.checked = false;
+                        cb.closest(".rd-recipient-pill")?.classList.toggle("is-checked", false);
+                    });
+                });
+                syncModeUI();
+                syncSourcesUI();
+            },
             close: () => null
         });
     }
@@ -1289,38 +1590,44 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
      * @param {Object} result _showRandomDialog 的结果（amount/alias/title/weights/snapshot）。
      * @returns {Promise<string|undefined>} 已复制的宏代码；复制失败时返回 undefined。
      */
-    async _exportRandomMacro({ amount, alias, title, weights, snapshot }) {
+    async _exportRandomMacro({ mode = "self", theme, pickCount = 0, uniqueAcrossUsers = false, mixMode = "ratio", sources = null, amount, alias, title, weights, snapshot }) {
         // 使用打开弹窗时的快照而非提交时的实时状态，保证导出的配置与弹窗显示的候选池、权重行一致
-        const { tab, query } = snapshot;
-        const filters = snapshot.filters; // 快照里已是 { key: string[] }，直接用于宏文本
+        const effectiveSources = Array.isArray(sources) && sources.length > 0 ? sources : [{ ...snapshot, poolWeight: 1 }];
+        const isMulti = effectiveSources.length > 1;
+        const { tab, query } = effectiveSources[0];
+        const filters = effectiveSources[0].filters || {};
 
         // 分类枚举注释：让玩家不必查文档就能换抽取分类
         const tabOptions = XJZLCompendiumBrowser.TABS
             .map(t => `${t.id}=${game.i18n.localize(t.label)}`)
             .join("  ");
 
-        // 筛选块：为每个已选字段生成"字段含义 + 全部可选值"注释；
-        // 可选值取自筛选面板同源的 filterConfig，注释里抄的取值必然能被过滤引擎识别
-        const filterConfigs = this.filterConfig[tab] || [];
-        const filterEntries = Object.entries(filters);
-        let filtersBlock = "{}";
-        if (filterEntries.length > 0) {
+        const formatFiltersBlock = (srcTab, srcFilters, indent = "  ") => {
+            const filterConfigs = this.filterConfig[srcTab] || [];
+            const entries = Object.entries(srcFilters || {});
+            if (entries.length === 0) return "{}";
             const lines = [];
-            filterEntries.forEach(([key, values], index) => {
+            entries.forEach(([key, values], index) => {
                 const cfg = filterConfigs.find(c => c.key === key);
                 const label = cfg ? game.i18n.localize(cfg.label) : key;
                 const optionsText = cfg
                     ? "，可选值：" + Object.entries(cfg.options).map(([v, labelKey]) => `${v}=${game.i18n.localize(labelKey)}`).join("  ")
                     : "";
-                const comma = index < filterEntries.length - 1 ? "," : "";
-                lines.push(`    // ${label}${optionsText}`);
-                lines.push(`    ${JSON.stringify(key)}: [${values.map(v => JSON.stringify(v)).join(", ")}]${comma}`);
+                const comma = index < entries.length - 1 ? "," : "";
+                lines.push(`${indent}  // ${label}${optionsText}`);
+                lines.push(`${indent}  ${JSON.stringify(key)}: [${values.map(v => JSON.stringify(v)).join(", ")}]${comma}`);
             });
-            filtersBlock = `{\n${lines.join("\n")}\n  }`;
-        }
+            return `{\n${lines.join("\n")}\n${indent}}`;
+        };
 
-        // 权重块：复用弹窗的品级行，把 "w_2" 之类的 input 名还原成级别号，
-        // 使宏内逐行注释的品级名与玩家在弹窗里看到的完全一致
+        const sourcesLines = isMulti
+            ? `  // 多分类合池来源（各分类保留独立筛选与比例权重）\n  sources: [\n${effectiveSources.map((src, idx) => {
+                const comma = idx < effectiveSources.length - 1 ? "," : "";
+                return `    {\n      tab: ${JSON.stringify(src.tab)},\n      poolWeight: ${Number.isFinite(Number(src.poolWeight)) ? Math.max(0, Number(src.poolWeight)) : 1},\n      query: ${JSON.stringify(src.query ?? "")},\n      filters: ${formatFiltersBlock(src.tab, src.filters, "      ")}\n    }${comma}`;
+            }).join("\n")}\n  ],\n\n  // 合池方式："ratio"=按分类比例  "natural"=按条目自然混合\n  mixMode: ${JSON.stringify(normalizeMixMode(mixMode))},`
+            : `  // 抽取分类，可选：${tabOptions}\n  tab: ${JSON.stringify(tab)},\n\n  // 筛选条件：同一字段的多个取值之间为"或"，不同字段之间为"且"\n  filters: ${formatFiltersBlock(tab, filters, "  ")},\n\n  // 搜索词：与筛选同时生效，不需要时留空 ""\n  query: ${JSON.stringify(query ?? "")},`;
+
+        // 权重块：复用弹窗的品级行，把 "w_2" 之类的 input 名还原成级别号
         const weightLabelByKey = {};
         for (const row of this._getWeightRows(tab)) {
             weightLabelByKey[row.name.slice(2)] = row.label;
@@ -1332,7 +1639,41 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
             return `    ${key}: ${value}${comma}${label}`;
         }).join("\n");
 
-        const command = `// =========================================================
+        const command = mode === "dispatch"
+            ? `// =========================================================
+// 侠界之旅 · 机缘派发宏（向在线玩家发送宝匣）
+// 由江湖万卷阁按当前筛选与权重设置导出，参数可按注释自行修改
+// =========================================================
+if (!game.xjzl?.compendiumBrowser?.dispatchDraw) {
+  return ui.notifications.error(game.i18n.localize("XJZL.CompendiumBrowser.Macro.ApiUnavailable"));
+}
+await game.xjzl.compendiumBrowser.dispatchDraw({
+${sourcesLines}
+
+  // 接收者："online"=所有在线非 GM 玩家；也可填用户 ID 数组
+  recipients: "online",
+
+  // 每位玩家抽取数量（上限 ${MAX_DRAW_AMOUNT}）
+  amount: ${amount},
+
+  // 择取件数：0 或 >= amount 表示全部领取；例如 amount: 3, pickCount: 1 即「三中择一」
+  pickCount: ${normalizePickCount(pickCount, amount)},
+
+  // 全员不重复：true=池中已抽条目优先移出剩余池
+  uniqueAcrossUsers: ${Boolean(uniqueAcrossUsers)},
+
+  // 各品级权重：数值越大越容易抽中，改为 0 该品级便不会出现
+  weights: {
+${weightLines}
+  },
+
+  // 战利品卡发送者别名
+  alias: ${JSON.stringify(alias)},
+
+  // 派发标题
+  title: ${JSON.stringify(title)}
+});`
+            : `// =========================================================
 // 侠界之旅 · 随机抽取宏
 // 由江湖万卷阁按当前筛选与权重设置导出，参数可按注释自行修改
 // =========================================================
@@ -1340,14 +1681,7 @@ if (!game.xjzl?.compendiumBrowser?.randomDraw) {
   return ui.notifications.error(game.i18n.localize("XJZL.CompendiumBrowser.Macro.ApiUnavailable"));
 }
 await game.xjzl.compendiumBrowser.randomDraw({
-  // 抽取分类，可选：${tabOptions}
-  tab: ${JSON.stringify(tab)},
-
-  // 筛选条件：同一字段的多个取值之间为"或"，不同字段之间为"且"；取值改为 [] 或删除该行即取消这项筛选
-  filters: ${filtersBlock},
-
-  // 搜索词：与筛选同时生效，不需要时留空 ""
-  query: ${JSON.stringify(query)},
+${sourcesLines}
 
   // 单次抽取数量（上限 ${MAX_DRAW_AMOUNT}，超出按上限处理）
   amount: ${amount},
@@ -1375,88 +1709,10 @@ ${weightLines}
     }
 
     /**
-     * 将不同物品体系的品质统一为抽取演出所需的表现数据。
-     * 此处只负责显示，不参与随机权重计算。
+     * 将不同物品体系的品质统一为抽取演出所需的表现数据（委托共享纯函数）。
      */
     _getRarityPresentation(item) {
-        const sys = item.system ?? {};
-
-        if (item.type === "wuxue" || item.type === "neigong") {
-            const rawTier = Number(sys.tier ?? 1);
-            const tier = Number.isFinite(rawTier) ? Math.min(3, Math.max(1, rawTier)) : 1;
-            const tiers = {
-                1: {
-                    colorClass: "tier-1", drawClass: "tier-1", label: game.i18n.localize("XJZL.Tiers.1").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Tier1", power: 1
-                },
-                2: {
-                    colorClass: "tier-2", drawClass: "tier-2", label: game.i18n.localize("XJZL.Tiers.2").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Tier2", power: 4
-                },
-                3: {
-                    colorClass: "tier-3", drawClass: "tier-3", label: game.i18n.localize("XJZL.Tiers.3").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Tier3", power: 6
-                }
-            };
-            return tiers[tier];
-        }
-
-        if (item.type === "creature") {
-            // 野兽品级复用品阶色阶（tier-1/2/3），标签取品级名首字
-            const rank = CREATURE_GRADE_RANK[sys.type] ?? 1;
-            const grades = {
-                1: {
-                    colorClass: "tier-1", drawClass: "tier-1", label: game.i18n.localize("XJZL.Creature.Types.Fan").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Beast1", power: 1
-                },
-                2: {
-                    colorClass: "tier-2", drawClass: "tier-2", label: game.i18n.localize("XJZL.Creature.Types.Meng").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Beast2", power: 4
-                },
-                3: {
-                    colorClass: "tier-3", drawClass: "tier-3", label: game.i18n.localize("XJZL.Creature.Types.Zhen").substring(0, 1),
-                    nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Beast3", power: 6
-                }
-            };
-            return grades[rank];
-        }
-
-        if (item.type === "trait") {
-            const typeKey = CONFIG.XJZL.traitTypes?.[sys.type];
-            return {
-                colorClass: "rank-jin",
-                drawClass: "trait",
-                label: typeKey ? game.i18n.localize(typeKey).substring(0, 2) : game.i18n.localize("XJZL.Trait").substring(0, 2),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Trait",
-                power: 4
-            };
-        }
-
-        const rawQuality = Number(sys.quality ?? 0);
-        const quality = Number.isFinite(rawQuality) ? Math.min(4, Math.max(0, rawQuality)) : 0;
-        const qualities = {
-            0: {
-                colorClass: "quality-0", drawClass: "quality-0", label: game.i18n.localize("XJZL.Qualities.0").substring(0, 1),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Quality0", power: 0
-            },
-            1: {
-                colorClass: "quality-1", drawClass: "quality-1", label: game.i18n.localize("XJZL.Qualities.1").substring(0, 1),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Quality1", power: 1
-            },
-            2: {
-                colorClass: "quality-2", drawClass: "quality-2", label: game.i18n.localize("XJZL.Qualities.2").substring(0, 1),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Quality2", power: 2
-            },
-            3: {
-                colorClass: "quality-3", drawClass: "quality-3", label: game.i18n.localize("XJZL.Qualities.3").substring(0, 1),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Quality3", power: 4
-            },
-            4: {
-                colorClass: "quality-4", drawClass: "quality-4", label: game.i18n.localize("XJZL.Qualities.4").substring(0, 1),
-                nameKey: "XJZL.CompendiumBrowser.Draw.Rarity.Quality4", power: 5
-            }
-        };
-        return qualities[quality];
+        return buildRarityPresentation(item);
     }
 
     /**
@@ -2159,13 +2415,23 @@ ${weightLines}
     }
 
     /**
-     * 播放全屏抽取演出，结束后才将结果发送至聊天栏。
+     * 播放全屏抽取演出，结束后返回确认结果（供本地自抽与多人派发 N 选 K 共用）。
+     * @param {Array<Object>} items 抽中的物品列表
+     * @param {Object} [options]
+     * @param {string} [options.title] 演出标题
+     * @param {number} [options.pickCount=0] 0 表示全领；正整数且 < items.length 时启用 N 选 K
+     * @param {boolean} [options.skipCinematic=false] 是否跳过前段电影演出直达结果页
+     * @param {boolean} [options.allowCancel=false] 是否显示「稍后择取」按钮并允许 Esc 取消
+     * @returns {Promise<{ confirmed: boolean, selectedIndices: number[] }>}
      */
-    async _playDrawAnimation(items, { title }) {
+    async _playDrawAnimation(items, { title, pickCount = 0, skipCinematic = false, allowCancel = false } = {}) {
         const TextEditor = foundry.applications.ux.TextEditor;
+        const safePickCount = normalizePickCount(pickCount, items.length);
+        const isPickMode = safePickCount > 0 && safePickCount < items.length;
         const drawItems = items.map((item, index) => {
             const rarity = this._getRarityPresentation(item);
             return {
+                index,
                 uuid: item.uuid,
                 name: item.name,
                 img: item.img,
@@ -2180,8 +2446,8 @@ ${weightLines}
                 power: rarity.power
             };
         });
-        // 十连以内保留逐件显形；大批量抽取直接进入总览，避免重复创建整套大图节点。
-        const useShowcase = drawItems.length <= 10;
+        // 十连以内保留逐件显形；大批量抽取或直达结果页时跳过逐件显形
+        const useShowcase = !skipCinematic && drawItems.length <= 10;
         const highest = drawItems.reduce((best, item) => item.power > best.power ? item : best, drawItems[0]);
         const particleCount = Math.min(30, 16 + (highest.power * 2));
         const particles = Array.from({ length: particleCount }, (_, index) => ({
@@ -2199,14 +2465,25 @@ ${weightLines}
                 isSingle: drawItems.length === 1,
                 isLarge: drawItems.length > 10,
                 isMassive: drawItems.length > 30,
+                isPickMode,
+                pickCount: safePickCount,
+                allowCancel: Boolean(allowCancel),
                 useShowcase,
-                countText: game.i18n.localize("XJZL.CompendiumBrowser.Draw.Count", { count: drawItems.length }),
+                countText: isPickMode
+                    ? game.i18n.format("XJZL.CompendiumBrowser.Draw.PickCountDesc", { total: drawItems.length, pick: safePickCount })
+                    : game.i18n.format("XJZL.CompendiumBrowser.Draw.Count", { count: drawItems.length }),
+                itemHintText: isPickMode
+                    ? game.i18n.format("XJZL.CompendiumBrowser.Draw.PickHint", { pick: safePickCount })
+                    : game.i18n.localize("XJZL.CompendiumBrowser.Draw.ItemHint"),
+                acceptLabel: isPickMode
+                    ? game.i18n.format("XJZL.CompendiumBrowser.Draw.ConfirmPick", { selected: 0, pick: safePickCount })
+                    : game.i18n.localize("XJZL.CompendiumBrowser.Draw.Accept"),
                 totalDisplay: String(drawItems.length).padStart(2, "0"),
                 highestRarity: highest.drawClass,
                 particles
             }
         );
-        const detailByUuid = new Map(drawItems.map(item => [item.uuid, item]));
+        const detailByIndex = new Map(drawItems.map(item => [item.index, item]));
 
         // 防止连续触发时遗留多个演出层。
         this._drawOverlayCleanup?.();
@@ -2214,11 +2491,12 @@ ${weightLines}
         const shell = document.createElement("div");
         shell.innerHTML = content.trim();
         const stage = shell.firstElementChild;
-        if (!stage) return;
+        if (!stage) return { confirmed: false, selectedIndices: [] };
 
         const reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-        const drawAudio = this._createDrawAudio({ reducedMotion });
-        await drawAudio.preload();
+        const instantSummary = Boolean(reducedMotion || skipCinematic);
+        const drawAudio = this._createDrawAudio({ reducedMotion: instantSummary });
+        if (!instantSummary) await drawAudio.preload();
 
         this._drawOverlay = stage;
         document.body.append(stage);
@@ -2227,18 +2505,66 @@ ${weightLines}
             let mode = "cinematic";
             let showcaseIndex = -1;
             let detailOpen = false;
+            let detailCurrentIndex = -1;
             let sequenceTimer;
             let teardownTimer;
             let finished = false;
+            const selectedSet = new Set();
             const phaseTimers = [];
             const showcaseItems = Array.from(stage.querySelectorAll("[data-showcase-index]"));
             const actionControls = Array.from(stage.querySelectorAll("[data-draw-action]"));
-            const resultCards = Array.from(stage.querySelectorAll("[data-draw-uuid]"));
+            const resultCards = Array.from(stage.querySelectorAll("[data-draw-index]"));
+            const acceptBtn = stage.querySelector("[data-draw-action='accept']");
+            const detailPickBtn = stage.querySelector("[data-draw-action='detail-toggle-pick']");
             const meteorAnimation = this._createDrawMeteorAnimation(stage, {
                 debrisIntensity: Math.min(1.5, 0.72 + (drawItems.length * 0.08)),
                 companionCount: Math.min(6, Math.max(0, drawItems.length - 1)),
-                reducedMotion
+                reducedMotion: instantSummary
             });
+
+            const syncPickUI = () => {
+                if (!isPickMode) return;
+                resultCards.forEach(card => {
+                    const idx = Number(card.dataset.drawIndex);
+                    const isSelected = selectedSet.has(idx);
+                    card.classList.toggle("is-selected", isSelected);
+                    card.setAttribute("aria-pressed", String(isSelected));
+                });
+                if (acceptBtn) {
+                    acceptBtn.disabled = selectedSet.size !== safePickCount;
+                    const labelSpan = acceptBtn.querySelector("[data-accept-label]");
+                    const text = game.i18n.format("XJZL.CompendiumBrowser.Draw.ConfirmPick", {
+                        selected: selectedSet.size,
+                        pick: safePickCount
+                    });
+                    if (labelSpan) labelSpan.textContent = text;
+                }
+                if (detailPickBtn && detailCurrentIndex >= 0) {
+                    const isSelected = selectedSet.has(detailCurrentIndex);
+                    detailPickBtn.classList.toggle("is-selected", isSelected);
+                    detailPickBtn.textContent = game.i18n.localize(
+                        isSelected
+                            ? "XJZL.CompendiumBrowser.Draw.UnpickThis"
+                            : "XJZL.CompendiumBrowser.Draw.PickThis"
+                    );
+                }
+            };
+
+            const togglePick = index => {
+                if (!isPickMode || !Number.isInteger(index) || index < 0 || index >= drawItems.length) return;
+                if (selectedSet.has(index)) {
+                    selectedSet.delete(index);
+                } else if (safePickCount === 1) {
+                    selectedSet.clear();
+                    selectedSet.add(index);
+                } else if (selectedSet.size >= safePickCount) {
+                    ui.notifications?.warn(game.i18n.format("XJZL.CompendiumBrowser.Draw.PickLimitReached", { pick: safePickCount }));
+                    return;
+                } else {
+                    selectedSet.add(index);
+                }
+                syncPickUI();
+            };
 
             const setPhase = phase => {
                 stage.dataset.phase = phase;
@@ -2251,15 +2577,18 @@ ${weightLines}
             const closeDetail = () => {
                 if (!detailOpen) return;
                 detailOpen = false;
+                detailCurrentIndex = -1;
                 stage.classList.remove("has-detail");
                 const detail = stage.querySelector(".xjzl-draw-detail");
                 detail?.setAttribute("aria-hidden", "true");
             };
 
-            const showDetail = async uuid => {
-                const item = detailByUuid.get(uuid);
+            const showDetail = async index => {
+                const item = detailByIndex.get(index);
                 const detail = stage.querySelector(".xjzl-draw-detail");
                 if (!item || !detail) return;
+                const uuid = item.uuid;
+                detailCurrentIndex = index;
 
                 detail.dataset.uuid = uuid;
                 detail.dataset.rarity = item.drawClass;
@@ -2287,6 +2616,7 @@ ${weightLines}
                 if (description) description.innerHTML = item.description
                     ?? `<p class="xjzl-draw-detail-loading"><i class="fas fa-spinner fa-spin"></i> ${game.i18n.localize("XJZL.CompendiumBrowser.Draw.LoadingDescription")}</p>`;
 
+                syncPickUI();
                 detailOpen = true;
                 detail.setAttribute("aria-hidden", "false");
                 stage.classList.add("has-detail");
@@ -2320,19 +2650,22 @@ ${weightLines}
                 clearTimeout(sequenceTimer);
                 phaseTimers.forEach(clearTimeout);
                 meteorAnimation.stop();
-                drawAudio.stop({ fade: reducedMotion ? 0 : 180 });
+                drawAudio.stop({ fade: instantSummary ? 0 : 180 });
                 stage.dataset.rarity = highest.drawClass;
                 stage.classList.remove("is-showcase");
                 stage.classList.add("is-revealed", "is-summary");
                 setPhase("result");
-                stage.querySelector("[data-draw-action='accept']")?.focus({ preventScroll: true });
+                syncPickUI();
+                if (!isPickMode) {
+                    stage.querySelector("[data-draw-action='accept']")?.focus({ preventScroll: true });
+                }
 
                 // 淡出完成后卸载高开销电影/显形层，结果页只保留静态氛围与卡片。
                 teardownTimer = setTimeout(() => {
                     if (mode !== "summary") return;
                     stage.querySelector(".xjzl-draw-cinematic")?.remove();
                     stage.querySelector(".xjzl-draw-showcase")?.remove();
-                }, reducedMotion ? 0 : 600);
+                }, instantSummary ? 0 : 600);
             };
 
             const activateShowcaseItem = index => {
@@ -2376,9 +2709,15 @@ ${weightLines}
                 else activateShowcaseItem(showcaseIndex + 1);
             };
 
-            const finish = (immediate = false) => {
+            const finish = (confirmed = true, immediate = false) => {
                 if (finished) return;
+                if (confirmed && isPickMode && selectedSet.size !== safePickCount) return;
                 finished = true;
+                const selectedIndices = confirmed
+                    ? (isPickMode
+                        ? [...selectedSet].sort((a, b) => a - b)
+                        : drawItems.map(item => item.index))
+                    : [];
                 clearTimeout(sequenceTimer);
                 clearTimeout(teardownTimer);
                 phaseTimers.forEach(clearTimeout);
@@ -2391,17 +2730,19 @@ ${weightLines}
                 setTimeout(() => stage.remove(), immediate || reducedMotion ? 0 : 240);
                 if (this._drawOverlay === stage) this._drawOverlay = null;
                 if (this._drawOverlayCleanup === cleanupOverlay) this._drawOverlayCleanup = null;
-                resolve();
+                resolve({ confirmed: Boolean(confirmed), selectedIndices });
             };
-            const cleanupOverlay = () => finish(true);
+            const cleanupOverlay = () => finish(false, true);
             this._drawOverlayCleanup = cleanupOverlay;
 
             const onKeyDown = event => {
                 if (event.key !== "Escape") return;
                 event.preventDefault();
                 if (detailOpen) closeDetail();
-                else if (mode === "summary") finish();
-                else showSummary();
+                else if (mode === "summary") {
+                    if (allowCancel || isPickMode) finish(false);
+                    else finish(true);
+                } else showSummary();
             };
 
             const onActionClick = event => {
@@ -2410,14 +2751,26 @@ ${weightLines}
                 const action = event.currentTarget.dataset.drawAction;
                 if (action === "skip") return showSummary();
                 if (action === "showcase-next") return nextShowcaseItem();
-                if (action === "accept") return finish();
+                if (action === "accept") return finish(true);
+                if (action === "cancel") return finish(false);
                 if (action === "detail-close") return closeDetail();
+                if (action === "card-detail") {
+                    const idx = Number(event.currentTarget.dataset.detailIndex);
+                    if (mode === "summary") showDetail(idx);
+                    return;
+                }
+                if (action === "detail-toggle-pick") {
+                    if (detailCurrentIndex >= 0) togglePick(detailCurrentIndex);
+                }
             };
 
             const onCardClick = event => {
                 event.preventDefault();
                 event.stopPropagation();
-                if (mode === "summary") showDetail(event.currentTarget.dataset.drawUuid);
+                if (mode !== "summary") return;
+                const idx = Number(event.currentTarget.dataset.drawIndex);
+                if (isPickMode) togglePick(idx);
+                else showDetail(idx);
             };
 
             actionControls.forEach(control => control.addEventListener("click", onActionClick));
@@ -2426,11 +2779,11 @@ ${weightLines}
             requestAnimationFrame(() => {
                 stage.classList.add("is-active");
                 stage.focus({ preventScroll: true });
-                void drawAudio.play("bed");
+                if (!instantSummary) void drawAudio.play("bed");
             });
 
-            if (reducedMotion) {
-                sequenceTimer = setTimeout(showSummary, 50);
+            if (instantSummary) {
+                sequenceTimer = setTimeout(showSummary, 20);
             } else {
                 phaseTimers.push(setTimeout(() => setPhase("grasp"), 900));
                 phaseTimers.push(setTimeout(() => setPhase("sword"), 1750));
@@ -2446,33 +2799,10 @@ ${weightLines}
     }
 
     /**
-     * 发送战利品聊天卡。
-     * @returns {Promise<ChatMessage>} 创建的消息；调用方 await 本方法即可等到消息真正创建，
-     *   创建失败会向上抛出而不是被吞掉。
+     * 发送战利品聊天卡（委托共享 createLootChatCard）。
+     * @returns {Promise<ChatMessage>} 创建的消息
      */
-    async _generateLootChatCard(items, { alias, title }) {
-        const renderData = {
-            title: title,
-            items: items.map(i => {
-                const rarity = this._getRarityPresentation(i);
-
-                return {
-                    uuid: i.uuid, name: i.name, img: i.img, type: i.type,
-                    // 野兽是 Actor 文档：类型标签与拖拽负载都按 Actor 走，拖出即生成 Token
-                    typeLabel: game.i18n.localize(`TYPES.${i.type === "creature" ? "Actor" : "Item"}.${i.type}`),
-                    dragType: i.type === "creature" ? "Actor" : "Item",
-                    colorClass: rarity.colorClass,
-                    label: rarity.label
-                };
-            })
-        };
-
-        const content = await renderTemplate("systems/xjzl-system/templates/chat/loot-card.hbs", renderData);
-        return ChatMessage.create({
-            author: game.user.id,
-            speaker: ChatMessage.getSpeaker({ alias: alias }),
-            content: content,
-            flags: { "xjzl-system": { type: "loot-card" } }
-        });
+    async _generateLootChatCard(items, options = {}) {
+        return createLootChatCard(items, options);
     }
 }

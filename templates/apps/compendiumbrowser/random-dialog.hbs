@@ -1,30 +1,137 @@
-<div class="xjzl-cb-random-dialog">
-<div class="rd-fields">
-    <div class="rd-row">
-        <label class="rd-field" style="flex:1;">
-            <span>{{amountLabel}}</span>
-            <input type="number" name="amount" value="{{amount}}" min="1" max="50">
+<div class="xjzl-cb-random-dialog" data-mode="{{defaultMode}}">
+    {{#if isGM}}
+    <div class="rd-mode-switch" role="radiogroup">
+        <label class="rd-mode-tab">
+            <input type="radio" name="drawMode" value="dispatch" {{#if (eq defaultMode "dispatch")}}checked{{/if}}>
+            <span><i class="fas fa-gift" aria-hidden="true"></i> {{modeDispatchLabel}}</span>
         </label>
-        <label class="rd-field" style="flex:2;">
-            <span>{{senderLabel}}</span>
-            <input type="text" name="alias" value="{{alias}}">
+        <label class="rd-mode-tab">
+            <input type="radio" name="drawMode" value="self" {{#if (eq defaultMode "self")}}checked{{/if}}>
+            <span><i class="fas fa-dice-d20" aria-hidden="true"></i> {{modeSelfLabel}}</span>
         </label>
     </div>
-    <label class="rd-field">
-        <span>{{titleLabel}}</span>
-        <input type="text" name="title" value="{{title}}">
-    </label>
-</div>
-<fieldset class="rd-weights">
-    <legend><i class="fas fa-balance-scale"></i> {{weightLegend}}</legend>
-    <div class="rd-weight-grid {{#if isTier}}rd-weight-grid-tier{{/if}}">
-        {{#each weights}}
-        <div class="rd-weight-input">
-            <span class="rd-weight-label" style="color:{{this.color}};">{{this.label}}</span>
-            <input type="number" name="{{this.name}}" value="{{this.value}}" min="0">
+    {{/if}}
+
+    {{#if hasMultiSourceOptions}}
+    <div class="rd-sources-box">
+        <div class="rd-sources-head">
+            <span class="rd-sub-label">{{sourcesLabel}}</span>
+            <span class="rd-sources-tip">{{sourcesHint}}</span>
         </div>
-        {{/each}}
+        <div class="rd-sources-grid">
+            {{#each poolSources}}
+            <label class="rd-source-pill {{#if this.checked}}is-checked{{/if}} {{#if this.isEmpty}}is-empty{{/if}}"
+                {{#if this.filterTooltip}}data-tooltip="{{this.filterTooltip}}"{{/if}}>
+                <input type="checkbox" name="poolTabs" value="{{this.tab}}"
+                    data-count="{{this.count}}" data-label="{{this.label}}"
+                    {{#if this.checked}}checked{{/if}} {{#if this.isEmpty}}disabled{{/if}}>
+                <span class="rd-source-name">{{this.label}}</span>
+                <span class="rd-source-count">({{this.count}})</span>
+                {{#if this.hasFilter}}
+                <i class="fas fa-filter rd-source-filter-icon" aria-hidden="true"></i>
+                {{/if}}
+            </label>
+            {{/each}}
+        </div>
+
+        <div class="rd-mix-box" hidden>
+            <div class="rd-mix-mode-row">
+                <span class="rd-sub-label">{{mixModeLabel}}</span>
+                <div class="rd-mix-radios">
+                    <label class="rd-theme-pill is-checked">
+                        <input type="radio" name="mixMode" value="ratio" checked>
+                        <span>{{mixModeRatioLabel}}</span>
+                    </label>
+                    <label class="rd-theme-pill">
+                        <input type="radio" name="mixMode" value="natural">
+                        <span>{{mixModeNaturalLabel}}</span>
+                    </label>
+                </div>
+            </div>
+            <div class="rd-ratio-row" data-tooltip="{{ratioWeightHint}}">
+                {{#each poolSources}}
+                <label class="rd-ratio-chip" data-ratio-tab="{{this.tab}}" hidden>
+                    <span>{{this.label}}</span>
+                    <input type="number" name="pw_{{this.tab}}" value="1" min="0" max="99">
+                </label>
+                {{/each}}
+            </div>
+        </div>
     </div>
-</fieldset>
-<p class="rd-pool">{{{poolLabel}}}</p>
+    {{/if}}
+
+    <div class="rd-fields">
+        <div class="rd-row">
+            <label class="rd-field" style="flex:1;">
+                <span>{{amountLabel}}</span>
+                <input type="number" name="amount" value="{{amount}}" min="1" max="100">
+            </label>
+            <label class="rd-field" style="flex:2;">
+                <span>{{senderLabel}}</span>
+                <input type="text" name="alias" value="{{alias}}">
+            </label>
+        </div>
+        <label class="rd-field">
+            <span>{{titleLabel}}</span>
+            <input type="text" name="title" value="{{title}}">
+        </label>
+    </div>
+
+    {{#if isGM}}
+    <div class="rd-dispatch-panel">
+        <div class="rd-recipients-box">
+            <div class="rd-recipients-head">
+                <span class="rd-sub-label">{{recipientsLabel}}</span>
+                <div class="rd-recipients-tools">
+                    <button type="button" data-rd-action="select-players">{{selectAllLabel}}</button>
+                    <button type="button" data-rd-action="clear-players">{{clearAllLabel}}</button>
+                </div>
+            </div>
+            <div class="rd-recipients-grid">
+                {{#each recipientOptions}}
+                <label class="rd-recipient-pill {{#if this.checked}}is-checked{{/if}} {{#if this.isSelfGm}}is-gm-self{{/if}}">
+                    <input type="checkbox" name="recipientIds" value="{{this.id}}"
+                        data-self-gm="{{#if this.isSelfGm}}true{{else}}false{{/if}}"
+                        {{#if this.checked}}checked{{/if}}>
+                    <span>{{this.label}}</span>
+                </label>
+                {{/each}}
+            </div>
+            {{#unless hasOnlinePlayers}}
+            <p class="rd-hint-warn"><i class="fas fa-circle-info" aria-hidden="true"></i> {{noOnlinePlayersHint}}</p>
+            {{/unless}}
+        </div>
+
+        <div class="rd-rule-row">
+            <label class="rd-field rd-pick-field" data-tooltip="{{pickCountHint}}">
+                <span>{{pickCountLabel}}</span>
+                <input type="number" name="pickCount" value="{{pickCount}}" min="0" max="99" placeholder="0">
+            </label>
+            <label class="rd-check-inline">
+                <input type="checkbox" name="uniqueAcrossUsers">
+                <span>{{uniqueLabel}}</span>
+            </label>
+        </div>
+    </div>
+
+    <div class="rd-self-panel">
+        <label class="rd-check-inline">
+            <input type="checkbox" name="playAnimation">
+            <span>{{playAnimLabel}}</span>
+        </label>
+    </div>
+    {{/if}}
+
+    <fieldset class="rd-weights">
+        <legend><i class="fas fa-balance-scale"></i> {{weightLegend}}</legend>
+        <div class="rd-weight-grid {{#if isTier}}rd-weight-grid-tier{{/if}}">
+            {{#each weights}}
+            <div class="rd-weight-input">
+                <span class="rd-weight-label" style="color:{{this.color}};">{{this.label}}</span>
+                <input type="number" name="{{this.name}}" value="{{this.value}}" min="0">
+            </div>
+            {{/each}}
+        </div>
+    </fieldset>
+    <p class="rd-pool">{{{poolLabel}}}</p>
 </div>

@@ -10,6 +10,7 @@ import { renderActionEffect } from "./managers/action-fx-manager.mjs";
 import { renderUltimateEffect } from "./managers/ultimate-fx-manager.mjs";
 import { ArenaManager } from "./managers/arena-manager.mjs";
 import { cancelArenaFx, queueArenaFx } from "./managers/arena-fx-manager.mjs";
+import { CompendiumDrawManager } from "./managers/compendium-draw-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
 
 export let xjzlSocket;
@@ -68,6 +69,7 @@ export function isContestOutcomeRunning(messageUuid) {
 
 export function setupSocket() {
     xjzlSocket = socketlib.registerSystem("xjzl-system");
+    CompendiumDrawManager.registerSocket(xjzlSocket);
 
     // 同步脚本写入防护：GM 委托是无权限文档写入（含脚本沙盒代理）的总入口，
     // 在委托真正发出之前同步阻断 passive/calc 期间的调用。
@@ -114,6 +116,13 @@ export function setupSocket() {
     xjzlSocket.register("scriptInteractionCloseUI", ScriptInteractionManager.handleCloseNotification);
     // 演武擂台串行事务（仅活动 GM 执行，socketlib 自动覆盖发送者 ID）。
     xjzlSocket.register("arenaAction", _socketArenaAction);
+    // 江湖万卷阁多人派发抽取事务（仅活动 GM 执行，身份取自 socketlib 上下文）。
+    xjzlSocket.register("compendiumDrawDispatch", _socketCompendiumDrawDispatch);
+    xjzlSocket.register("compendiumDrawOpen", _socketCompendiumDrawOpen);
+    xjzlSocket.register("compendiumDrawClaim", _socketCompendiumDrawClaim);
+    xjzlSocket.register("compendiumDrawRecall", _socketCompendiumDrawRecall);
+    xjzlSocket.register("compendiumDrawDismiss", _socketCompendiumDrawDismiss);
+    xjzlSocket.register("compendiumDrawSync", _socketCompendiumDrawSync);
 
     Hooks.on("xjzl.containerNeedTimeout", async request => {
         if (!game.user.isGM || !game.users.activeGM?.isSelf) return;
@@ -139,6 +148,10 @@ export function setupSocket() {
     xjzlSocket.register("playUltimateEffect", renderUltimateEffect);
     xjzlSocket.register("arenaPlayFx", _socketArenaPlayFx);
     xjzlSocket.register("arenaCancelFx", _socketArenaCancelFx);
+    xjzlSocket.register("compendiumDrawInvite", _socketCompendiumDrawInvite);
+    xjzlSocket.register("compendiumDrawRevoke", _socketCompendiumDrawRevoke);
+    xjzlSocket.register("compendiumDrawProgress", _socketCompendiumDrawProgress);
+    xjzlSocket.register("compendiumDrawDismissed", _socketCompendiumDrawDismissed);
 
     // === 脚本执行路由 ===
     // 旧战斗流转路由入口：系统战斗流转已改为活动 GM 本地执行（combat-lifecycle），
@@ -765,4 +778,64 @@ async function _socketArenaCancelFx(payload = {}) {
     } catch (error) {
         console.error("XJZL | 演武擂台演出取消处理失败:", error);
     }
+}
+
+/** 校验当前客户端推送是否来自当前活动 GM。 */
+function isFromActiveGM(ctx) {
+    const activeGM = game.users.activeGM;
+    const senderId = ctx?.socketdata?.userId;
+    if (!activeGM) return false;
+    return senderId ? senderId === activeGM.id : Boolean(activeGM.isSelf);
+}
+
+/** 江湖万卷阁多人抽取：GM 权威事务网关。 */
+async function _socketCompendiumDrawDispatch(request) {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleDispatchAsGM(request, this.socketdata.userId);
+}
+
+async function _socketCompendiumDrawOpen(request) {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleOpenAsGM(request, this.socketdata.userId);
+}
+
+async function _socketCompendiumDrawClaim(request) {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleClaimAsGM(request, this.socketdata.userId);
+}
+
+async function _socketCompendiumDrawRecall(request) {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleRecallAsGM(request, this.socketdata.userId);
+}
+
+async function _socketCompendiumDrawDismiss(request) {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleDismissAsGM(request, this.socketdata.userId);
+}
+
+async function _socketCompendiumDrawSync() {
+    if (isNotActiveGM()) return null;
+    return CompendiumDrawManager.handleSyncAsGM(this.socketdata.userId);
+}
+
+/** 江湖万卷阁多人抽取：活动 GM → 客户端推送接收端。 */
+function _socketCompendiumDrawInvite(payload = {}) {
+    if (!isFromActiveGM(this)) return;
+    CompendiumDrawManager.handleInvitePush(payload);
+}
+
+function _socketCompendiumDrawRevoke(payload = {}) {
+    if (!isFromActiveGM(this)) return;
+    CompendiumDrawManager.handleRevokePush(payload);
+}
+
+function _socketCompendiumDrawProgress(payload = {}) {
+    if (!isFromActiveGM(this)) return;
+    CompendiumDrawManager.handleProgressPush(payload);
+}
+
+function _socketCompendiumDrawDismissed(sessionId) {
+    if (!isFromActiveGM(this)) return;
+    CompendiumDrawManager.handleDismissPush(sessionId);
 }

@@ -65,6 +65,7 @@ import { GenericDamageTool } from "./module/applications/damage-tool.mjs";
 import { EffectSelectionDialog } from "./module/applications/effect-selection-dialog.mjs";
 import { SeedingManager } from "./module/utils/seeding/index.mjs";  //合集包数据转换类
 import { XJZLCompendiumBrowser } from "./module/applications/compendium-browser.mjs";
+import { CompendiumDrawManager } from "./module/managers/compendium-draw-manager.mjs";
 import { XJZLCharacterGeneratorApp } from "./module/applications/character-generator.mjs";
 import { setupSocket } from "./module/socket.mjs";
 import { XJZLMacros } from "./module/utils/macros.mjs";
@@ -803,6 +804,8 @@ Hooks.once("ready", async function () {
   };
   // Socket 引用供系统内需要 GM 权限的客户端请求使用。
   game.xjzl.socket = xjzlSocket;
+  // 刷新重连后同步尚未启封的机缘宝匣及 GM 进度浮条。
+  CompendiumDrawManager.init();
   // 保留 encounters 作为兼容 API，仅暴露战局 HUD 的稳定打开与关联入口。
   game.xjzl.encounters = {
     open: (combat = game.combat) => EncounterRuntimeApp.open(combat),
@@ -1419,6 +1422,19 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
 
       // 阻止事件冒泡（可选，但在聊天栏里通常是个好习惯）
       event.stopPropagation();
+    }
+  });
+
+  // 单击战利品条目直接打开对应物品/野兽详情表，便于先查看再拖拽分配。
+  html.addEventListener("click", async (event) => {
+    const target = event.target.closest(".loot-item[data-uuid]");
+    if (!target?.dataset.uuid) return;
+    event.preventDefault();
+    try {
+      const doc = await fromUuid(target.dataset.uuid);
+      doc?.sheet?.render(true);
+    } catch (err) {
+      console.warn("XJZL | 打开战利品详情失败:", err);
     }
   });
 });
@@ -2119,6 +2135,8 @@ async function preloadHandlebarsTemplates() {
     "systems/xjzl-system/templates/apps/compendiumbrowser/card-list.hbs", // 合集浏览器卡片列表（含增量追加）
     "systems/xjzl-system/templates/apps/compendiumbrowser/random-dialog.hbs", // 合集浏览器随机抽取对话框
     "systems/xjzl-system/templates/apps/compendiumbrowser/draw-reveal.hbs", // 合集浏览器抽取演出
+    "systems/xjzl-system/templates/apps/compendiumbrowser/draw-invite.hbs", // 合集浏览器玩家待启封宝匣
+    "systems/xjzl-system/templates/apps/compendiumbrowser/draw-gm-dock.hbs", // 合集浏览器 GM 派发进度浮条
     "systems/xjzl-system/templates/apps/character-generator.hbs", // 随机人物生成器
     "systems/xjzl-system/templates/apps/character-resource-picker.hbs", // 随机人物生成器资源选择器
     "systems/xjzl-system/templates/apps/character-preview.hbs", //角色预览

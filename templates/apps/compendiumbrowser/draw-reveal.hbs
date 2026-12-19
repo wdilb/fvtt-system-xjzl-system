@@ -1,4 +1,4 @@
-<div class="xjzl-draw-stage" data-rarity="{{highestRarity}}" data-phase="invitation" role="dialog" aria-modal="true"
+<div class="xjzl-draw-stage {{#if isPickMode}}is-pick-mode{{/if}}" data-rarity="{{highestRarity}}" data-phase="invitation" role="dialog" aria-modal="true"
     aria-label="{{localize 'XJZL.CompendiumBrowser.Draw.AriaLabel'}}" tabindex="-1">
     <div class="xjzl-draw-backdrop" aria-hidden="true">
         <div class="xjzl-draw-cinematic">
@@ -118,32 +118,52 @@
 
         <div class="xjzl-draw-results {{#if isSingle}}is-single{{/if}} {{#if isLarge}}is-large{{/if}} {{#if isMassive}}is-massive{{/if}}">
             {{#each items}}
-            <button type="button" class="xjzl-draw-card" data-rarity="{{this.drawClass}}" data-draw-uuid="{{this.uuid}}"
-                style="--draw-order: {{this.order}};" aria-label="{{this.name}}，{{this.rarityLabel}}">
-                <span class="draw-card-aura" aria-hidden="true"></span>
-                <span class="draw-card-back" aria-hidden="true"><i>侠</i></span>
-                <span class="draw-card-frame">
-                    <span class="draw-card-corner corner-nw"></span>
-                    <span class="draw-card-corner corner-ne"></span>
-                    <span class="draw-card-corner corner-sw"></span>
-                    <span class="draw-card-corner corner-se"></span>
-                    <img src="{{this.img}}" alt="" loading="lazy" decoding="async">
-                </span>
-                <span class="draw-card-marks" aria-hidden="true">
-                    {{#each this.marks}}<i class="fas fa-diamond"></i>{{/each}}
-                </span>
-                <span class="draw-card-rarity">{{this.rarityLabel}}</span>
-                <strong>{{this.name}}</strong>
-                <small>{{this.typeLabel}}</small>
-            </button>
+            <div class="xjzl-draw-card-slot">
+                <button type="button" class="xjzl-draw-card" data-rarity="{{this.drawClass}}"
+                    data-draw-uuid="{{this.uuid}}" data-draw-index="{{this.index}}"
+                    style="--draw-order: {{this.order}};" aria-label="{{this.name}}，{{this.rarityLabel}}"
+                    {{#if ../isPickMode}}aria-pressed="false"{{/if}}>
+                    <span class="draw-card-aura" aria-hidden="true"></span>
+                    <span class="draw-card-back" aria-hidden="true"><i>侠</i></span>
+                    {{#if ../isPickMode}}
+                    <span class="draw-card-pick-seal" aria-hidden="true">选</span>
+                    {{/if}}
+                    <span class="draw-card-frame">
+                        <span class="draw-card-corner corner-nw"></span>
+                        <span class="draw-card-corner corner-ne"></span>
+                        <span class="draw-card-corner corner-sw"></span>
+                        <span class="draw-card-corner corner-se"></span>
+                        <img src="{{this.img}}" alt="" loading="lazy" decoding="async">
+                    </span>
+                    <span class="draw-card-marks" aria-hidden="true">
+                        {{#each this.marks}}<i class="fas fa-diamond"></i>{{/each}}
+                    </span>
+                    <span class="draw-card-rarity">{{this.rarityLabel}}</span>
+                    <strong>{{this.name}}</strong>
+                    <small>{{this.typeLabel}}</small>
+                </button>
+                {{#if ../isPickMode}}
+                <button type="button" class="xjzl-draw-card-detail-btn" data-draw-action="card-detail"
+                    data-detail-index="{{this.index}}">
+                    <i class="fas fa-eye" aria-hidden="true"></i> {{localize "XJZL.CompendiumBrowser.Draw.ViewDetail"}}
+                </button>
+                {{/if}}
+            </div>
             {{/each}}
         </div>
 
         <footer class="xjzl-draw-footer">
-            <span>{{localize "XJZL.CompendiumBrowser.Draw.ItemHint"}}</span>
-            <button type="button" data-draw-action="accept">
-                <i class="fas fa-scroll"></i> {{localize "XJZL.CompendiumBrowser.Draw.Accept"}}
-            </button>
+            <span>{{itemHintText}}</span>
+            <div class="xjzl-draw-footer-actions">
+                {{#if allowCancel}}
+                <button type="button" class="xjzl-draw-cancel-btn" data-draw-action="cancel">
+                    {{localize "XJZL.CompendiumBrowser.Draw.PickLater"}}
+                </button>
+                {{/if}}
+                <button type="button" data-draw-action="accept" {{#if isPickMode}}disabled{{/if}}>
+                    <i class="fas fa-scroll"></i> <span data-accept-label>{{acceptLabel}}</span>
+                </button>
+            </div>
         </footer>
     </section>
 
@@ -169,6 +189,13 @@
             </div>
             <div class="xjzl-draw-detail-divider"></div>
             <div class="xjzl-draw-detail-description"></div>
+            {{#if isPickMode}}
+            <div class="xjzl-draw-detail-actions">
+                <button type="button" class="xjzl-draw-detail-pick-btn" data-draw-action="detail-toggle-pick">
+                    {{localize "XJZL.CompendiumBrowser.Draw.PickThis"}}
+                </button>
+            </div>
+            {{/if}}
         </div>
     </aside>
 </div>
