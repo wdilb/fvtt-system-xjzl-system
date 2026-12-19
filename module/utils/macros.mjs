@@ -82,12 +82,13 @@ function escapeHtml(value) {
 
 /** 校验角色是否支持指定属性、技能、技艺或武器等级检定（例如野兽无属性与技能）。 */
 function canRollAttributeKey(actor, key) {
-    if (!actor || actor.type === "container" || !key) return false;
+    // 野兽的 prepareDerivedData 会为 Duck Typing 填充零值 stats 与全部 skills，须按类型显式排除。
+    if (!actor || actor.type === "container" || actor.type === "creature" || !key) return false;
     const xjzl = CONFIG.XJZL || {};
-    if (xjzl.attributes?.[key]) return actor.system?.stats?.[key] !== undefined;
-    if (xjzl.skills?.[key]) return actor.system?.skills?.[key] !== undefined;
-    if (xjzl.arts?.[key]) return actor.system?.arts?.[key] !== undefined;
-    if (xjzl.weaponTypes?.[key]) return actor.system?.combat?.weaponRanks?.[key] !== undefined;
+    if (xjzl.attributes?.[key]) return actor.system?.stats?.[key] != null;
+    if (xjzl.skills?.[key]) return actor.system?.skills?.[key] != null;
+    if (xjzl.arts?.[key]) return actor.system?.arts?.[key] != null;
+    if (xjzl.weaponTypes?.[key]) return actor.system?.combat?.weaponRanks?.[key] != null;
     return false;
 }
 
@@ -628,11 +629,17 @@ export class XJZLMacros {
         }
 
         if (!attRoll) {
+            const attTraitLabel = getTraitLabel(type);
+            const attTitleSuffix = label && label !== attTraitLabel ? `（${label} · 发起方）` : "（发起方）";
+            const attackerDialogTitle = attackerInfo.name
+                ? `${attackerInfo.name} · ${attTraitLabel} 检定配置${attTitleSuffix}`
+                : `${attTraitLabel} 检定配置${attTitleSuffix}`;
             attRoll = await attackerActor.rollAttributeTest(type, {
                 bonus: attBonus,
                 level: attLevel,
                 skipDialog: skipAttackerDialog,
-                chatMessage: false
+                chatMessage: false,
+                dialogTitle: attackerDialogTitle
             });
             if (!attRoll) {
                 if (cacheKey) contestRollCache.set(cacheKey, { cancelled: true, roll: null });

@@ -62,10 +62,14 @@ function renderField(field) {
  */
 async function buildDialogContent(spec) {
   if (spec.check) {
-    return renderTemplate("systems/xjzl-system/templates/apps/attribute-test-config.hbs", {
-      ...spec.check,
-      formId: `attr-test-${foundry.utils.randomID()}`
-    });
+    const checkHtml = await foundry.applications.handlebars.renderTemplate(
+      "systems/xjzl-system/templates/apps/attribute-test-config.hbs",
+      {
+        ...spec.check,
+        formId: `attr-test-${foundry.utils.randomID()}`
+      }
+    );
+    return `${checkHtml}\n<p class="hint xjzl-script-interaction-remaining" data-remaining></p>`;
   }
   return `
   ${spec.content ?? ""}
@@ -198,7 +202,10 @@ export function openScriptInteractionDialog(payload, { getExternalCloseReason } 
     // 关窗（rejectClose:false）解析为 null。区别在于 render 的 Promise 由本模块直接观察：
     // 渲染失败立即以确定的 error 结案并清理，而不是产生 unhandledRejection 并挂起等待。
     dialog = new foundry.applications.api.DialogV2({
-      window: { title: spec.title },
+      window: {
+        title: spec.title,
+        ...(spec.check ? { icon: "fas fa-shield-halved" } : {})
+      },
       content: contentHtml,
       buttons,
       rejectClose: false,

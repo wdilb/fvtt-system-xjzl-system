@@ -39,6 +39,7 @@ globalThis.CONST = { DOCUMENT_OWNERSHIP_LEVELS: { NONE: 0, LIMITED: 1, OBSERVER:
 let serverTime = 1_000_000_000_000;
 const advanceServerTime = ms => { serverTime += ms; };
 
+const renderTemplateCalls = [];
 globalThis.foundry = {
   data: { fields: {} },
   abstract: { Document: class MockDocument { } },
@@ -51,15 +52,13 @@ globalThis.foundry = {
   },
   applications: {
     api: { DialogV2: {} },
-    handlebars: { renderTemplate: async () => "mock-template" }
+    handlebars: {
+      renderTemplate: async (path, data) => {
+        renderTemplateCalls.push({ path, data });
+        return `<div data-template="${path}"></div>`;
+      }
+    }
   }
-};
-
-// rollAttributeTest 与检定配置渲染依赖的 Foundry 全局；本回归只断言结果。
-const renderTemplateCalls = [];
-globalThis.renderTemplate = async (path, data) => {
-  renderTemplateCalls.push({ path, data });
-  return `<div data-template="${path}"></div>`;
 };
 const rollCalls = [];
 globalThis.Roll = class MockRoll {
@@ -593,7 +592,7 @@ console.log("C. 决策目标解析");
   assert.deepEqual(
     resolveInteractionTarget({ decision: INTERACTION_DECISION.HOST_CONTROLLER, ...base, actorUuid: "Actor.x", activeUserId: "gm1" }),
     { userId: "player-a", local: false, reason: null });
-  // 指定角色匹配（user.character）优先于其他在线 OWNER，即使对方 ID 更小
+  // 指定角色匹配（user.character）优先于其他在线 OWNER（含非绑定的本机 OWNER），即使对方 ID 更小
   const designatedOwner = { id: "player-z", isGM: false, active: true, character: { uuid: "Actor.x" } };
   assert.deepEqual(
     resolveInteractionTarget({
@@ -605,6 +604,41 @@ console.log("C. 决策目标解析");
       activeGMUserId: "gm1"
     }),
     { userId: "player-z", local: false, reason: null });
+  // 普通宿主控制者问询（未传 preferDesignated）：本机 OWNER 仍优先于其他绑定玩家
+  assert.deepEqual(
+    resolveInteractionTarget({
+      decision: INTERACTION_DECISION.HOST_CONTROLLER,
+      ownership: { default: 3 },
+      actorUuid: "Actor.x",
+      users: [gm, a, designatedOwner],
+      activeUserId: "player-a",
+      activeGMUserId: "gm1"
+    }),
+    { userId: "player-a", local: true, reason: null });
+  // 跨角色中继（preferDesignated: true）：default: OWNER / 多 OWNER 场景下仍优先询问绑定了该角色的 player-z
+  assert.deepEqual(
+    resolveInteractionTarget({
+      decision: INTERACTION_DECISION.HOST_CONTROLLER,
+      ownership: { default: 3 },
+      actorUuid: "Actor.x",
+      users: [gm, a, designatedOwner],
+      activeUserId: "player-a",
+      activeGMUserId: "gm1",
+      preferDesignated: true
+    }),
+    { userId: "player-z", local: false, reason: null });
+  // 跨角色中继下绑定玩家本人操作时仍为本机决策
+  assert.deepEqual(
+    resolveInteractionTarget({
+      decision: INTERACTION_DECISION.HOST_CONTROLLER,
+      ownership: { default: 3 },
+      actorUuid: "Actor.x",
+      users: [gm, a, designatedOwner],
+      activeUserId: "player-z",
+      activeGMUserId: "gm1",
+      preferDesignated: true
+    }),
+    { userId: "player-z", local: true, reason: null });
   // character 不匹配宿主时回退到稳定 ID 排序
   assert.deepEqual(
     resolveInteractionTarget({
@@ -631,7 +665,7 @@ console.log("C. 决策目标解析");
     resolveInteractionTarget({ decision: INTERACTION_DECISION.HOST_CONTROLLER, ownership: {}, users: [a, b], actorUuid: "Actor.x", activeUserId: "player-a", activeGMUserId: null }),
     { userId: null, local: false, reason: "no-available-controller" });
 }
-pass("主动操作者本机决策；宿主控制者按 本机 OWNER → user.character 匹配 → 稳定 ID → 活动 GM 解析");
+pass("主动操作者本机决策；宿主控制者按 本机 OWNER → user.character 匹配 → 稳定 ID → 活动 GM 解析（跨角色 preferDesignated 时优先绑定玩家）");
 
 {
   // default OWNER 与非链接 Token 独立 ownership
@@ -1860,6 +1894,8 @@ pass("检定配置数据无效时返回 error，不发起问询");
   assert.equal(result.action, "roll");
   assert.deepEqual(result.values, { bonus: 2, level: -1 });
   assert.equal(dialogConfigs.length, 1);
+  assert.equal(dialogConfigs[0].window.icon, "fas fa-shield-halved", "检定配置中继窗口使用盾牌图标区分发起方");
+  assert.match(dialogConfigs[0].content, /xjzl-script-interaction-remaining/, "检定配置中继窗口包含剩余时间占位元素");
   assert.equal(renderTemplateCalls.length, 1, "检定配置窗口复用系统模板");
   assert.equal(renderTemplateCalls[0].path, "systems/xjzl-system/templates/apps/attribute-test-config.hbs");
   assert.equal(renderTemplateCalls[0].data.label, "体魄");

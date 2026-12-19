@@ -1142,8 +1142,8 @@ if (res.status === "completed" && res.winner === "attacker") {
 ```
 
 - **检定参数**　传入 `attacker`、`defender` 和检定键 `type`。`defType` 默认与 `type` 相同，双方可分别设置 `attBonus` / `defBonus` 和 `attLevel` / `defLevel`。平局由发起方获胜。
-- **配置与回退**　发起方在本机配置，防守方由其控制者配置。两方可分别用 `skipAttackerDialog: true` 和 `skipDefenderDialog: true` 直接投骰。防守方需要配置时，传入当前 `trigger`，可选传入脚本来源 `source`（物品或效果）和所属战斗 `combat`。默认在防守方取消、超时或无法联系控制者时按默认配置投骰，返回 `defenderFallback: true`。设 `defenderFallbackOnCancel: false` 可关闭这项回退。
-- **中止与返回值**　返回 `{ status, winner, attRoll, defRoll, defenderFallback, message, reason }`。完成时 `status` 为 `completed`，`winner` 为 `attacker` 或 `defender`。未回退的取消或所绑定战斗结束时返回 `cancelled`，中继或鉴权失败返回 `error`，参与方缺少对应检定项时返回 `skipped`。防守方问询期间参与方或来源被删除时抛出 `XJZLScriptAbortError`。`passive` 和 `calc` 中的调用会同步抛错。
+- **配置与回退**　发起方在本机配置，防守方按[跨角色检定配置规则](#检定配置中继)选择控制者。两方可分别用 `skipAttackerDialog: true` 和 `skipDefenderDialog: true` 直接投骰。防守方需要配置时，传入当前 `trigger`，可选传入脚本来源 `source`（物品或效果）和所属战斗 `combat`。默认在防守方取消、超时或无法联系控制者时按默认配置投骰，返回 `defenderFallback: true`。设 `defenderFallbackOnCancel: false` 可关闭这项回退。
+- **中止与返回值**　返回 `{ status, winner, attRoll, defRoll, defenderFallback, message, reason }`。完成时 `status` 为 `completed`，`winner` 为 `attacker` 或 `defender`。未回退的取消或所绑定战斗结束时返回 `cancelled`，中继或鉴权失败返回 `error`。任一方为野兽、容器或缺少对应检定项时，返回 `skipped`，原因为 `unsupported-actor`。防守方问询期间参与方或来源被删除时抛出 `XJZLScriptAbortError`。`passive` 和 `calc` 中的调用会同步抛错。
 - **多目标**　同一脚本在一批目标上发起相同对抗时，默认共用发起方骰果。发起方取消后，该批对抗返回 `attacker-cancelled`。用 `shareAttackerRoll: false` 可分别投骰，也可显式传入 `attackerRoll`。
 - **战报**　默认公开显示双方骰面、总值和胜负，公式和加值构成遵循敌对聊天卡设置。可用 `label`、`winText`、`loseText` 自定义文案。设 `chatMessage: false` 时跳过战报，战报跳过或发送失败时仍返回结算结果，`message` 为 `null`。
 
@@ -1244,11 +1244,11 @@ if (!roll) return;
 
 - 需要配置框时，`interactionTrigger` 必填，传当前脚本的 `trigger`；缺失、未知值及 `passive` / `calc` 会立即报错。
 - `interactionSource` 传当前脚本来源，例如 `thisItem`，使来源被删除时中止交互；省略时不检查来源。可选 `interactionLabel` 用于标识脚本报错。
-- 跨角色中继限用于检定配置。在 `args.target.rollAttributeTest(...)` 的选项中传入 `interactionRequester: actor`，由受检角色的[决策人](#决策人)填写配置。中继时会检查发起角色是否存在，以及非 GM 发送者和接收者是否分别拥有发起角色和受检角色。
+- 跨角色检定时，在 `args.target.rollAttributeTest(...)` 中传入 `interactionRequester: actor`。优先询问在用户配置中指定了受检角色、且拥有该角色的在线非 GM 玩家。无人匹配时，按[决策人](#决策人)中的宿主控制者顺序选择。中继时会检查发起角色是否存在，以及非 GM 发送者和接收者是否分别拥有发起角色和受检角色。
 - 进战/回合脚本传 `interactionCombat: args.combat`，使配置框随本次战斗结束而取消；省略时不随战斗结束取消。
 - 取消、超时、决策人不可用或问询失败时返回 `null`，脚本须判空并保留默认后果。
 - `skipDialog: true` 直接投骰，不需要交互参数。
-- 未传 `promptTarget` 或传 `"caller"` 时，配置框显示在本机。
+- 未传 `promptTarget` 或传 `"caller"` 时，配置框显示在本机，可用 `dialogTitle` 自定义标题。
 
 ## 常用安全模式
 

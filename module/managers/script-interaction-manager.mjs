@@ -205,7 +205,8 @@ async function executeAsk({
     actorUuid: actor.uuid,
     users: [...game.users],
     activeUserId: game.user.id,
-    activeGMUserId: game.users.activeGM?.id ?? null
+    activeGMUserId: game.users.activeGM?.id ?? null,
+    preferDesignated: Boolean(requesterActorUuid)
   });
   if (!target.userId) {
     ui.notifications.warn(game.i18n.format("XJZL.ScriptInteraction.ControllerUnavailable", {

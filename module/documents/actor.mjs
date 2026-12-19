@@ -1942,8 +1942,11 @@ export class XJZLActor extends Actor {
 
     const content = await renderTemplate("systems/xjzl-system/templates/apps/attribute-test-config.hbs", templateData);
 
+    const title = typeof context.dialogTitle === "string" && context.dialogTitle.trim()
+      ? context.dialogTitle.trim()
+      : `${context.label} 检定配置`;
     return foundry.applications.api.DialogV2.wait({
-      window: { title: `${context.label} 检定配置`, icon: "fas fa-dice-d20" },
+      window: { title, icon: "fas fa-dice-d20" },
       content: content,
 
       render: (event) => {
@@ -2042,6 +2045,7 @@ export class XJZLActor extends Actor {
    * @param {Actor} [options.interactionRequester] 跨角色向受检目标控制者中继时的发起宿主（如攻击者）；
    *   提供时按目标控制者路由，并校验发送者对该发起宿主的所有权。
    * @param {String} [options.interactionLabel] controller 中继的脚本标签（日志用）。
+   * @param {String} [options.dialogTitle] 仅本机配置弹窗使用的自定义窗口标题（不进入 controller 中继载荷）。
    * @returns {Promise<Roll>} 返回 Roll 实例；取消配置弹窗时返回 null
    */
   rollAttributeTest(key, options = {}) {
@@ -2149,10 +2153,13 @@ export class XJZLActor extends Actor {
         defaultLevel: manualLevel
       };
       // controller 只中继配置（交互资格已在同步入口校验，触发器/来源由脚本显式绑定）；
-      // caller 与未知取值保持原有本机弹窗体验。
+      // caller 与未知取值保持原有本机弹窗体验，dialogTitle 仅传给本机弹窗以免污染跨端载荷。
+      const localDialogTitle = typeof options.dialogTitle === "string" && options.dialogTitle.trim()
+        ? options.dialogTitle.trim()
+        : null;
       const dialogConfig = options.promptTarget === "controller"
         ? await this._promptAttributeTestConfigViaController(context, options)
-        : await this._promptAttributeTestConfig(context);
+        : await this._promptAttributeTestConfig(localDialogTitle ? { ...context, dialogTitle: localDialogTitle } : context);
 
       // 如果玩家点了关闭/取消，中止流程
       if (!dialogConfig) return null;

@@ -83,7 +83,6 @@ globalThis.foundry = {
   }
 };
 
-globalThis.renderTemplate = foundry.applications.handlebars.renderTemplate;
 globalThis.fromUuid = async uuid => registry.get(uuid) ?? null;
 
 globalThis.CONFIG = {
@@ -342,7 +341,18 @@ function createHost({ uuid, name, type = "character", ownership = {}, dingliTota
     isOwner: true,
     ownership,
     system: type === "creature"
-      ? { combat: { dodge: { total: 12 }, dodgeTotal } }
+      ? {
+          combat: { dodge: { total: 12 }, dodgeTotal },
+          stats: {
+            liliang: { value: 0, mod: 0, total: 0, assigned: 0 },
+            dingli: { value: 0, mod: 0, total: 0, assigned: 0 }
+          },
+          skills: {
+            yanzou: { base: 0, mod: 0, total: 0 },
+            dingli: { base: 0, mod: 0, total: 0 }
+          },
+          arts: {}
+        }
       : {
           stats: { dingli: { total: dingliTotal, checkMod } },
           skills: { yanzou: { total: 10, checkMod: 0 } },
@@ -563,12 +573,27 @@ test("Macros.runContest：同步禁用入口校验、平局判胜、战报卡、
   );
   assert.equal(dialogWaitCount, 0);
 
-  // 2. 野兽目标无定力时安静跳过
+  // 2. 野兽目标即便带零值 duck-typing stats/skills 仍跳过（覆盖属性与技能两条分支）；null 属性字段也跳过
   const beastRes = await XJZLMacros.runContest({
     attacker, defender: beast, type: "dingli", trigger: "check"
   });
   assert.equal(beastRes.status, "skipped");
   assert.equal(beastRes.reason, "unsupported-actor");
+
+  const beastSkillRes = await XJZLMacros.runContest({
+    attacker, defender: beast, type: "yanzou", trigger: "check"
+  });
+  assert.equal(beastSkillRes.status, "skipped");
+  assert.equal(beastSkillRes.reason, "unsupported-actor");
+
+  const nullStatDef = createHost({ uuid: "Actor.mcNullStat", name: "空定力", ownership: { pB: 3 } });
+  nullStatDef.system.skills.dingli = null;
+  nullStatDef.system.stats.dingli = null;
+  const nullStatRes = await XJZLMacros.runContest({
+    attacker, defender: nullStatDef, type: "dingli", trigger: "check"
+  });
+  assert.equal(nullStatRes.status, "skipped");
+  assert.equal(nullStatRes.reason, "unsupported-actor");
 
   // 3. 正常双端对抗 + 平局判发起者胜 + 发送汇总战报卡
   setClient(playerA, [playerA, playerB, gmUser], "gm1");
@@ -1606,5 +1631,49 @@ test("《天魔策-总纲》真实合集数据：三阶段定力加值、过滤�
     assert.equal(defWin3.effects.length, 0, "原施加者造成受击时应兜底移除【混沌】");
   } finally {
     game.xjzl = prevXjzl;
+  }
+});
+
+test("Macros.runContest：default OWNER 下仍路由给 user.character 绑定玩家，且发起方标题明确标识", async () => {
+  const prevCharB = playerB.character;
+  const prevWaitImpl = dialogWaitImpl;
+  const prevQueryB = playerB.queryHandler;
+  const attacker = createHost({ uuid: "Actor.defaultOwnerAtt", name: "天魔宿主", ownership: { default: 3 }, dingliTotal: 40 });
+  const defender = createHost({ uuid: "Actor.defaultOwnerDef", name: "守方少侠", ownership: { default: 3 }, dingliTotal: 30 });
+  playerB.character = { uuid: defender.uuid };
+
+  let attackerDialogTitle = null;
+  let defenderQueried = false;
+  try {
+    setClient(playerA, [playerA, playerB, gmUser], "gm1");
+    dialogWaitImpl = async config => {
+      attackerDialogTitle = config?.window?.title ?? null;
+      return { bonus: 0, level: 0 };
+    };
+    playerB.queryHandler = async payload => {
+      defenderQueried = true;
+      setClient(playerB, [playerA, playerB, gmUser], "gm1");
+      remoteDialogScripted.push({ action: "roll", values: { bonus: 0, level: 0 } });
+      try {
+        return await ScriptInteractionManager.handleInteractionQuery(payload, { user: playerA });
+      } finally {
+        setClient(playerA, [playerA, playerB, gmUser], "gm1");
+      }
+    };
+
+    const res = await XJZLMacros.runContest({
+      attacker,
+      defender,
+      type: "dingli",
+      trigger: "check",
+      label: "天魔策 - 定力对抗"
+    });
+    assert.equal(res.status, "completed");
+    assert.equal(defenderQueried, true, "default OWNER 场景下仍应把防守弹窗发给绑定该角色的 playerB");
+    assert.equal(attackerDialogTitle, "天魔宿主 · 定力 检定配置（天魔策 - 定力对抗 · 发起方）");
+  } finally {
+    playerB.character = prevCharB;
+    dialogWaitImpl = prevWaitImpl;
+    playerB.queryHandler = prevQueryB;
   }
 });

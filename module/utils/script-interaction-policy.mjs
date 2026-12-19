@@ -153,7 +153,8 @@ export function isEffectiveOwner(ownership, user) {
  * 当前主动操作者触发器：决策人即当前执行端操作者，本机决策不走网络。
  * 宿主控制者触发器顺序：当前在线非 GM 有效 OWNER（本机决策）→ 指定角色
  * （user.character 与宿主一致）匹配的在线 OWNER → 按稳定 user ID 排序的其他
- * 在线 OWNER → 活动 GM → 无可用决策人。
+ * 在线 OWNER → 活动 GM → 无可用决策人。跨角色中继传入 preferDesignated: true
+ * 时，指定角色匹配（含本人）优先于非绑定的本机 OWNER，避免弹回攻击者本机。
  * @param {object} params
  * @param {string} params.decision - resolveInteractionDecision 的归属类别
  * @param {object} params.ownership - getInteractionOwnership(actor) 的所有权表
@@ -161,10 +162,11 @@ export function isEffectiveOwner(ownership, user) {
  * @param {Array<{id: string, isGM: boolean, active: boolean, character?: {uuid: string}|null}>} params.users
  * @param {string|null} params.activeUserId - 当前执行客户端的用户 ID
  * @param {string|null} params.activeGMUserId - 当前活动 GM 的用户 ID
+ * @param {boolean} [params.preferDesignated=false] - 跨角色中继时优先询问 user.character 绑定玩家
  * @returns {{userId: string|null, local: boolean, reason: string|null}}
  *   userId 为 null 时 reason 说明不可用原因；local 表示决策人与当前客户端相同，不走网络。
  */
-export function resolveInteractionTarget({ decision, ownership, actorUuid, users, activeUserId, activeGMUserId }) {
+export function resolveInteractionTarget({ decision, ownership, actorUuid, users, activeUserId, activeGMUserId, preferDesignated = false }) {
   // 当前主动操作者：攻击/出招侧触发器的决策人就是正在执行本次动作的操作者。
   if (decision === INTERACTION_DECISION.ACTIVE_OPERATOR) {
     return { userId: activeUserId ?? null, local: true, reason: activeUserId ? null : "no-active-user" };
@@ -175,13 +177,19 @@ export function resolveInteractionTarget({ decision, ownership, actorUuid, users
     .filter(user => user.active && !user.isGM && isEffectiveOwner(ownership, user))
     .sort(byStableId);
 
-  // 当前操作用户自己就是在线非 GM 有效 OWNER：本机决策，不走网络。
+  const designated = candidates.filter(user => user.character?.uuid === actorUuid);
+  // 跨角色中继时优先询问绑定该角色的在线 OWNER，避免全员/default OWNER 下弹回攻击者本机。
+  if (preferDesignated && designated.length > 0) {
+    const selfDesignated = designated.find(user => user.id === activeUserId);
+    if (selfDesignated) return { userId: selfDesignated.id, local: true, reason: null };
+    return { userId: designated[0].id, local: false, reason: null };
+  }
+
+  // 普通宿主控制者问询保持本机在线非 GM 有效 OWNER 优先，避免打断当前操作者。
   const self = candidates.find(user => user.id === activeUserId);
   if (self) return { userId: self.id, local: true, reason: null };
 
-  // 指定角色匹配的在线 OWNER：user.character 绑定宿主时优先询问该玩家，
-  // 避免多 OWNER / default OWNER 场景把问题发给无关玩家。
-  const designated = candidates.filter(user => user.character?.uuid === actorUuid);
+  // 无本机 OWNER 时优先询问 user.character 匹配的在线 OWNER。
   if (designated.length > 0) return { userId: designated[0].id, local: false, reason: null };
 
   if (candidates.length > 0) return { userId: candidates[0].id, local: false, reason: null };
