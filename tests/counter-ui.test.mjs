@@ -14,6 +14,7 @@ import {
   deleteNodeAtPath,
   filterAndSortCounters,
   formatCounterValueSummary,
+  formatSourceRichTextForTooltip,
   isCounterAtInitial,
   isCounterNonZero,
   isFoundryUuidLike,
@@ -23,6 +24,7 @@ import {
   parseNumberInput,
   preparePanelRows,
   prepareQuickbarItems,
+  resolveCounterSourceTooltipInfo,
   setValueAtPath,
   shouldShowInQuickbar,
   toCounterViewModel,
@@ -947,5 +949,351 @@ test("行为回归：updateActor 先于 set() 返回时不误判假冲突；重�
     globalThis.ui = origUi;
     globalThis.fromUuid = origFromUuid;
     globalThis.CSS = origCss;
+  }
+});
+
+test("来源 Tooltip：招式/物品/状态提取、富文本清洗与管理窗口 HTML 渲染", async () => {
+  const vm = toCounterViewModel({
+    id: "a_ywg",
+    key: "yanwanggun_used",
+    scope: "actor",
+    custom: false,
+    name: "阎王棍已用招式",
+    type: "array",
+    value: [],
+    initial: [],
+    reset: "manual",
+    display: "panel",
+    source: {
+      name: "轮转定魂",
+      uuid: "Actor.a1.Item.w1",
+      moveId: "m_lz",
+      kind: "move"
+    }
+  });
+  assert.equal(vm.sourceMoveId, "m_lz");
+  assert.equal(vm.sourceKind, "move");
+
+  // 富文本清洗：保留换行与公式结果标记，转义正文 HTML 与实体，避免 XSS 与二次反转义
+  const rich = `<p>造成 <span class="xjzl-level-formula-result">15 &amp; 20</span> 点伤害<br/>&lt;script&gt;alert(1)&lt;/script&gt;</p><p>第二段 &nbsp; 文本</p>`;
+  const cleaned = formatSourceRichTextForTooltip(rich, { maxLength: 360 });
+  assert.equal(cleaned.includes("<script>"), false);
+  assert.equal(cleaned.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), true);
+  assert.equal(cleaned.includes("<span class='xjzl-level-formula-result'>15 &amp; 20</span>"), true);
+  assert.equal(cleaned.includes("点伤害\n"), true);
+  assert.equal(cleaned.includes("第二段   文本"), true);
+
+  // 未揭示秘密段落：非所有者过滤（含嵌套 section），所有者保留；已揭示 secret revealed 均保留
+  const secretRich = `<p>公开前段</p><section class="secret"><p>隐藏秘密</p><section><p>嵌套秘密</p></section></section><section class="secret revealed"><p>已揭示秘密</p></section><p>公开后段</p>`;
+  const hiddenView = formatSourceRichTextForTooltip(secretRich, { includeSecrets: false });
+  assert.equal(hiddenView.includes("公开前段"), true);
+  assert.equal(hiddenView.includes("隐藏秘密"), false);
+  assert.equal(hiddenView.includes("嵌套秘密"), false);
+  assert.equal(hiddenView.includes("已揭示秘密"), true);
+  assert.equal(hiddenView.includes("公开后段"), true);
+  const ownerView = formatSourceRichTextForTooltip(secretRich, { includeSecrets: true });
+  assert.equal(ownerView.includes("隐藏秘密"), true);
+  assert.equal(ownerView.includes("嵌套秘密"), true);
+
+  // 长描述摘要截断
+  const longDesc = `<p>${"机".repeat(500)}</p>`;
+  const truncated = formatSourceRichTextForTooltip(longDesc, { maxLength: 360 });
+  assert.equal(truncated.endsWith("…"), true);
+  assert.equal(Array.from(truncated).length, 360);
+
+  // 招式精确匹配（moveId）
+  const wuxueDoc = {
+    documentName: "Item",
+    type: "wuxue",
+    name: "阎王棍",
+    isOwner: false,
+    testUserPermission: (_user, level) => level === "LIMITED",
+    system: {
+      description: "<p>武学总述</p>",
+      moves: [
+        { id: "m_lz", name: "轮转定魂", type: "real", automationNote: "自动记录已用招式", description: "<p>记录本场已施展招式。</p><section class=\"secret\"><p>招式暗注</p></section>" },
+        { id: "m_dup1", name: "同名招", type: "qi", description: "<p>第一个</p>" },
+        { id: "m_dup2", name: "同名招", type: "feint", description: "<p>第二个</p>" },
+        { id: "m_uniq", name: "唯一招", type: "stance", description: "<p>旧记录回退</p>" }
+      ]
+    }
+  };
+  const moveInfo = resolveCounterSourceTooltipInfo(vm, wuxueDoc);
+  assert.equal(moveInfo?.kind, "move");
+  assert.equal(moveInfo?.title, "轮转定魂");
+  assert.equal(moveInfo?.typeKey, "XJZL.Wuxue.Type.real");
+  assert.equal(moveInfo?.parentName, "阎王棍");
+  assert.equal(moveInfo?.automationNote, "自动记录已用招式");
+  assert.equal(moveInfo?.descriptionDoc, wuxueDoc);
+
+  // 旧记录无 moveId：同名唯一匹配可回退招式，同名不唯一时回退为武学物品本身
+  const uniqInfo = resolveCounterSourceTooltipInfo({ sourceName: "唯一招", sourceMoveId: "", sourceKind: "move" }, wuxueDoc);
+  assert.equal(uniqInfo?.kind, "move");
+  assert.equal(uniqInfo?.title, "唯一招");
+
+  const dupInfo = resolveCounterSourceTooltipInfo({ sourceName: "同名招", sourceMoveId: "", sourceKind: "move" }, wuxueDoc);
+  assert.equal(dupInfo?.kind, "item");
+  assert.equal(dupInfo?.title, "阎王棍");
+
+  // 明确标为 item 时，即使旧名恰好撞上某招式名也不得误匹配招式
+  const explicitItemInfo = resolveCounterSourceTooltipInfo({ sourceName: "唯一招", sourceMoveId: "", sourceKind: "item" }, wuxueDoc);
+  assert.equal(explicitItemInfo?.kind, "item");
+  assert.equal(explicitItemInfo?.title, "阎王棍");
+
+  // ActiveEffect 无自身描述时回退所属 Item，并指向父 Item 作为秘密权限归属文档
+  const parentItem = {
+    documentName: "Item",
+    name: "阎王不死印",
+    isOwner: false,
+    system: { automationNote: "自动积攒不死气", description: "<p>濒死时消耗不死气。</p><section class=\"secret\"><p>父秘密</p></section>" }
+  };
+  const aeNoDesc = {
+    documentName: "ActiveEffect",
+    name: "阎王不死印-被动",
+    description: "",
+    parent: parentItem
+  };
+  const aeFallback = resolveCounterSourceTooltipInfo({ sourceName: "阎王不死印-被动" }, aeNoDesc);
+  assert.equal(aeFallback?.kind, "effect");
+  assert.equal(aeFallback?.fromParent, true);
+  assert.equal(aeFallback?.parentName, "阎王不死印");
+  assert.equal(aeFallback?.automationNote, "自动积攒不死气");
+  assert.equal(aeFallback?.descriptionDoc, parentItem);
+
+  // ActiveEffect 有自身描述时优先使用自身描述
+  const aeWithDesc = { ...aeNoDesc, description: "<p>效果自身描述。</p>" };
+  const aeOwn = resolveCounterSourceTooltipInfo({ sourceName: "阎王不死印-被动" }, aeWithDesc);
+  assert.equal(aeOwn?.fromParent, false);
+  assert.equal(aeOwn?.description, "<p>效果自身描述。</p>");
+  assert.equal(aeOwn?.descriptionDoc, aeWithDesc);
+
+  // 验证 XJZLCounterManagerApp._buildSourceTooltip 渲染、秘密过滤、实时权限复核与 ownership 缓存失效
+  const origGame = globalThis.game;
+  const origFoundry = globalThis.foundry;
+  const origHooks = globalThis.Hooks;
+  try {
+    const hookHandlers = new Map();
+    globalThis.Hooks = {
+      on: (name, fn) => {
+        const list = hookHandlers.get(name) || [];
+        list.push(fn);
+        hookHandlers.set(name, list);
+        return list.length;
+      },
+      off: () => {}
+    };
+    globalThis.foundry = {
+      applications: {
+        api: {
+          ApplicationV2: class {
+            async _preClose() {}
+            _onClose() {}
+          },
+          HandlebarsApplicationMixin: (Base) => Base,
+          DialogV2: { confirm: async () => false }
+        }
+      },
+      utils: {
+        hasProperty: (obj, prop) => prop.split(".").reduce((acc, k) => (acc && Object.hasOwn(acc, k) ? acc[k] : undefined), obj) !== undefined,
+        escapeHTML: (s) => String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;")
+      }
+    };
+    globalThis.game = {
+      user: { isGM: false },
+      i18n: {
+        has: (k) => k === "XJZL.Wuxue.Type.real",
+        localize: (k) => ({
+          "XJZL.Wuxue.Type.real": "实招",
+          "XJZL.Counters.Actions.OpenSource": "打开来源文档",
+          "XJZL.Counters.SourceTooltip.ClickToOpen": "点击打开来源文档",
+          "XJZL.Counters.SourceTooltip.NoDescription": "暂无描述",
+          "XJZL.Counters.SourceTooltip.Effect": "状态效果"
+        }[k] || k),
+        format: (k, data) => {
+          if (k === "XJZL.Counters.SourceTooltip.FromParent") return `所属：${data.name}`;
+          if (k === "XJZL.Counters.SourceTooltip.ParentDescriptionHint") return `来自所属文档「${data.name}」`;
+          return k;
+        }
+      }
+    };
+
+    const resolveFile = (specifier, parentUrl) => new URL(specifier, parentUrl).href;
+    const cache = new Map();
+    const linker = async (specifier, referencingModule) => {
+      const url = resolveFile(specifier, referencingModule.identifier);
+      if (cache.has(url)) return cache.get(url);
+      if (url.endsWith("/module/applications/counter-context-menu.mjs")) {
+        const mod = new SyntheticModule(["closeCounterContextMenu", "openCounterContextMenu"], function () {
+          this.setExport("closeCounterContextMenu", () => {});
+          this.setExport("openCounterContextMenu", () => {});
+        }, { identifier: url });
+        cache.set(url, mod);
+        return mod;
+      }
+      if (url.endsWith("/module/applications/counter-editor-dialog.mjs")) {
+        const mod = new SyntheticModule(["XJZLCounterConfigDialog", "XJZLCounterValueDialog"], function () {
+          this.setExport("XJZLCounterConfigDialog", class {});
+          this.setExport("XJZLCounterValueDialog", class {});
+        }, { identifier: url });
+        cache.set(url, mod);
+        return mod;
+      }
+      const mod = new SourceTextModule(readFileSync(fileURLToPath(url), "utf8"), { identifier: url });
+      cache.set(url, mod);
+      return mod;
+    };
+    const entryUrl = `file:///${path.join(ROOT, "module/applications/counter-manager-app.mjs").replaceAll("\\", "/")}`;
+    const entry = new SourceTextModule(readFileSync(fileURLToPath(entryUrl), "utf8"), { identifier: entryUrl });
+    cache.set(entryUrl, entry);
+    await entry.link(linker);
+    await entry.evaluate();
+    const XJZLCounterManagerApp = entry.namespace.XJZLCounterManagerApp;
+
+    const app = Object.create(XJZLCounterManagerApp.prototype);
+    app.id = "xjzl-cm-win-1";
+    app.actor = { uuid: "Actor.other", isToken: false };
+    app._hookIds = [];
+    app._editSessions = new Map();
+    app._pendingRemoteRefresh = false;
+    app.rendered = true;
+    let rerendered = 0;
+    app.render = async () => { rerendered += 1; };
+    app._sourceAccessibleCache = new Map([["Actor.a1.Item.w1", true]]);
+    app._sourceDocCache = new Map([["Actor.a1.Item.w1", wuxueDoc]]);
+
+    // 优先走 DOMParser 路径时，按 Foundry 选择器 section.secret:not(.revealed) 过滤未揭示秘密
+    const origDOMParser = globalThis.DOMParser;
+    try {
+      let usedSelector = "";
+      let removedCount = 0;
+      globalThis.DOMParser = class {
+        parseFromString(raw) {
+          return {
+            body: {
+              innerHTML: "<p>公开内容</p>",
+              querySelectorAll(sel) {
+                usedSelector = sel;
+                assert.ok(raw.includes("隐藏秘密"));
+                return [{ remove() { removedCount += 1; } }];
+              }
+            }
+          };
+        }
+      };
+      const domCleaned = formatSourceRichTextForTooltip(`<p>公开内容</p><section class="secret"><p>隐藏秘密</p></section>`, { includeSecrets: false });
+      assert.equal(usedSelector, "section.secret:not(.revealed)");
+      assert.equal(removedCount, 1);
+      assert.equal(domCleaned, "公开内容");
+    } finally {
+      globalThis.DOMParser = origDOMParser;
+    }
+
+    // 非所有者不得看到招式内的未揭示秘密，且 Tooltip 携带来源 UUID 与窗口实例标记
+    const nonOwnerHtml = app._buildSourceTooltip(vm);
+    assert.ok(nonOwnerHtml.includes("data-xjzl-source-uuid='Actor.a1.Item.w1'"));
+    assert.ok(nonOwnerHtml.includes("data-xjzl-source-owner='xjzl-cm-win-1'"));
+    assert.ok(nonOwnerHtml.includes("轮转定魂"));
+    assert.ok(nonOwnerHtml.includes("实招"));
+    assert.ok(nonOwnerHtml.includes("所属：阎王棍"));
+    assert.ok(nonOwnerHtml.includes("自动记录已用招式"));
+    assert.ok(nonOwnerHtml.includes("记录本场已施展招式。"));
+    assert.equal(nonOwnerHtml.includes("招式暗注"), false);
+    assert.ok(nonOwnerHtml.includes("点击打开来源文档"));
+
+    // 所有者可见未揭示秘密
+    const ownerDoc = { ...wuxueDoc, isOwner: true };
+    app._sourceDocCache.set("Actor.a1.Item.w1", ownerDoc);
+    assert.ok(app._buildSourceTooltip(vm).includes("招式暗注"));
+
+    // 权限在渲染前被撤销时，立即回退为“打开来源文档”并清缓存
+    const revokedDoc = { ...wuxueDoc, isOwner: false, testUserPermission: () => false };
+    app._sourceDocCache.set("Actor.a1.Item.w1", revokedDoc);
+    assert.equal(app._buildSourceTooltip(vm), "打开来源文档");
+    assert.equal(app._sourceDocCache.has("Actor.a1.Item.w1"), false);
+    assert.equal(app._sourceAccessibleCache.get("Actor.a1.Item.w1"), false);
+
+    // 行内编辑期间任意来源所属 Actor 变更 ownership：保留草稿并延迟重绘，同时立即清掉旧来源 Tooltip、关闭悬停与对应已钉住浮层
+    const revokedBtn = {
+      dataset: { sourceUuid: "Actor.a1.Item.w1", tooltip: "<div>旧秘密描述</div>" },
+      attrs: { "data-tooltip": "<div>旧秘密描述</div>" },
+      setAttribute(name, val) { this.attrs[name] = val; }
+    };
+    const unrelatedBtn = {
+      dataset: { sourceUuid: "Actor.a2.Item.w2", tooltip: "<div>其他来源描述</div>" },
+      attrs: { "data-tooltip": "<div>其他来源描述</div>" },
+      setAttribute(name, val) { this.attrs[name] = val; }
+    };
+    const revokedLocked = { id: "locked-a1-win1" };
+    const otherWinSameUuidLocked = { id: "locked-a1-win2" };
+    const unrelatedLocked = { id: "locked-a2-win1" };
+    const lockedMarkers = [
+      { dataset: { xjzlSourceUuid: "Actor.a1.Item.w1", xjzlSourceOwner: "xjzl-cm-win-1" }, closest: (sel) => (sel === ".locked-tooltip" ? revokedLocked : null) },
+      { dataset: { xjzlSourceUuid: "Actor.a1.Item.w1", xjzlSourceOwner: "xjzl-cm-win-2" }, closest: (sel) => (sel === ".locked-tooltip" ? otherWinSameUuidLocked : null) },
+      { dataset: { xjzlSourceUuid: "Actor.a2.Item.w2", xjzlSourceOwner: "xjzl-cm-win-1" }, closest: (sel) => (sel === ".locked-tooltip" ? unrelatedLocked : null) }
+    ];
+    let tooltipDeactivated = 0;
+    const dismissedLocked = [];
+    globalThis.game.tooltip = {
+      element: revokedBtn,
+      tooltip: {
+        ownerDocument: {
+          querySelectorAll: (sel) => (sel === ".locked-tooltip [data-xjzl-source-uuid]" ? lockedMarkers : [])
+        }
+      },
+      deactivate() { tooltipDeactivated += 1; },
+      dismissLockedTooltip(el) { dismissedLocked.push(el); }
+    };
+    app.element = {
+      querySelectorAll(sel) {
+        if (sel === ".xjzl-cm-source-link[data-source-uuid]") return [revokedBtn, unrelatedBtn];
+        return [];
+      },
+      querySelector() { return null; }
+    };
+    app._editSessions.set("c1", { id: "c1", draftValue: "编辑中草稿" });
+    app._sourceAccessibleCache.set("Actor.a1.Item.w1", true);
+    app._sourceDocCache.set("Actor.a1.Item.w1", wuxueDoc);
+    app._sourceAccessibleCache.set("Actor.a2.Item.w2", true);
+    app._sourceDocCache.set("Actor.a2.Item.w2", wuxueDoc);
+    app._bindDocumentHooks();
+    for (const fn of (hookHandlers.get("updateActor") || [])) {
+      fn({ uuid: "Actor.a1" }, { ownership: { default: 0 } });
+    }
+    assert.equal(app._sourceAccessibleCache.has("Actor.a1.Item.w1"), false);
+    assert.equal(app._sourceDocCache.has("Actor.a1.Item.w1"), false);
+    assert.equal(app._pendingRemoteRefresh, true, "行内编辑中应标记延迟重绘");
+    assert.equal(rerendered, 0, "行内编辑中不得立刻重绘丢弃草稿");
+    assert.equal(app._editSessions.get("c1")?.draftValue, "编辑中草稿");
+    assert.equal(revokedBtn.dataset.tooltip, "打开来源文档");
+    assert.equal(revokedBtn.attrs["data-tooltip"], "打开来源文档");
+    assert.equal(tooltipDeactivated, 1, "若正悬停在被撤销来源上应立即关闭 Tooltip");
+    assert.deepEqual(dismissedLocked, [revokedLocked], "仅关闭本窗口已撤销来源的钉住浮层，保留其他来源与其他窗口的提示");
+    assert.equal(unrelatedBtn.dataset.tooltip, "<div>其他来源描述</div>", "无关来源提示不应被误清");
+
+    // 关闭流程：_preClose 阶段（element 仍存在）关闭锚定在本窗口的悬停提示；_onClose 阶段（element 已置空）仅清理本窗口钉住浮层
+    tooltipDeactivated = 0;
+    dismissedLocked.length = 0;
+    app.element.contains = (el) => el === revokedBtn;
+    globalThis.game.tooltip.element = revokedBtn;
+    await app._preClose({});
+    assert.equal(tooltipDeactivated, 1, "_preClose 应关闭仍锚定在本窗口内的普通悬停提示");
+    app.element = null;
+    app._highlightTimers = new Map();
+    app._onClose({});
+    assert.deepEqual(dismissedLocked, [revokedLocked, unrelatedLocked], "关闭窗口应清理本窗口全部钉住提示并保留其他窗口提示");
+
+    // 模板绑定检查：两处来源链接均绑定 sourceTooltipHtml
+    const tpl = await readFile(path.join(ROOT, "templates/apps/counter-manager.hbs"), "utf8");
+    assert.ok(tpl.includes('data-tooltip="{{item.sourceTooltipHtml}}"'));
+    assert.ok(tpl.includes('data-tooltip="{{row.sourceTooltipHtml}}"'));
+  } finally {
+    globalThis.game = origGame;
+    globalThis.foundry = origFoundry;
+    globalThis.Hooks = origHooks;
   }
 });

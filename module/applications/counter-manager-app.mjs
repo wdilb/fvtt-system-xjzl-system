@@ -13,20 +13,32 @@ import {
   COUNTER_DISPLAY_LABEL_KEYS,
   buildCounterSnapshotMap,
   computeCounterDiffIds,
+  formatSourceRichTextForTooltip,
   parseNumberInput,
   preparePanelRows,
-  prepareQuickbarItems
+  prepareQuickbarItems,
+  resolveCounterSourceTooltipInfo
 } from "../utils/counter-ui-utils.mjs";
 import { closeCounterContextMenu, openCounterContextMenu } from "./counter-context-menu.mjs";
 import { XJZLCounterConfigDialog, XJZLCounterValueDialog } from "./counter-editor-dialog.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
 
+/** 来源悬浮提示的最大描述字符数（防止超长招式撑满无法滚动的 Tooltip） */
+const SOURCE_TOOLTIP_MAX_DESC_LENGTH = 360;
+
 /** 检查 updateActor 的变更 diff 是否触及 system.counters */
 function changesTouchCounters(changes) {
   if (!changes || typeof changes !== "object") return false;
   if (foundry.utils.hasProperty(changes, "system.counters")) return true;
   return Object.keys(changes).some(k => k === "system.counters" || k.startsWith("system.counters."));
+}
+
+/** 检查 updateActor 的变更 diff 是否触及 ownership（可能影响嵌入来源文档的查看权限） */
+function changesTouchOwnership(changes) {
+  if (!changes || typeof changes !== "object") return false;
+  if (foundry.utils.hasProperty(changes, "ownership")) return true;
+  return Object.keys(changes).some(k => k === "ownership" || k.startsWith("ownership."));
 }
 
 /** 构造用于区分链接角色与各非链接合成 Token Actor 的单例键 */
@@ -121,6 +133,7 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     this._conflictNotice = null;
     this._hookIds = [];
     this._sourceAccessibleCache = new Map();
+    this._sourceDocCache = new Map();
     this._pendingRemoteRefresh = false;
     // 打开时若有关注项则直达「关注」速览页；无关注项则直接落在「全部管理」避免空屏
     const initialFocusCount = prepareQuickbarItems(this._listRecords()).length;
@@ -164,7 +177,26 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
         ?? (this.actor.token?.actorId ? `Actor.${this.actor.token.actorId}` : null);
     };
 
+    const invalidateSources = (doc) => {
+      if (!doc?.uuid) return;
+      const prefix = `${doc.uuid}.`;
+      const invalidated = [];
+      for (const key of [...this._sourceAccessibleCache.keys()]) {
+        if (key === doc.uuid || key.startsWith(prefix)) {
+          this._sourceAccessibleCache.delete(key);
+          this._sourceDocCache?.delete(key);
+          invalidated.push(key);
+        }
+      }
+      if (invalidated.length === 0 || !this.rendered) return;
+      // 行内编辑期间会延迟重绘，先就地清理已失效按钮上的旧提示，同时保留编辑草稿
+      this._clearInvalidatedSourceTooltips(invalidated);
+      this._scheduleSafeRender();
+    };
+
     bind("updateActor", (doc, changes) => {
+      // 任意来源所属角色的权限变更都可能撤销/授予嵌入物品与 AE 的查看权限
+      if (changesTouchOwnership(changes)) invalidateSources(doc);
       const isSelf = doc?.uuid === this.actor?.uuid;
       const baseUuid = getBaseActorUuid();
       const isBase = Boolean(baseUuid && doc?.uuid === baseUuid);
@@ -181,6 +213,7 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     });
 
     bind("deleteActor", (doc) => {
+      invalidateSources(doc);
       if (doc?.uuid === this.actor?.uuid) {
         ui.notifications.warn(game.i18n.localize("XJZL.Counters.Errors.ActorDeleted"));
         this.close({ animate: false });
@@ -188,17 +221,13 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     });
 
     bind("deleteToken", (tokenDoc) => {
+      if (tokenDoc?.actor) invalidateSources(tokenDoc.actor);
       if (this.actor?.isToken && tokenDoc?.id === this.actor.token?.id && tokenDoc?.parent?.id === this.actor.token?.parent?.id) {
         ui.notifications.warn(game.i18n.localize("XJZL.Counters.Errors.ActorDeleted"));
         this.close({ animate: false });
       }
     });
 
-    const invalidateSources = (doc) => {
-      if (!doc?.uuid || !this._sourceAccessibleCache.has(doc.uuid)) return;
-      this._sourceAccessibleCache.delete(doc.uuid);
-      if (this.rendered) this._scheduleSafeRender();
-    };
     bind("deleteItem", invalidateSources);
     bind("deleteActiveEffect", invalidateSources);
     bind("updateItem", invalidateSources);
@@ -322,12 +351,22 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     }
   }
 
+  async _preClose(options) {
+    // 须在 _tearDown 置空 this.element 之前检查并关闭仍锚定在本窗口内的普通悬停提示
+    if (game.tooltip?.element && this.element?.contains?.(game.tooltip.element)) {
+      game.tooltip.deactivate?.();
+    }
+    return super._preClose(options);
+  }
+
   _onClose(options) {
     closeCounterContextMenu();
+    this._dismissOwnedSourceTooltips();
     this._unbindDocumentHooks();
     this._clearHighlightTimers();
     this._editSessions.clear();
     this._conflictNotice = null;
+    this._sourceDocCache?.clear();
     XJZLCounterManagerApp.#instances.delete(this);
     return super._onClose(options);
   }
@@ -337,6 +376,46 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     const api = game.xjzl?.api?.counters;
     if (!api || !this.actor) return [];
     return api.forActor(this.actor).list();
+  }
+
+  /** 校验当前用户是否可查看来源文档 */
+  _canViewSourceDoc(doc) {
+    return Boolean(doc && (game.user?.isGM || doc.testUserPermission?.(game.user, "LIMITED") !== false));
+  }
+
+  /** 校验当前用户是否可查看文档内未揭示的秘密段落 */
+  _canViewSecretsOfDoc(doc) {
+    if (game.user?.isGM) return true;
+    if (!doc) return false;
+    return Boolean(doc.isOwner || doc.testUserPermission?.(game.user, "OWNER") === true);
+  }
+
+  /** 关闭本窗口产生的已钉住来源 Tooltip 浮层（传入 uuidSet 时仅关闭对应来源） */
+  _dismissOwnedSourceTooltips(uuidSet = null) {
+    const ownerId = this.id || "";
+    if (!ownerId && !uuidSet) return;
+    const tooltipDoc = game.tooltip?.tooltip?.ownerDocument ?? this.element?.ownerDocument ?? globalThis.document;
+    if (typeof tooltipDoc?.querySelectorAll !== "function" || typeof game.tooltip?.dismissLockedTooltip !== "function") return;
+    tooltipDoc.querySelectorAll(".locked-tooltip [data-xjzl-source-uuid]").forEach(marker => {
+      if (ownerId && marker.dataset?.xjzlSourceOwner !== ownerId) return;
+      if (uuidSet && !uuidSet.has(marker.dataset?.xjzlSourceUuid)) return;
+      const locked = marker.closest?.(".locked-tooltip");
+      if (locked) game.tooltip.dismissLockedTooltip(locked);
+    });
+  }
+
+  /** 就地清理已失效来源按钮上的旧 Tooltip，并关闭对应已钉住的独立浮层，避免权限撤销后仍显示旧描述 */
+  _clearInvalidatedSourceTooltips(uuids) {
+    if (!uuids?.length) return;
+    const fallback = game.i18n.localize("XJZL.Counters.Actions.OpenSource");
+    const uuidSet = new Set(uuids);
+    this.element?.querySelectorAll?.(".xjzl-cm-source-link[data-source-uuid]").forEach(btn => {
+      if (!uuidSet.has(btn.dataset?.sourceUuid)) return;
+      btn.dataset.tooltip = fallback;
+      btn.setAttribute?.("data-tooltip", fallback);
+      if (game.tooltip?.element === btn) game.tooltip.deactivate?.();
+    });
+    this._dismissOwnedSourceTooltips(uuidSet);
   }
 
   /** 预检来源 UUID 是否可解析且当前用户有查看权限 */
@@ -349,10 +428,13 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
       if (this._sourceAccessibleCache.has(uuid)) return;
       try {
         const doc = await fromUuid(uuid);
-        const accessible = Boolean(doc && (game.user?.isGM || doc.testUserPermission?.(game.user, "LIMITED") !== false));
+        const accessible = this._canViewSourceDoc(doc);
         this._sourceAccessibleCache.set(uuid, accessible);
+        if (accessible) this._sourceDocCache.set(uuid, doc);
+        else this._sourceDocCache.delete(uuid);
       } catch {
         this._sourceAccessibleCache.set(uuid, false);
+        this._sourceDocCache.delete(uuid);
       }
     }));
   }
@@ -365,15 +447,24 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
     this._prevSnapshot = buildCounterSnapshotMap(records);
 
     const canEdit = Boolean(this.actor?.isOwner);
-    const decorateRow = (row) => ({
-      ...row,
-      sourceClickable: Boolean(row.sourceUuid && this._sourceAccessibleCache.get(row.sourceUuid)),
-      resetLabel: game.i18n.localize(row.resetLabelKey),
-      displayLabel: game.i18n.localize(row.displayLabelKey),
-      scopeLabel: game.i18n.localize(row.scopeLabelKey),
-      typeLabel: game.i18n.localize(row.typeLabelKey),
-      tooltipHtml: this._buildRowTooltip(row)
-    });
+    const decorateRow = (row) => {
+      const cachedDoc = row.sourceUuid ? this._sourceDocCache?.get(row.sourceUuid) : null;
+      const hasAccess = Boolean(row.sourceUuid && this._sourceAccessibleCache.get(row.sourceUuid) && this._canViewSourceDoc(cachedDoc));
+      if (row.sourceUuid && !hasAccess && this._sourceDocCache?.has(row.sourceUuid)) {
+        this._sourceAccessibleCache.set(row.sourceUuid, false);
+        this._sourceDocCache.delete(row.sourceUuid);
+      }
+      return {
+        ...row,
+        sourceClickable: hasAccess,
+        sourceTooltipHtml: hasAccess ? this._buildSourceTooltip(row) : "",
+        resetLabel: game.i18n.localize(row.resetLabelKey),
+        displayLabel: game.i18n.localize(row.displayLabelKey),
+        scopeLabel: game.i18n.localize(row.scopeLabelKey),
+        typeLabel: game.i18n.localize(row.typeLabelKey),
+        tooltipHtml: this._buildRowTooltip(row)
+      };
+    };
 
     const focusItems = prepareQuickbarItems(records, {
       highlightedIds: this._highlightedIds,
@@ -466,6 +557,73 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
       lines.push(`<div class='xjzl-cm-tt-note'>${escapeText(game.i18n.localize("XJZL.Counters.RuleHintShort"))}</div>`);
     }
     return lines.join("");
+  }
+
+  /**
+   * 构造来源链接的悬浮 Tooltip（优先展示对应招式/物品/效果的名称、自动化说明与描述）。
+   * 仅读取已通过权限检查并缓存的文档；缺失或不可用时回退为“打开来源文档”。
+   * @param {object} row 计数器视图模型
+   * @returns {string}
+   */
+  _buildSourceTooltip(row) {
+    const fallback = escapeText(game.i18n.localize("XJZL.Counters.Actions.OpenSource"));
+    if (!row?.sourceUuid || !this._sourceAccessibleCache?.get(row.sourceUuid)) return fallback;
+    const doc = this._sourceDocCache?.get(row.sourceUuid);
+    if (!this._canViewSourceDoc(doc)) {
+      this._sourceAccessibleCache.set(row.sourceUuid, false);
+      this._sourceDocCache?.delete(row.sourceUuid);
+      return fallback;
+    }
+    const info = resolveCounterSourceTooltipInfo(row, doc);
+    if (!info) return fallback;
+
+    const title = escapeText(info.title || row.sourceName || row.name);
+    const typeLabel = info.typeKey && (typeof game.i18n.has !== "function" || game.i18n.has(info.typeKey))
+      ? escapeText(game.i18n.localize(info.typeKey))
+      : "";
+    const parts = [];
+    parts.push(
+      `<div style='border-bottom:1px solid rgba(255,255,255,0.2); margin-bottom:6px; padding-bottom:4px; font-weight:bold; color:#fff; display:flex; justify-content:space-between; align-items:center; gap:8px;'>`
+      + `<span>${title}</span>`
+      + (typeLabel ? `<span style='font-size:11px; font-weight:normal; color:#ccc; border:1px solid rgba(255,255,255,0.28); padding:0 5px; border-radius:4px; flex-shrink:0;'>${typeLabel}</span>` : "")
+      + `</div>`
+    );
+
+    if (info.parentName) {
+      const parentLine = info.fromParent
+        ? game.i18n.format("XJZL.Counters.SourceTooltip.ParentDescriptionHint", { name: escapeText(info.parentName) })
+        : game.i18n.format("XJZL.Counters.SourceTooltip.FromParent", { name: escapeText(info.parentName) });
+      parts.push(`<div style='font-size:11px; color:#d5b57a; margin-bottom:5px;'>${parentLine}</div>`);
+    }
+
+    if (info.automationNote) {
+      parts.push(
+        `<div style='background:rgba(52,152,219,0.2); border-left:3px solid #3498db; padding:4px 6px; margin:4px 0 6px; font-size:11px; color:#aed6f1; display:flex; align-items:flex-start; gap:5px; line-height:1.3;'>`
+        + `<i class='fas fa-robot' style='margin-top:2px; flex-shrink:0;'></i>`
+        + `<span>${escapeText(info.automationNote)}</span>`
+        + `</div>`
+      );
+    }
+
+    const includeSecrets = this._canViewSecretsOfDoc(info.descriptionDoc || doc);
+    const descHtml = formatSourceRichTextForTooltip(info.description, {
+      maxLength: SOURCE_TOOLTIP_MAX_DESC_LENGTH,
+      includeSecrets
+    });
+    if (descHtml) {
+      parts.push(`<div style='font-size:11px; color:#ddd; line-height:1.45; white-space:pre-wrap; word-break:break-word;'>${descHtml}</div>`);
+    } else {
+      parts.push(`<div style='font-size:11px; color:#999;'>${escapeText(game.i18n.localize("XJZL.Counters.SourceTooltip.NoDescription"))}</div>`);
+    }
+
+    parts.push(
+      `<div style='margin-top:6px; padding-top:4px; border-top:1px dashed rgba(255,255,255,0.2); font-size:10px; color:#aaa;'>`
+      + `${escapeText(game.i18n.localize("XJZL.Counters.SourceTooltip.ClickToOpen"))}`
+      + `</div>`
+    );
+
+    const ownerAttr = this.id ? ` data-xjzl-source-owner='${escapeText(this.id)}'` : "";
+    return `<div data-xjzl-source-uuid='${escapeText(row.sourceUuid)}'${ownerAttr} style='text-align:left; min-width:200px; max-width:320px; white-space:normal; font-family:var(--font-serif);'>${parts.join("")}</div>`;
   }
 
   _onRender(context, options) {
@@ -1042,6 +1200,7 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
       const doc = await fromUuid(uuid);
       if (!doc || (doc.testUserPermission?.(game.user, "LIMITED") === false && !game.user?.isGM)) {
         this._sourceAccessibleCache.set(uuid, false);
+        this._sourceDocCache.delete(uuid);
         ui.notifications.warn(game.i18n.localize("XJZL.Counters.Errors.SourceUnavailable"));
         this._scheduleSafeRender();
         return;
@@ -1050,6 +1209,7 @@ export class XJZLCounterManagerApp extends HandlebarsApplicationMixin(Applicatio
       else if (doc.parent?.sheet?.render) doc.parent.sheet.render(true);
     } catch {
       this._sourceAccessibleCache.set(uuid, false);
+      this._sourceDocCache.delete(uuid);
       ui.notifications.warn(game.i18n.localize("XJZL.Counters.Errors.SourceUnavailable"));
       this._scheduleSafeRender();
     }

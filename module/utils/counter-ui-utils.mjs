@@ -469,6 +469,8 @@ export function toCounterViewModel(record, {
     sourceName: record.source?.name || "",
     sourceIcon: record.source?.icon || "icons/svg/dice-target.svg",
     sourceUuid: record.source?.uuid || "",
+    sourceMoveId: record.source?.moveId || "",
+    sourceKind: record.source?.kind || "",
     hasSourceUuid: Boolean(record.source?.uuid),
     isAtInitial: atInitial,
     hasDefaults,
@@ -863,4 +865,206 @@ export function validateCustomCounterSpec(spec = {}) {
   out.initial = validateAndNormalizeValue("object", initObj, out, { clamp: false });
   out.value = validateAndNormalizeValue("object", valObj, out, { clamp: false });
   return out;
+}
+
+/** Tooltip 文本基础 HTML 转义（不依赖 Foundry 全局） */
+function escapeTooltipHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** 单遍解码常见富文本实体，避免二次反转义 */
+function decodeTooltipEntities(text) {
+  return String(text ?? "").replace(/&(nbsp|lt|gt|quot|apos|#39|amp);/gi, (match, name) => {
+    switch (name.toLowerCase()) {
+      case "nbsp": return " ";
+      case "lt": return "<";
+      case "gt": return ">";
+      case "quot": return "\"";
+      case "apos":
+      case "#39": return "'";
+      case "amp": return "&";
+      default: return match;
+    }
+  });
+}
+
+/** 移除未揭示的 Foundry 秘密段落（<section class="secret">），保留已揭示（secret revealed）段落 */
+function stripUnrevealedSecrets(html) {
+  // 浏览器/Foundry 环境优先使用真实 DOM 解析，保证属性边界、实体与嵌套语义与面板一致
+  if (typeof globalThis.DOMParser === "function") {
+    const parsed = new globalThis.DOMParser().parseFromString(html, "text/html");
+    parsed.body.querySelectorAll("section.secret:not(.revealed)").forEach(el => el.remove());
+    return parsed.body.innerHTML;
+  }
+  const tagRe = /<\/?section\b[^>]*>/gi;
+  let secretDepth = 0;
+  let result = "";
+  let cursor = 0;
+  let match;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tag = match[0];
+    const isClosing = tag.startsWith("</");
+    if (secretDepth === 0) {
+      result += html.slice(cursor, match.index);
+    }
+    if (!isClosing) {
+      if (secretDepth > 0) {
+        secretDepth += 1;
+      } else {
+        const classMatch = tag.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+        const classes = (classMatch?.[1] ?? classMatch?.[2] ?? classMatch?.[3] ?? "")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean);
+        if (classes.includes("secret") && !classes.includes("revealed")) {
+          secretDepth = 1;
+        } else {
+          result += tag;
+        }
+      }
+    } else if (secretDepth > 0) {
+      secretDepth -= 1;
+    } else {
+      result += tag;
+    }
+    cursor = tagRe.lastIndex;
+  }
+  if (secretDepth === 0) result += html.slice(cursor);
+  return result;
+}
+
+/**
+ * 将来源文档/招式的富文本描述清洗为适合 Tooltip 展示的安全 HTML。
+ * 保留换行与系统生成的等级公式结果标记，按权限过滤未揭示的秘密段落，去除其余标签并转义正文文本。
+ * @param {string} description 原始富文本 HTML
+ * @param {object} [options]
+ * @param {number} [options.maxLength=0] 可选最大字符数（0 表示不截断）
+ * @param {boolean} [options.includeSecrets=true] 是否保留未揭示的 <section class="secret"> 段落
+ * @returns {string}
+ */
+export function formatSourceRichTextForTooltip(description, { maxLength = 0, includeSecrets = true } = {}) {
+  if (typeof description !== "string" || !description.trim()) return "";
+  const visibleSource = includeSecrets ? description : stripUnrevealedSecrets(description);
+  const formulaResults = [];
+  const tokenized = visibleSource.replace(
+    /<span\s+class=(["'])xjzl-level-formula-result\1>([^<]*)<\/span>/gi,
+    (_match, _quote, result) => {
+      const idx = formulaResults.push(decodeTooltipEntities(result)) - 1;
+      return `\u0000XJZLFR${idx}\u0000`;
+    }
+  );
+  const plain = decodeTooltipEntities(
+    tokenized
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|h[1-6]|li|ul|ol)>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+  )
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (!plain) return "";
+
+  const expandedPlain = plain.replace(/\u0000XJZLFR(\d+)\u0000/g, (_m, i) => formulaResults[Number(i)] ?? "");
+  const isTruncated = maxLength > 0 && Array.from(expandedPlain).length > maxLength;
+  if (isTruncated) {
+    return escapeTooltipHtml(truncateText(expandedPlain, maxLength));
+  }
+
+  let html = escapeTooltipHtml(plain);
+  for (let i = 0; i < formulaResults.length; i += 1) {
+    html = html.replace(
+      `\u0000XJZLFR${i}\u0000`,
+      `<span class='xjzl-level-formula-result'>${escapeTooltipHtml(formulaResults[i])}</span>`
+    );
+  }
+  return html;
+}
+
+/**
+ * 从已解析且已校验查看权限的来源文档中提取 Tooltip 展示信息。
+ * 明确标记为 item/effect 的来源不会误匹配同名招式；旧记录缺少 sourceKind 时仅在武学内同名唯一匹配时回退。
+ * 状态效果自身无描述时，回退展示其所属 Item 的自动化说明与描述。
+ * @param {object} row 计数器视图模型
+ * @param {object|null} doc `fromUuid()` 解析出的 Item 或 ActiveEffect 文档
+ * @returns {{kind: "move"|"effect"|"item", title: string, typeKey: string, parentName: string, automationNote: string, description: string, fromParent: boolean, descriptionDoc: object}|null}
+ */
+export function resolveCounterSourceTooltipInfo(row, doc) {
+  if (!row || !doc || typeof doc !== "object") return null;
+  const docName = doc.documentName;
+
+  if (docName === "Item") {
+    const moves = Array.isArray(doc.system?.moves) ? doc.system.moves : [];
+    const canLookupMove = doc.type === "wuxue"
+      && moves.length > 0
+      && row.sourceKind !== "item"
+      && row.sourceKind !== "effect";
+    if (canLookupMove) {
+      let move = null;
+      if (row.sourceMoveId) {
+        move = moves.find(m => m && m.id === row.sourceMoveId) || null;
+      } else if (row.sourceName && (row.sourceKind === "move" || row.sourceName !== doc.name)) {
+        const matches = moves.filter(m => m && m.name === row.sourceName);
+        if (matches.length === 1) move = matches[0];
+      }
+      if (move) {
+        return {
+          kind: "move",
+          title: move.name || row.sourceName || doc.name || "",
+          typeKey: move.type ? `XJZL.Wuxue.Type.${move.type}` : "",
+          parentName: doc.name || "",
+          automationNote: typeof move.automationNote === "string" ? move.automationNote.trim() : "",
+          description: typeof move.description === "string" ? move.description : "",
+          fromParent: false,
+          descriptionDoc: doc
+        };
+      }
+    }
+
+    return {
+      kind: "item",
+      title: doc.name || row.sourceName || "",
+      typeKey: doc.type ? `TYPES.Item.${doc.type}` : "",
+      parentName: "",
+      automationNote: typeof doc.system?.automationNote === "string" ? doc.system.automationNote.trim() : "",
+      description: typeof doc.system?.description === "string" ? doc.system.description : "",
+      fromParent: false,
+      descriptionDoc: doc
+    };
+  }
+
+  if (docName === "ActiveEffect") {
+    const ownDesc = typeof doc.description === "string" ? doc.description : "";
+    const hasOwnDesc = Boolean(formatSourceRichTextForTooltip(ownDesc, { includeSecrets: true }));
+    const parentItem = doc.parent?.documentName === "Item" ? doc.parent : null;
+    if (!hasOwnDesc && parentItem) {
+      return {
+        kind: "effect",
+        title: doc.name || row.sourceName || "",
+        typeKey: "XJZL.Counters.SourceTooltip.Effect",
+        parentName: parentItem.name || "",
+        automationNote: typeof parentItem.system?.automationNote === "string" ? parentItem.system.automationNote.trim() : "",
+        description: typeof parentItem.system?.description === "string" ? parentItem.system.description : "",
+        fromParent: true,
+        descriptionDoc: parentItem
+      };
+    }
+    return {
+      kind: "effect",
+      title: doc.name || row.sourceName || "",
+      typeKey: "XJZL.Counters.SourceTooltip.Effect",
+      parentName: parentItem?.name || "",
+      automationNote: "",
+      description: ownDesc,
+      fromParent: false,
+      descriptionDoc: doc
+    };
+  }
+
+  return null;
 }

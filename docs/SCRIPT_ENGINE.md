@@ -1519,6 +1519,8 @@ await counters.remove("temp_needle_spleen", { scope: "item", castId: args.castId
 
 角色卡和野兽卡的计数器入口打开管理窗口。`display` 默认为 `"panel"`（仅面板），用于永久记录和自动结算的内部值。`"pinned"`（置顶）始终进入「关注」并计入入口角标。`"nonzero"`（有值时显示）仅在数值非零、开关为真、文本或选项非空、集合非空时进入「关注」并计入角标。三种记录都可在「全部管理」查看。
 
+来源文档可查看时，悬停来源链接可预览招式、物品或状态效果的说明，点击可打开来源文档。预览按当前用户权限显示描述摘要。
+
 `mutate` 的数组操作包括 `append`、`appendUnique`、`removeItem`（传 `item`）、`removeAt`（传 `index`）、`setAt`（传 `index` 和 `value`）、`pop`、`shift`。对象操作包括 `setProp`、`addProp`、`deleteProp`，均传 `prop`，设置时传 `value`，增减时传 `delta`。示例见下方。
 
 ```javascript
