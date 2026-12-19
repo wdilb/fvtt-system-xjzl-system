@@ -29,7 +29,7 @@ const stubs = new Map([
     XJZLMacros: {}, buildCreatureSaveOutcome() {}, buildCreatureContestOutcome() {}, buildCreatureEffectConfigs() {}
   }],
   [resolve(root, "module/utils/utils.mjs"), {
-    injectCastActionArgs() {}, injectWeaponArg() {}, normalizeCastAction: value => value, rollDisabilityTable() {}
+    injectCastActionArgs() {}, injectCastIdArg() {}, injectWeaponArg() {}, normalizeCastAction: value => value, rollDisabilityTable() {}
   }],
   [resolve(root, "module/managers/active-effect-manager.mjs"), { ActiveEffectManager: {} }],
   [resolve(root, "module/socket.mjs"), { xjzlSocket: { executeAsUser: async () => true }, isContestOutcomeRunning: () => false, registerContestOutcomeExecutor() {}, registerContestOutcomeCardRefresher() {}, registerChatResolutionActivityChecker() {} }]

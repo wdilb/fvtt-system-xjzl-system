@@ -12,6 +12,7 @@ import { ArenaManager } from "./managers/arena-manager.mjs";
 import { cancelArenaFx, queueArenaFx } from "./managers/arena-fx-manager.mjs";
 import { CompendiumDrawManager } from "./managers/compendium-draw-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
+import { _socketCounterOperation } from "./managers/counter-manager.mjs";
 
 export let xjzlSocket;
 let contestOutcomeExecutor = null;
@@ -92,6 +93,7 @@ export function setupSocket() {
     xjzlSocket.register("removeEffect", _socketRemoveEffect);
     xjzlSocket.register("updateDocument", _socketUpdateDocument);
     xjzlSocket.register("updateDocumentAtomic", _socketUpdateDocumentAtomic);
+    xjzlSocket.register("counterOperation", _socketCounterOperation);
     xjzlSocket.register("claimContestOutcome", _socketClaimContestOutcome);
     xjzlSocket.register("reviewContestOutcome", _socketReviewContestOutcome);
     xjzlSocket.register("isChatResolutionActive", _socketIsChatResolutionActive);

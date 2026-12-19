@@ -59,6 +59,7 @@
 | `thisItem` | `Item` / `ActiveEffect` / `null` | 当前脚本来源。Item 脚本指向该 Item；AE 脚本指向该 AE。 |
 | `thisEffect` | `ActiveEffect` / `null` | 当前脚本来自 AE 时指向该 AE，否则为 `null`。 |
 | `Macros` | `XJZLMacros` | 系统公开宏工具，例如 `requestSave()`、`requestContest()` 和 `checkStance()`。 |
+| `counters` | 绑定门面 | 绑定当前宿主与脚本来源的角色计数器接口；消耗品 `usageScript` 同样注入并绑定目标角色。详见[角色计数器（counters）](#角色计数器counters)。 |
 | `ask` | `Function` | 用 `await ask(spec)` 收集玩家选择。详见[脚本交互（ask）](#脚本交互ask)。 |
 | `game` / `ui` / `console` | Foundry 全局对象 | 游戏对象、通知对象和控制台。 |
 
@@ -98,6 +99,7 @@
 系统会阻止 `passive`/`calc` 直接调用以下常用写入入口，包括对其他角色、物品或 AE 的操作：
 
 - 文档操作：`Actor`、`Item`、`ActiveEffect` 的 `update` / `delete` / `setFlag` / `unsetFlag`；`Actor` 与 `Item` 的 `createEmbeddedDocuments` / `updateEmbeddedDocuments` / `deleteEmbeddedDocuments`。
+- 角色计数器的全部写操作，包括通过 `game.xjzl.api.counters` 发起的写入。
 - 资源与效果：`Actor.changeResources` / `applyDamage` / `applyHealing`、`Item.use()`、`game.xjzl.api.effects.addEffect` / `removeEffect`。
 - GM 委托：`game.xjzl.socket.executeAsGM`。
 
@@ -1450,7 +1452,73 @@ await game.xjzl.socket.executeAsGM("updateDocumentAtomic", documentUuid, {
 - `arraySnapshot` 对没有 `key` 的旧手工条目按原数组顺序合并；`base` 与 `desired` 应传深拷贝，提交后不要再修改原对象。
 - 返回值是读取或写入后的数组；文档不存在、参数不合法或执行端不是活动 GM 时返回 `null`；写入失败时 Promise 会拒绝，调用方应按业务回退或提示。
 
-只有计数器、账目这类需要“依据最新值修改”的共享数组才需要它；一次性的绝对值更新继续使用 `updateDocument`，资源字段必须使用资源事务 API。不要把它当作资源事务或任意脚本执行器。
+此接口用于 Combat 等共享文档上的数组账目，角色计数器请用下方的 `counters.mutate`；一次性的绝对值更新继续使用 `updateDocument`，资源字段必须使用资源事务 API。不要把它当作资源事务或任意脚本执行器。
+
+## 角色计数器（counters）
+
+要让玩家查看或修正次数、选择和待结算值，直接使用脚本注入的 `counters`。首次写入时声明名称和规则，系统自动获取来源名称与图标。再次写入只更新值，保留玩家配置。仅需随聊天卡传递的只读快照仍用 `args.scriptFlags`。
+
+混世斧在 `attack` 中记录本回合出招次数。达到上限后继续出招会返回相同的前后值，不重复授予蓄劲。
+
+```javascript
+if (args.move?.type === "basic" && args.move.id !== "opportunity-attack") return;
+const { before, after } = await counters.addDetailed("weapon_hunshifu_count", 1, {
+  name: "连击蓄劲", min: 0, max: 3, reset: "turnStart"
+});
+if (before === 2 && after === 3) {
+  await game.xjzl.api.effects.addEffect(actor, "xujin");
+}
+```
+
+### 定位与生命周期
+
+默认记录在宿主角色上，消耗品 `usageScript` 默认记录在用药对象上。角色、NPC 和野兽可用，物资容器除外。宏和界面通过 `game.xjzl.api.counters.forActor(actor)` 获取同一组方法。请通过 API 访问记录，勿直接读写 `actor.system.counters` 的序列化内容。
+
+- **归属**　`scope` 默认 `"actor"`，同一角色的多个招式可共用同一个键，消耗或删除来源物品不影响记录。`"item"` 绑定所属物品，`"effect"` 绑定效果，可显式传入 `item` 或 `effect`。删除实例时清理对应记录，卸下或禁用时保留。
+- **出招隔离**　同一招式有多张待结算卡时，读、写、删均带上相同的 `scope` 和 `castId: args.castId`。同次出招的多个目标共享该标识。发卡前中止时系统清理已跟踪的临时记录，成功发卡后由脚本在最后一次消费后删除。架招等不执行 `hit_once` 的路径应在实际终点清理。
+- **重置**　`reset` 默认 `"manual"`，每日限制也由玩家手动重置。`"turnStart"`、`"turnEnd"` 在自身回合对应阶段的自动回复与脚本前重置。`"combatStart"` 在首次入战时按角色重置，同场多个链接 Token 仍各自执行进战脚本。回退到第 0 轮后重新开战会重新计数。`"combatEnd"` 在删除已开打的战斗时重置仍在场的角色。
+- **跨目标**　通过 `target` 指定目标 Actor 或 Token。活动 GM 在线时，脚本可委托修改其他角色的角色级或效果级自动化值，不能管理他人的自定义记录、物品专属记录或配置。公开管理入口要求目标编辑权限。消耗品委托以物品持有者为来源。
+- **并发与权限**　活动 GM 按实际角色 UUID 串行提交，离线时只能本地修改有权限的角色。GM 会复核发送者权限及记录身份，无法独立验证客户端执行了哪段脚本，请仅在可信团内使用。`passive` 和 `calc` 只能同步读取，写入会同步抛出 `XJZLSyncScriptWriteError`。
+
+例如针法在 `preAttack` 中取得玩家选择 `choice` 后保存，逐目标 `hit` 读取，整次 `hit_once` 清除。下列三段分别放入对应脚本。
+
+```javascript
+// preAttack
+await counters.set("temp_needle_spleen", choice, {
+  name: "针具选择", scope: "item", castId: args.castId, choices: { feng: "锋针", da: "大针" }
+});
+
+// hit
+const needle = counters.get("temp_needle_spleen", { scope: "item", castId: args.castId });
+
+// hit_once
+await counters.remove("temp_needle_spleen", { scope: "item", castId: args.castId });
+```
+
+### 方法与配置
+
+以下方法可在末尾追加 `options`。按存储 ID 管理已有记录时，传入 `{ id }` 代替逻辑定位，例如 `counters.get(null, { id })`。读操作不创建记录，复杂值返回副本。异步写入须 `await`，失败时处理异常。
+
+| 方法 | 行为 |
+|---|---|
+| `get(key)`、`has(key)`、`getRecord(key)` | 返回值、是否存在、含 ID 和配置的记录。缺失时分别返回 `undefined`、`false`、`undefined`。 |
+| `list(options?)` | 按 `scope`、`scopeId`、`castId`、`custom`、`reset`、`display`、`keyPrefix` 筛选。 |
+| `set(key, value)`、`toggle(key)` | 设置值或切换布尔值，返回新值。 |
+| `add(key, delta)`、`addDetailed(key, delta)` | 从当前值或初值原子增减，分别返回新值和 `{ before, after }`。 |
+| `mutate(key, operation)` | 原子修改集合，返回 `{ value, changed, before, removed? }`。仅接受数据，不传回调。 |
+| `configure(key, patch)`、`restoreDefaults(key)` | 修改配置或恢复首次定义。不能修改身份和类型。恢复时数字按边界截断，其他不兼容值会被拒绝。 |
+| `reset(key)`、`remove(key)` | 恢复初值并保留配置，或删除整条记录。删除后再次写入须重新提供定义。 |
+| `createCustom(spec)` | 创建可重名的自定义记录，返回带独立 ID 的记录。 |
+| `batch(operations)` | 按 `{ id, action }` 列表（`reset` 或 `remove`）合并提交，返回 `{ succeeded, failed }`。重复 ID 仅处理第一项。 |
+
+首次写入可以指定 `type`，通常由值推断。`number`、`boolean`、`string`、`select`、`array`、`object` 的默认初值依次为 `0`、`false`、`""`、`null`、`[]`、`{}`。通过 `initial` 指定初值，数字可设 `min` 和 `max`，选项用 `choices` 映射中文名称。数组可设 `itemType`，对象可设 `fieldLabels`。另可设置 `name`、`description`、`source`、`reset` 和 `display`（`panel`、`pinned`、`nonzero`）。
+
+`mutate` 的数组操作包括 `append`、`appendUnique`、`removeItem`（传 `item`）、`removeAt`（传 `index`）、`setAt`（传 `index` 和 `value`）、`pop`、`shift`。对象操作包括 `setProp`、`addProp`、`deleteProp`，均传 `prop`，设置时传 `value`，增减时传 `delta`。示例见下方。
+
+```javascript
+await counters.mutate("usedMoves", { op: "appendUnique", item: args.move.name }, { name: "已用招式" });
+await counters.mutate("hits", { op: "addProp", prop: args.target.uuid, delta: 1 }, { name: "各目标命中次数" });
+```
 
 ## 招式等级公式
 

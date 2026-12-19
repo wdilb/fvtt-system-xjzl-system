@@ -9,6 +9,7 @@
  * ==========================================
  */
 import { localizeConfig } from "../../utils/utils.mjs";
+import { makeCountersField } from "./counters-schema.mjs";
 
 const COMBAT_KEYS = ["speed", "dodge", "hit", "protection"];
 
@@ -254,7 +255,10 @@ export class XJZLCreatureData extends foundry.abstract.TypeDataModel {
                         lose: checkOutcome(true)
                     })
                 })
-            }))
+            })),
+
+            // 角色计数器（与 character/npc 共用同一字段定义，空对象互相独立）
+            counters: makeCountersField()
         };
     }
 

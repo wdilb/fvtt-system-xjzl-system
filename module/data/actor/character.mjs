@@ -1,3 +1,5 @@
+import { makeCountersField } from "./counters-schema.mjs";
+
 /**
  * 玩家角色 (PC) 数据模型
  * ==========================================
@@ -315,7 +317,11 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
         // 存储 Item UUID 或 Actor UUID。
         // 点击日志时，可以尝试获取该对象并显示详情 (如果对象还在身上的话)
         refId: new fields.StringField({ initial: "" })
-      }))
+      })),
+
+      // === 角色计数器 (Counters) ===
+      // 自动化与自定义计数器的唯一持久化存储（排除 container）
+      counters: makeCountersField()
     };
   }
 

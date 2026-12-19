@@ -210,6 +210,24 @@ export function injectCastActionArgs(context, castAction) {
   return context;
 }
 
+/**
+ * 向脚本上下文注入只读、不可枚举的稳定出招标识 `args.castId`。
+ * 与武器 snapshots / 施展动作一致使用 enumerable: false，避免顶层解构与脚本局部变量冲突。
+ * @param {Object} context 脚本上下文对象
+ * @param {string|null|undefined} castId 贯穿 preAttack → attack → check → preDamage → hit → hit_once 的出招标识
+ * @returns {Object} 原上下文对象
+ */
+export function injectCastIdArg(context, castId) {
+  const normalized = typeof castId === "string" && castId.trim() ? castId.trim() : null;
+  if (!normalized || !context || typeof context !== "object") return context;
+  Object.defineProperty(context, "castId", {
+    get: () => normalized,
+    enumerable: false,
+    configurable: true
+  });
+  return context;
+}
+
 /* -------------------------------------------- */
 /*  残疾表系统 (Disability Logic)               */
 /* -------------------------------------------- */

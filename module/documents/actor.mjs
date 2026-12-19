@@ -5,6 +5,7 @@ import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import * as MacrosModule from "../utils/macros.mjs";
 import { xjzlSocket } from "../socket.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
+import { CounterManager, createScriptCounters } from "../managers/counter-manager.mjs";
 import { ScriptInteractionManager } from "../managers/script-interaction-manager.mjs";
 import { isScriptAbortError, INTERACTION_DECISION, resolveInteractionDecision, XJZLScriptInteractionForbiddenError } from "../utils/script-interaction-policy.mjs";
 import { queueHitEffect } from "../managers/combat-fx-manager.mjs";
@@ -19,6 +20,7 @@ import {
   getCastActionChoices,
   getCastActionLabel,
   injectCastActionArgs,
+  injectCastIdArg,
   injectWeaponArg,
   normalizeCastAction
 } from "../utils/utils.mjs";
@@ -1719,6 +1721,37 @@ export class XJZLActor extends Actor {
   }
 
   /**
+   * 为当前脚本条目绑定来源隔离的 counters 门面，执行后恢复沙盒原状。
+   * 同步触发器（passive/calc）内调用任意写入口会在产生 Promise 前同步抛错。
+   * 主动招式在 collectScripts 中以 move 对象作为 entry.source，此处复用已完成回退的
+   * thisItem / thisEffect 作为实际归属文档，并将 move 保留为 contextData 供来源名称与图标解析。
+   * @param {Object} sandbox - 本次触发共享的脚本沙盒
+   * @param {Object} entry - 当前脚本条目（含 label、source 与可选 contextData）
+   * @param {Item|ActiveEffect|null} [thisItem=null] - 解析后的所属物品或 AE 兼容别名
+   * @param {ActiveEffect|null} [thisEffect=null] - 解析后的所属 AE
+   * @returns {Function} 恢复函数
+   */
+  _bindScriptCounters(sandbox, entry, thisItem = null, thisEffect = null) {
+    const ownerDoc = thisEffect ?? thisItem ?? entry.source ?? null;
+    const contextData = entry.contextData
+      ?? (entry.source && entry.source !== thisItem && entry.source !== thisEffect ? entry.source : null);
+    const boundCounters = createScriptCounters(this, {
+      source: ownerDoc,
+      contextData,
+      castId: sandbox.args?.castId ?? null,
+      trigger: sandbox.trigger,
+      label: entry.label
+    });
+    const countersExisted = Object.prototype.hasOwnProperty.call(sandbox, "counters");
+    const previousCounters = sandbox.counters;
+    sandbox.counters = boundCounters;
+    return () => {
+      if (countersExisted) sandbox.counters = previousCounters;
+      else delete sandbox.counters;
+    };
+  }
+
+  /**
    * 临时把脚本来源招式注入 sandbox.move / args.move，并返回精确恢复函数。
    * @param {Object} sandbox - 本次触发共享的脚本沙盒
    * @param {Object} contextData - 来源招式数据
@@ -1764,6 +1797,7 @@ export class XJZLActor extends Actor {
     for (const entry of scripts) {
       let restoreMove = null;
       let restoreAsk = null;
+      let restoreCounters = null;
       // 无资格脚本运行前快照攻击输入，脚本结束后立即还原；finally 中也要可访问，须在 try 外声明。
       let externalDamageInput = null;
       // 同步写入防护的恢复函数：脚本执行期间（含嵌套派生/面板计算）保持生效，异常退出同样恢复。
@@ -1794,6 +1828,8 @@ export class XJZLActor extends Actor {
         restoreMove = this._injectContextMove(sandbox, entry.contextData);
         // 同步触发器绑定调用即抛错的 ask 桩：passive/calc 禁止交互，调用入口立即同步报错。
         restoreAsk = this._bindScriptAsk(sandbox, entry);
+        // 绑定来源隔离的 counters 门面；同步期写入口在产生 Promise 前同步抛错。
+        restoreCounters = this._bindScriptCounters(sandbox, entry, thisItem, thisEffect);
         sandbox.thisItem = thisItem;
         sandbox.thisEffect = thisEffect;
         // 每个脚本都可能通过 await 更新 Actor；重新绑定可避免同一触发批次中的后续脚本读取旧 system。
@@ -1826,6 +1862,7 @@ export class XJZLActor extends Actor {
         exitSyncGuard?.();
         restoreExternalDamageInput(sandbox, externalDamageInput);
         restoreMove?.();
+        restoreCounters?.();
         restoreAsk?.();
         // 出栈：无论成功失败，保证栈的清洁
         this._scriptContextStack.pop();
@@ -1856,6 +1893,7 @@ export class XJZLActor extends Actor {
     for (const entry of scripts) {
       let restoreMove = null;
       let restoreAsk = null;
+      let restoreCounters = null;
       // 无资格脚本运行前快照攻击输入，脚本结束后立即还原；finally 中也要可访问，须在 try 外声明。
       let externalDamageInput = null;
       try {
@@ -1884,6 +1922,8 @@ export class XJZLActor extends Actor {
         restoreMove = this._injectContextMove(sandbox, entry.contextData);
         // 为当前条目绑定闭包隔离的 ask；passive/calc 为同步抛错桩。
         restoreAsk = this._bindScriptAsk(sandbox, entry);
+        // 为当前条目绑定来源隔离的 counters 门面，执行后恢复。
+        restoreCounters = this._bindScriptCounters(sandbox, entry, thisItem, thisEffect);
         if (hasContestRollCache) {
           const scopeBase = `${entry.source?.uuid ?? thisItem?.uuid ?? ""}|${entry.label ?? ""}|${entry.script ?? ""}`;
           const seq = (contestEntrySeq.get(scopeBase) ?? 0) + 1;
@@ -1919,6 +1959,7 @@ export class XJZLActor extends Actor {
         if (hasContestRollCache) sandbox.Macros = baseMacros;
         restoreExternalDamageInput(sandbox, externalDamageInput);
         restoreMove?.();
+        restoreCounters?.();
         restoreAsk?.();
         // 出栈：无论成功失败，保证栈的清洁
         this._scriptContextStack.pop();
@@ -3942,6 +3983,8 @@ export class XJZLActor extends Actor {
 
     // 资源处理 (趁虚而入特供)
     let committedCostRefund = null;
+    let castId = null;
+    let castCardCreated = false;
 
     try {
     const resourceUpdates = {};
@@ -4044,6 +4087,8 @@ export class XJZLActor extends Actor {
     // =====================================================
     // 5. 执行 ATTACK 阶段脚本
     // =====================================================
+    // 单次出招稳定标识：贯穿普攻 attack → check → 聊天卡 → preDamage/hit/hit_once。
+    castId = foundry.utils.randomID();
     const attackContext = {
       move: virtualMove,
       item: virtualItem, // 注入虚拟物品
@@ -4078,6 +4123,7 @@ export class XJZLActor extends Actor {
     // 不可枚举注入，避免沙盒顶层 weapon 与既有脚本的 const weapon 冲突。
     injectWeaponArg(attackContext, weaponSnapshot);
     injectCastActionArgs(attackContext, effectiveCastAction);
+    injectCastIdArg(attackContext, castId);
     if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
     // 获取全局必中状态
     const isGlobalForceHit = attackContext.flags.forceHit || false;
@@ -4164,6 +4210,7 @@ export class XJZLActor extends Actor {
       });
       injectWeaponArg(checkContext, weaponSnapshot);
       injectCastActionArgs(checkContext, effectiveCastAction);
+      injectCastIdArg(checkContext, castId);
       if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, virtualMove);
 
       const tStatus = targetActor.xjzlStatuses || {};
@@ -4408,6 +4455,7 @@ export class XJZLActor extends Actor {
       content: content,
       flags: {
         "xjzl-system": {
+          castId, // 稳定出招标识，供聊天结算各阶段与多目标共享临时计数器
           actionType: "basic-attack", // 特殊标识
           // 这里不传 itemId 和 moveId，或者传特定的标记
           itemId: "basic",
@@ -4474,6 +4522,8 @@ export class XJZLActor extends Actor {
 
     ChatMessage.applyMode(chatData, game.settings.get("core", "messageMode"));
     const message = await ChatMessage.create(chatData);
+    if (!message?.id) return null;
+    castCardCreated = true;
     committedCostRefund = null;
 
     if (attackRoll && game.dice3d) {
@@ -4532,6 +4582,15 @@ export class XJZLActor extends Actor {
           : "目标或脚本来源已移除，本次普攻已中止。"
       );
       return null;
+    } finally {
+      // 发卡前中止/取消/异常退出时一并清理本次出招在自身及跨目标上的临时计数器，避免无效记录堆积；已发卡交由后续结算消费
+      if (castId && !castCardCreated) {
+        try {
+          await CounterManager.removeByCastId(this, castId, { includeTrackedTargets: true });
+        } catch (cleanErr) {
+          console.warn("XJZL | 普攻中止后清理临时计数器失败:", cleanErr);
+        }
+      }
     }
   }
 

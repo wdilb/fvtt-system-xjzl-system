@@ -6,6 +6,7 @@ import {
   shouldHideNameForPlayers
 } from "../utils/chat-detail-access.mjs";
 import { ActionTracker } from "../applications/action-tracker.mjs";
+import { CounterManager, createScriptCounters } from "../managers/counter-manager.mjs";
 import { AuraManager } from "../region/xjzl-aura-manager.mjs";
 import { xjzlSocket } from "../socket.mjs";
 import { queueActionEffect } from "../managers/action-fx-manager.mjs";
@@ -20,6 +21,7 @@ import {
   getCastActionChoices,
   getCastActionLabel,
   injectCastActionArgs,
+  injectCastIdArg,
   injectWeaponArg,
   normalizeCastAction
 } from "../utils/utils.mjs";
@@ -369,7 +371,7 @@ export class XJZLItem extends Item {
     if (config.usageScript && config.usageScript.trim()) {
       try {
         const AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
-        const argNames = ["actor", "item", "game", "ui", "Macros"];
+        const argNames = ["actor", "item", "game", "ui", "Macros", "counters"];
 
         // 权限代理：仅在本次脚本调用期间把目标 Actor 包成局部 Proxy，不修改原始文档实例。
         let scriptTarget = target;
@@ -394,11 +396,18 @@ export class XJZLItem extends Item {
         }
 
         const fn = new AsyncFunction(...argNames, config.usageScript);
+        const counters = createScriptCounters(target, {
+          source: this,
+          trigger: "usageScript",
+          label: this.name,
+          // 默认读写目标仍为用药对象 target，GM 跨目标委托来源使用物品持有者 owner
+          originActorUuid: owner?.uuid ?? null
+        });
 
         // 脚本上下文注入：
         // 这里的 scriptTarget 在脚本中对应变量名 "actor"
         // 这样消耗品的脚本就能精确作用于“目标”身上
-        const result = await fn(scriptTarget, this, game, ui, XJZLMacros);
+        const result = await fn(scriptTarget, this, game, ui, XJZLMacros, counters);
 
         // 如果脚本 return 了一段文本，记录下来用于卡片显示
         if (typeof result === "string") scriptOutput = result;
@@ -1905,6 +1914,8 @@ export class XJZLItem extends Item {
     this._rolling = true;
     const actor = this.actor;
     let committedCostRefund = null;
+    let castId = null;
+    let castCardCreated = false;
 
     try {
       //  基础校验
@@ -2150,6 +2161,10 @@ export class XJZLItem extends Item {
       // 资源消耗前置干预 (Trigger: PRE_ATTACK)
       // 允许脚本在正式扣除资源前，修改 finalCost 对象
       // =====================================================
+      // 单次出招稳定标识：贯穿 preAttack → attack → check → 聊天卡 → preDamage/hit/hit_once。
+      // 多目标共享同一次出招记录，重复出招及乱序结算互不串值。
+      castId = foundry.utils.randomID();
+
       const preAttackContext = {
         move: move,
         item: this,
@@ -2167,6 +2182,7 @@ export class XJZLItem extends Item {
 
       // 异步执行
       injectCastActionArgs(preAttackContext, effectiveCastAction);
+      injectCastIdArg(preAttackContext, castId);
       await actor.runScripts(SCRIPT_TRIGGERS.PRE_ATTACK, preAttackContext, move);
       if (preAttackContext.abort) {
         if (preAttackContext.abortReason) ui.notifications.warn(preAttackContext.abortReason);
@@ -2375,6 +2391,7 @@ export class XJZLItem extends Item {
       // 不可枚举注入，避免沙盒顶层 weapon 与既有脚本的 const weapon 冲突。
       injectWeaponArg(attackContext, weaponSnapshot);
       injectCastActionArgs(attackContext, effectiveCastAction);
+      injectCastIdArg(attackContext, castId);
       await actor.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, move);
 
       // 检查阻断
@@ -2545,6 +2562,7 @@ export class XJZLItem extends Item {
           });
           injectWeaponArg(checkContext, weaponSnapshot);
           injectCastActionArgs(checkContext, effectiveCastAction);
+          injectCastIdArg(checkContext, castId);
           await actor.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
 
           // 最终状态 = 攻击者自身被动 OR 脚本临时赋予
@@ -2915,6 +2933,7 @@ export class XJZLItem extends Item {
         flags: {
           "xjzl-system": {
             // 1. 基础标识
+            castId,                    // 稳定出招标识，供聊天结算各阶段与多目标共享临时计数器
             actionType: effectiveMode, // "attack" | "heal"
             itemId: this.id,           // 武学 Item ID
             moveId: move.id,           // 招式 ID
@@ -2996,6 +3015,8 @@ export class XJZLItem extends Item {
         ChatMessage.applyMode(chatData, game.settings.get("core", "messageMode"));
       }
       const message = await ChatMessage.create(chatData);
+      if (!message?.id) return;
+      castCardCreated = true;
       committedCostRefund = null;
 
       // 播放 3D 骰子 (如果装了 Dice So Nice)
@@ -3067,6 +3088,14 @@ export class XJZLItem extends Item {
       console.error(err);
       ui.notifications.error("招式执行过程中发生未知错误，请检查控制台。");
     } finally {
+      // 发卡前中止/资源不足/发卡取消/异常退出时一并清理自身及跨目标的本次出招临时计数器；已发卡交由后续结算消费
+      if (castId && !castCardCreated) {
+        try {
+          await CounterManager.removeByCastId(actor, castId, { includeTrackedTargets: true });
+        } catch (cleanErr) {
+          console.warn("XJZL | 出招中止后清理临时计数器失败:", cleanErr);
+        }
+      }
       // 无论成功还是失败，最后都解锁，允许下一次点击
       this._rolling = false;
     }

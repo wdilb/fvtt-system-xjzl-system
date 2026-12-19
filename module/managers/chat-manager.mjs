@@ -6,6 +6,7 @@ import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import * as MacrosModule from "../utils/macros.mjs";
 import {
     injectCastActionArgs,
+    injectCastIdArg,
     injectWeaponArg,
     normalizeCastAction,
     rollDisabilityTable
@@ -1224,6 +1225,7 @@ export class ChatCardManager {
                 });
                 injectWeaponArg(checkContext, flags.weapon ?? null);
                 injectCastActionArgs(checkContext, cardCastAction);
+                injectCastIdArg(checkContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
                 await attacker.runScripts(SCRIPT_TRIGGERS.CHECK, checkContext, move);
             }
 
@@ -2476,6 +2478,7 @@ export class ChatCardManager {
                 // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
                 injectWeaponArg(preDamageContext, flags.weapon ?? null);
                 injectCastActionArgs(preDamageContext, cardCastAction);
+                injectCastIdArg(preDamageContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
 
                 // 执行脚本
                 await attacker.runScripts(SCRIPT_TRIGGERS.PRE_DAMAGE, preDamageContext, move);
@@ -2668,6 +2671,7 @@ export class ChatCardManager {
             injectWeaponArg(hitContext, flags.weapon ?? null);
             if (contestGroup) Object.defineProperty(hitContext, "_contestGroup", { value: contestGroup });
             injectCastActionArgs(hitContext, cardCastAction);
+            injectCastIdArg(hitContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
             if (!isCreatureAttack) await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -2763,6 +2767,7 @@ export class ChatCardManager {
         // 出招时武器快照（随卡片持久化，只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
         injectCastActionArgs(globalContext, cardCastAction);
+        injectCastIdArg(globalContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
 
         if (!isCreatureAttack) await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
         await ChatCardManager._safeUpdateMessage(message, {
@@ -3221,6 +3226,7 @@ export class ChatCardManager {
                 // 与自动结算一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
                 injectWeaponArg(preDamageContext, flags.weapon ?? null);
                 injectCastActionArgs(preDamageContext, cardCastAction);
+                injectCastIdArg(preDamageContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
                 await attacker.runScripts(SCRIPT_TRIGGERS.PRE_DAMAGE, preDamageContext, move);
             }
 
@@ -3372,6 +3378,7 @@ export class ChatCardManager {
             injectWeaponArg(hitContext, flags.weapon ?? null);
             if (contestGroup) Object.defineProperty(hitContext, "_contestGroup", { value: contestGroup });
             injectCastActionArgs(hitContext, cardCastAction);
+            injectCastIdArg(hitContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
             await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -3411,6 +3418,7 @@ export class ChatCardManager {
         // 与自动结算一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
         injectCastActionArgs(globalContext, cardCastAction);
+        injectCastIdArg(globalContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
         await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
         await ChatCardManager._safeUpdateMessage(message, {
             "flags.xjzl-system.manualDamageResolution": { status: "completed", targetCount: targets.length }
@@ -4426,6 +4434,7 @@ export class ChatCardManager {
             injectWeaponArg(hitContext, flags.weapon ?? null);
             if (contestGroup) Object.defineProperty(hitContext, "_contestGroup", { value: contestGroup });
             injectCastActionArgs(hitContext, cardCastAction);
+            injectCastIdArg(hitContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
             await attacker.runScripts(SCRIPT_TRIGGERS.HIT, hitContext, move);
         }
 
@@ -4453,6 +4462,7 @@ export class ChatCardManager {
         // 与攻击卡一致：出招时武器快照（只读），不可枚举注入避免顶层 weapon 与脚本冲突
         injectWeaponArg(globalContext, flags.weapon ?? null);
         injectCastActionArgs(globalContext, cardCastAction);
+        injectCastIdArg(globalContext, flags.castId || (message?.id ? `msg_${message.id}` : null));
         await attacker.runScripts(SCRIPT_TRIGGERS.HIT_ONCE, globalContext, move);
         // =====================================================
         // 4. 发送汇总卡片

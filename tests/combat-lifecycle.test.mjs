@@ -40,7 +40,16 @@ globalThis.CONST = {
 };
 
 globalThis.foundry = {
-  data: { fields: {} },
+  data: {
+    fields: {},
+    operators: {
+      ForcedDeletion: class ForcedDeletion {},
+      ForcedReplacement: class ForcedReplacement {
+        constructor(value) { this.value = value; }
+        static create(value) { return new ForcedReplacement(value); }
+      }
+    }
+  },
   abstract: { Document: class MockDocument { } },
   documents: { Actor: class MockActorBase { }, ActiveEffect: class MockEffectBase { } },
   utils: {
@@ -68,9 +77,15 @@ globalThis.Roll = class MockRoll {
     this.data = data;
     rollCalls.push(this);
   }
-  async evaluate() { this.total = globalThis.__rollTotal ?? 15; return this; }
+  async evaluate() {
+    this.total = globalThis.__rollTotal ?? 15;
+    this.terms = [{ results: [{ result: this.total }] }];
+    return this;
+  }
   async toMessage() { return {}; }
   async roll() { this.total = globalThis.__rollTotal ?? 15; return this; }
+  toJSON() { return { total: this.total ?? 15 }; }
+  async getTooltip() { return ""; }
 };
 
 globalThis.CONFIG = { XJZL: {}, statusEffects: {} };
@@ -184,7 +199,7 @@ const stubs = new Map([
   ["module/utils/macros.mjs", { XJZLMacros: {} }],
   ["module/managers/combat-fx-manager.mjs", { queueHitEffect: () => {} }],
   ["module/region/xjzl-aura-manager.mjs", { AuraManager: {} }],
-  ["module/applications/action-tracker.mjs", { ActionTracker: {} }],
+  ["module/applications/action-tracker.mjs", { ActionTracker: { consumeAction() {} } }],
   ["module/data/actor/container.mjs", { DEFAULT_CONTAINER_IMAGES: {} }]
 ].map(([path, exports]) => [resolve(root, path), exports]));
 const modules = new Map();
@@ -248,6 +263,7 @@ function setClient(activeUser, users, activeGMId = null) {
 /** 构造 XJZLActor 原型实例；collectScripts 由用例注入，资源与效果 API 记录调用。 */
 function makeLifecycleActor(uuid, name, { ownership = null, hp = 50, mp = 10 } = {}) {
   const actor = Object.assign(Object.create(XJZLActor.prototype), {
+    documentName: "Actor",
     uuid, name, type: "character", isToken: false, token: null,
     ownership: ownership ?? { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER },
     isOwner: true,
@@ -286,6 +302,7 @@ function makeLifecycleActor(uuid, name, { ownership = null, hp = 50, mp = 10 } =
     actor.regenTargetTokenUuids.push(targetTokenUuid ?? null);
   };
   actor.showFloatyText = async () => {};
+  registry.set(uuid, actor);
   return actor;
 }
 
@@ -335,6 +352,11 @@ async function runOneScript(actor, trigger, script, context = {}, entrySource = 
 /* -------------------------------------------- */
 
 console.log("A. 活动 GM 本地执行契约");
+{
+  const defaultGM = makeUser("gm-section-a", { isGM: true });
+  defaultGM.isSelf = true;
+  setClient(defaultGM, [defaultGM], defaultGM.id);
+}
 
 {
   const combat = makeCombat({ round: 3, turn: 2 });
@@ -1111,6 +1133,157 @@ console.log("E. 检定配置中继的战斗作用域");
   assert.equal(specSeen[0]?.combatUuid, combat.uuid, "中继携带脚本显式传入的事件战斗，而非共享栈顶条目");
 }
 pass("检定配置中继：显式 interactionCombat 绑定作用域，不读共享异步脚本栈");
+
+/* -------------------------------------------- */
+/*  F. 计数器真实沙盒绑定（主动招式经真实 runScripts） */
+/* -------------------------------------------- */
+
+console.log("F. 计数器真实沙盒绑定");
+
+{
+  const gm = makeUser("gm-counters", { isGM: true });
+  gm.isSelf = true;
+  setClient(gm, [gm], gm.id);
+  const actor = makeLifecycleActor("Actor.needle", "针法侠");
+  actor.system.counters = {};
+  actor.getFlag = () => false;
+  actor.itemTypes = { trait: [], wuxue: [] };
+  actor.update = async function (data) {
+    const { ForcedDeletion, ForcedReplacement } = foundry.data.operators;
+    for (const [path, val] of Object.entries(data)) {
+      const parts = path.split(".");
+      let cur = this;
+      for (let i = 0; i < parts.length - 1; i += 1) cur = cur[parts[i]] ??= {};
+      const key = parts.at(-1);
+      if (val instanceof ForcedDeletion) delete cur[key];
+      else if (val instanceof ForcedReplacement) cur[key] = structuredClone(val.value);
+      else cur[key] = structuredClone(val);
+    }
+    return this;
+  };
+  const wx1 = Object.assign(new Item(), { id: "wx1", name: "四针绝技（甲）", img: "wx1.png", uuid: "Actor.needle.Item.wx1", parent: actor, documentName: "Item" });
+  const wx2 = Object.assign(new Item(), { id: "wx2", name: "四针绝技（乙）", img: "wx2.png", uuid: "Actor.needle.Item.wx2", parent: actor, documentName: "Item" });
+  const itemMap = new Map([["wx1", wx1], ["wx2", wx2]]);
+  actor.items = { get: id => itemMap.get(id), find: () => null, some: () => false, filter: () => [], [Symbol.iterator]: () => itemMap.values() };
+  const move = {
+    id: "mv1", name: "蕴脾血针", img: "",
+    scripts: [
+      { trigger: "preAttack", active: true, label: "选针", script: `await counters.set("temp_needle", "feng", { name: "针具", scope: "item", castId: args.castId, choices: { feng: "锋针", da: "大针" } });` },
+      { trigger: "hit", active: true, label: "读针", script: `game.__needleRead.push(counters.get("temp_needle", { scope: "item", castId: args.castId }));` },
+      { trigger: "hit_once", active: true, label: "清针", script: `await counters.remove("temp_needle", { scope: "item", castId: args.castId });` }
+    ]
+  };
+  // 真实 collectScripts + runScripts 链路
+  actor.collectScripts = XJZLActor.prototype.collectScripts;
+  gameMock.__needleRead = [];
+  await actor.runScripts("preAttack", { item: wx1, move, castId: "cast1" }, move);
+  await actor.runScripts("preAttack", { item: wx2, move, castId: "cast1" }, move);
+  // 两份相同武学物品实例写入同一 castId 互不冲突
+  await actor.runScripts("hit", { item: wx1, move, castId: "cast1" }, move);
+  const recEntries = Object.values(actor.system.counters).map(r => typeof r === "string" ? JSON.parse(r) : r);
+  assert.equal(recEntries.length, 2, "两个武学物品实例独立保存");
+  const wx1Entry = recEntries.find(r => r.scopeId === "wx1");
+  assert.equal(wx1Entry.source.name, "蕴脾血针");
+  assert.equal(wx1Entry.source.img, "wx1.png");
+  assert.equal(wx1Entry.source.uuid, wx1.uuid);
+  assert.equal(wx1Entry.source.moveId, "mv1");
+  assert.deepEqual(gameMock.__needleRead, ["feng"]);
+  await actor.runScripts("hit_once", { item: wx1, move, castId: "cast1" }, move);
+  const remaining = Object.values(actor.system.counters).map(r => typeof r === "string" ? JSON.parse(r) : r);
+  assert.equal(remaining.length, 1, "hit_once 仅清理所属实例");
+  assert.equal(remaining[0].scopeId, "wx2");
+}
+pass("真实 collectScripts + runScripts + _bindScriptCounters：主动招式自动绑定所属武学 Item 并回退图标");
+
+/* -------------------------------------------- */
+/*  G. 真实 rollBasicAttack 发卡被取消后的清理     */
+/* -------------------------------------------- */
+
+console.log("G. 真实 rollBasicAttack 发卡取消清理");
+
+{
+  const gm = makeUser("gm-basic-cancel", { isGM: true });
+  gm.isSelf = true;
+  setClient(gm, [gm], gm.id);
+  const attacker = makeLifecycleActor("Actor.basicAtt", "普攻侠");
+  const target = makeLifecycleActor("Actor.basicTgt", "靶子");
+  const applyCounterUpdate = async function (data) {
+    const { ForcedDeletion, ForcedReplacement } = foundry.data.operators;
+    for (const [path, val] of Object.entries(data)) {
+      const parts = path.split(".");
+      let cur = this;
+      for (let i = 0; i < parts.length - 1; i += 1) cur = cur[parts[i]] ??= {};
+      const key = parts.at(-1);
+      if (val instanceof ForcedDeletion) delete cur[key];
+      else if (val instanceof ForcedReplacement) cur[key] = structuredClone(val.value);
+      else cur[key] = structuredClone(val);
+    }
+    return this;
+  };
+  attacker.system.counters = {
+    a_perm: { key: "perm", scope: "actor", custom: false, name: "长期", type: "number", value: 7, initial: 0, reset: "manual", display: "panel" }
+  };
+  target.system.counters = {
+    h_other: { key: "tmpTarget", scope: "actor", castId: "otherCast", custom: false, name: "他次临时", type: "boolean", value: true, initial: false, reset: "manual", display: "panel" }
+  };
+  attacker.update = applyCounterUpdate;
+  target.update = applyCounterUpdate;
+  attacker.getFlag = () => false;
+  attacker.itemTypes = { weapon: [], trait: [], wuxue: [] };
+  attacker.system.combat = { hitWaigongTotal: 0, hitNeigongTotal: 0, critWaigongTotal: 0, critNeigongTotal: 0 };
+  attacker.system.stats = { liliang: { total: 1 }, shenfa: { total: 1 }, tipo: { total: 1 }, neixi: { total: 1 }, qigan: { total: 1 }, shencai: { total: 1 }, wuxing: { total: 1 } };
+  attacker.isOwner = true;
+  attacker.getActiveTokens = () => [];
+  attacker._calculateBasicAttackDamage = () => ({
+    damage: 10, feint: 0, breakdown: "", feintBreakdown: "", neigongBonus: "",
+    cost: { mp: 0, rage: 0, hp: 0 }, isWeaponMatch: false
+  });
+  gameMock.__cancelTarget = target;
+  let capturedCastId = null;
+  attacker.collectScripts = trigger => trigger === "attack"
+    ? [{
+      label: "写入临时标记",
+      source: null,
+      script: `
+        game.__capturedCastId = args.castId;
+        await counters.set("tmpSelf", true, { name: "己方临时", castId: args.castId });
+        await counters.set("tmpTarget", true, { target: game.__cancelTarget, name: "敌方临时", castId: args.castId });
+      `
+    }]
+    : [];
+
+  let basicAttackHookCalled = false;
+  const origCallAll = globalThis.Hooks.callAll;
+  globalThis.Hooks.callAll = (name, ...args) => {
+    if (name === "xjzl.basicAttack") basicAttackHookCalled = true;
+    return origCallAll(name, ...args);
+  };
+  globalThis.CONFIG.XJZL.damageTypes ??= { waigong: "外功" };
+  const origCreate = globalThis.ChatMessage.create;
+  const origApplyMode = globalThis.ChatMessage.applyMode;
+  globalThis.ChatMessage.applyMode = () => {};
+  globalThis.ChatMessage.create = async () => null; // 模拟 Hook 取消发卡
+  // rollBasicAttack 内部会播放动作视觉并读取 canvas.scene；保存并还原探针，不掩盖 A–F 节的画布检测
+  const prevCanvasTouched = canvasTouched;
+  try {
+    const msg = await attacker.rollBasicAttack({ skipDialog: true, skipTargetSelection: true, targets: [] });
+    capturedCastId = gameMock.__capturedCastId;
+    assert.equal(msg, null, "发卡被取消应返回 null");
+    assert.ok(capturedCastId, "attack 阶段应收到稳定 castId");
+    assert.equal(basicAttackHookCalled, false, "发卡失败不得触发 xjzl.basicAttack Hook");
+    const decodeAll = map => Object.values(map).map(r => typeof r === "string" ? JSON.parse(r) : r);
+    assert.equal(decodeAll(attacker.system.counters).some(r => r.castId === capturedCastId), false, "己方临时记录应被 finally 清理");
+    assert.equal(decodeAll(target.system.counters).some(r => r.castId === capturedCastId), false, "跨目标临时记录应被 finally 清理");
+    assert.equal(attacker.system.counters.a_perm.value, 7, "长期记录不受影响");
+    assert.equal(target.system.counters.h_other.value, true, "其他出招记录不受影响");
+  } finally {
+    canvasTouched = prevCanvasTouched;
+    globalThis.ChatMessage.create = origCreate;
+    globalThis.ChatMessage.applyMode = origApplyMode;
+    globalThis.Hooks.callAll = origCallAll;
+  }
+}
+pass("真实 rollBasicAttack：ChatMessage.create 返回 null 时跳过 Hook 并清理自身与跨目标 castId 临时记录");
 
 console.log(`\n共 ${passed} 组断言通过。`);
 if (canvasTouched) {

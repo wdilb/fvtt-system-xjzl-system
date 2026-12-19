@@ -54,11 +54,13 @@ import { ChatCardManager } from "./module/managers/chat-manager.mjs";
 import { TargetManager } from "./module/managers/target-manager.mjs";
 import { CombatReorderManager } from "./module/managers/combat-reorder-manager.mjs";
 import { ActiveEffectManager } from "./module/managers/active-effect-manager.mjs";
+import { CounterManager } from "./module/managers/counter-manager.mjs";
+import { getEffectScopeKey } from "./module/utils/counter-utils.mjs";
 import { CombatStatsManager } from "./module/managers/combat-stats-manager.mjs";
 import { EncounterManager } from "./module/managers/encounter-manager.mjs";
 import { ScriptInteractionManager, initScriptInteraction } from "./module/managers/script-interaction-manager.mjs";
 import { SCRIPT_INTERACTION_QUERY_NAME } from "./module/utils/script-interaction-policy.mjs";
-import { isCombatEventLive, runCombatLifecycleScripts } from "./module/utils/combat-lifecycle.mjs";
+import { clearCombatStartResetState, getCombatResetEpoch, isCombatEventLive, runCombatEndCounterResets, runCombatLifecycleScripts } from "./module/utils/combat-lifecycle.mjs";
 
 //导入工具
 import { GenericDamageTool } from "./module/applications/damage-tool.mjs";
@@ -765,6 +767,8 @@ Hooks.once("ready", async function () {
     api: {
       // 将来可能有其他 API，所以这里放 effects 子命名空间
       effects: ActiveEffectManager, //这样就可以调用 game.xjzl.api.effects.addEffect
+      // 角色计数器公开门面，供 UI、宏与脚本共用
+      counters: CounterManager,
       viewAdapter: createClientViewAdapterApi({ getAuraVisual: readAuraVisual }),
       // 动作计数交给客户端 HUD 呈现时仍由系统验证角色权限并写入原 flags。
       actionTracker: {
@@ -1470,10 +1474,25 @@ Hooks.on("updateCombat", async (combat, updateData, options, userId) => {
   // 如果既不是战斗开始，也不是轮次流转，直接返回
   if (!isCombatStart && !isTurnChange) return;
 
+  // 在等待战局选择弹窗与队列之前同步重置进战去重状态，
+  // 确保等待期间 createCombatant 触发的中途入场与开战批次共用同一次重置，不会重复清零。
+  if (isCombatStart || transition.currentRound <= 0) {
+    clearCombatStartResetState(combat, { clearPersisted: true });
+    if (transition.currentRound <= 0) return;
+  }
+  const eventEpoch = getCombatResetEpoch(combat);
+  // 等待战局选择时加入的单位由 createCombatant 单独处理，避免重复执行进战脚本。
+  const starters = isCombatStart ? [...combat.combatants.values()] : [];
+
   // Combat 更新 Hook 可能在快速切换回合时重入；按 Combat 串行化可保证六阶段顺序。
   await EncounterManager.queueCombatUpdate(combat, updateData, async () => {
+    const isEventStale = () => !isCombatEventLive(combat) || getCombatResetEpoch(combat) !== eventEpoch;
+    if (isEventStale()) return;
+
     if (isCombatStart && !EncounterManager.getState(combat)) {
       await EncounterManager.chooseEncounter(combat);
+      // 等待战局选择期间若已回退或重新开战，丢弃本次过期开战流程。
+      if (isEventStale()) return;
     }
 
     // 第 1 轮先完成系统进战，再结算战局 combatStart。
@@ -1483,14 +1502,16 @@ Hooks.on("updateCombat", async (combat, updateData, options, userId) => {
       // 进战保持各 Combatant 并行的原语义，活动 GM 本地等待全部脚本完成。
       await runCombatLifecycleScripts({
         combat,
-        combatants: [...combat.combatants],
+        combatants: starters.filter(c => combat.combatants.get(c.id) === c),
         trigger: "combatStart",
         round: transition.currentRound,
         turn: transition.currentTurn,
-        parallel: true
+        parallel: true,
+        expectedEpoch: eventEpoch
       });
-      if (!isCombatEventLive(combat)) return;
+      if (isEventStale()) return;
       await EncounterManager.runFieldTrigger(combat, "combatStart", { round: 1, turn: transition.currentTurn });
+      if (isEventStale()) return;
     }
 
     if (isTurnChange) {
@@ -1510,28 +1531,34 @@ Hooks.on("updateCombat", async (combat, updateData, options, userId) => {
             combatants: prevCombatant,
             trigger: "turnEnd",
             round: transition.previousRound,
-            turn: transition.previousTurn
+            turn: transition.previousTurn,
+            expectedEpoch: eventEpoch
           });
-          if (!isCombatEventLive(combat)) return;
+          if (isEventStale()) return;
         }
         await EncounterManager.runFieldTrigger(combat, "combatantTurnEnd", { combatant: prevCombatant, round: previousRound, turn: transition.previousTurn });
+        if (isEventStale()) return;
       }
 
       // 3. 只有自然进入下一轮时才结算上一轮结束。
       if (isNewRound && previousRound > 0) {
         await EncounterManager.runFieldTrigger(combat, "roundEnd", { round: previousRound, turn: transition.previousTurn });
+        if (isEventStale()) return;
       }
 
       // 4. 新轮开始先刷新支援额度，再按 Item 顺序混合结算三类轮初效果。
       if (isCombatStart || isNewRound) {
         await EncounterManager.resetRoundSupport(combat);
+        if (isEventStale()) return;
         await EncounterManager.runRoundStartTriggers(combat, { round: currentRound, turn: transition.currentTurn });
+        if (isEventStale()) return;
       }
 
       // 5-6. 当前角色的系统与战局回合开始。
       if (currId) {
         // 等待核心计数和过期删除，再运行本回合脚本，避免新效果误计入这次开始事件。
         await combat.effectTurnEvents;
+        if (isEventStale()) return;
         const currCombatant = combat.combatants.get(currId);
         if (currCombatant?.actor) {
           await runCombatLifecycleScripts({
@@ -1539,9 +1566,10 @@ Hooks.on("updateCombat", async (combat, updateData, options, userId) => {
             combatants: currCombatant,
             trigger: "turnStart",
             round: transition.currentRound,
-            turn: transition.currentTurn
+            turn: transition.currentTurn,
+            expectedEpoch: eventEpoch
           });
-          if (!isCombatEventLive(combat)) return;
+          if (isEventStale()) return;
         }
         await EncounterManager.runFieldTrigger(combat, "combatantTurnStart", { combatant: currCombatant, round: currentRound, turn: transition.currentTurn });
       }
@@ -1658,6 +1686,40 @@ Hooks.on("deleteItem", item => {
     if (!controls.querySelector(".encounter-linked")) controls.remove();
   }
 });
+// 删除角色所属物品时清理绑定到该物品实例（及其子 AE 实例）的计数器；禁用或卸下不清理。
+Hooks.on("deleteItem", async (item, options, userId) => {
+  const actor = item?.parent;
+  if (!actor || actor.documentName !== "Actor" || actor.type === "container") return;
+  const activeGM = game.users?.activeGM ?? null;
+  if (activeGM ? !activeGM.isSelf : (userId !== game.user.id || !actor.isOwner)) return;
+  try {
+    await CounterManager.removeByScope(actor, "item", item.id);
+    const effectKeys = [];
+    for (const effect of item.effects ?? []) {
+      if (effect?.uuid || effect?.id) effectKeys.push(getEffectScopeKey(effect));
+    }
+    if (effectKeys.length > 0) {
+      await CounterManager.removeByScope(actor, "effect", effectKeys);
+    }
+  } catch (err) {
+    console.error(`XJZL | 清理物品关联计数器失败 [${actor.name}] (${item.name}):`, err);
+  }
+});
+// 删除角色或角色物品上的 AE 实例时清理绑定到该 AE 实例的计数器；禁用不清理。
+Hooks.on("deleteActiveEffect", async (effect, options, userId) => {
+  const parent = effect?.parent;
+  const actor = parent?.documentName === "Actor"
+    ? parent
+    : (parent?.documentName === "Item" ? parent.parent : null);
+  if (!actor || actor.documentName !== "Actor" || actor.type === "container") return;
+  const activeGM = game.users?.activeGM ?? null;
+  if (activeGM ? !activeGM.isSelf : (userId !== game.user.id || !actor.isOwner)) return;
+  try {
+    await CounterManager.removeByScope(actor, "effect", getEffectScopeKey(effect));
+  } catch (err) {
+    console.error(`XJZL | 清理效果关联计数器失败 [${actor.name}] (${effect.name}):`, err);
+  }
+});
 Hooks.on("updateCombatant", combatant => {
   if (combatant.combat) Hooks.callAll("xjzl.encounterUpdated", combatant.combat);
 });
@@ -1708,34 +1770,39 @@ Hooks.on("deleteCombat", async (combat, options, userId) => {
   // 主动移除该战斗的追踪器入口，避免依赖 tracker 重渲染导致按钮残留。
   document.querySelectorAll(`.xjzl-encounter-tracker-controls[data-combat-id="${combat.id}"]`).forEach(node => node.remove());
 
+  // 仅已开打战斗（round > 0）同步入队 combatEnd 重置；不阻塞下方原有怒气清理。
+  const combatEndResetPromise = runCombatEndCounterResets(combat, userId);
+
   // 这里确保只让“触发删除操作的用户（通常是GM）”来执行数据库写操作，防止并发冲突。
-  if (game.user.id !== userId) return;
+  if (game.user.id === userId) {
+    let hasUpdated = false;
 
-  let hasUpdated = false;
+    // 遍历战斗追踪器中的所有参战者
+    for (const combatant of combat.combatants) {
+      // combatant.actor 是一个智能指针，可以处理关联和非关联的问题
+      const actor = combatant.actor;
 
-  // 遍历战斗追踪器中的所有参战者
-  for (const combatant of combat.combatants) {
-    // combatant.actor 是一个智能指针，可以处理关联和非关联的问题
-    const actor = combatant.actor;
+      // 安全检查：角色存在，且有资源结构，且怒气大于 0
+      if (actor && actor.system.resources?.rage?.value > 0) {
 
-    // 安全检查：角色存在，且有资源结构，且怒气大于 0
-    if (actor && actor.system.resources?.rage?.value > 0) {
+        // 执行更新
+        await actor.changeResources({
+          "system.resources.rage.value": 0
+        }, {
+          cause: "combatEnd",
+          sourceActor: actor
+        });
+        hasUpdated = true;
+      }
+    }
 
-      // 执行更新
-      await actor.changeResources({
-        "system.resources.rage.value": 0
-      }, {
-        cause: "combatEnd",
-        sourceActor: actor
-      });
-      hasUpdated = true;
+    // 给予 GM 视觉反馈
+    if (hasUpdated) {
+      ui.notifications.info(game.i18n.localize("XJZL.UI.Combat.RageClearedOnCombatEnd"));
     }
   }
 
-  // 给予 GM 视觉反馈
-  if (hasUpdated) {
-    ui.notifications.info(game.i18n.localize("XJZL.UI.Combat.RageClearedOnCombatEnd"));
-  }
+  if (combatEndResetPromise) await combatEndResetPromise;
 });
 
 /**
