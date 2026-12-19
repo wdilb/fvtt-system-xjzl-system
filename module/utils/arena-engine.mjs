@@ -308,6 +308,18 @@ export function buildDrawingRound(draft, contestants = {}, options = {}) {
 
   const poolIds = entrantIds.filter(id => !(id in manualByes));
   const roundNumber = Number.isInteger(draft.roundNumber) && draft.roundNumber >= 1 ? draft.roundNumber : 1;
+  const drawState = {
+    poolIds,
+    remainingRandomByes: capacity.randomByeCount,
+    reservedByeSlots: [...reservedByeSlots],
+    log: []
+  };
+  const migratedRigging = normalizeRiggingConfig(draft.rigging, poolIds, {
+    allowRandomBye: capacity.randomByeCount > 0
+  });
+  if (migratedRigging.pairs.length > 0 || migratedRigging.randomByeId) {
+    drawState.rigging = migratedRigging;
+  }
 
   return {
     id: idGen(),
@@ -317,15 +329,178 @@ export function buildDrawingRound(draft, contestants = {}, options = {}) {
     transitionType: draft.transitionType === "redraw" ? "redraw" : "initial",
     status: "drawing",
     drawOptions: normalizeDrawOptions(draft.drawOptions),
-    drawState: {
-      poolIds,
-      remainingRandomByes: capacity.randomByeCount,
-      reservedByeSlots: [...reservedByeSlots],
-      log: []
-    },
+    drawState,
     nodes,
     robinMatches: [],
     robinRanking: []
+  };
+}
+
+/**
+ * 清洗暗签配置，过滤不在有效待抽池中、自配对或重复出现的条目。
+ * 每个选手至多属于一对暗签或暗定随机轮空（配对优先于冲突的 randomByeId）。
+ * @param {object|null|undefined} rigging
+ * @param {string[]} validPoolIds
+ * @param {object} [options]
+ * @param {boolean} [options.allowRandomBye=false]
+ * @returns {{ pairs: Array<[string, string]>, randomByeId: string|null }}
+ */
+export function normalizeRiggingConfig(rigging, validPoolIds = [], options = {}) {
+  const allowRandomBye = Boolean(options.allowRandomBye);
+  const poolSet = new Set(Array.isArray(validPoolIds) ? validPoolIds : []);
+  const used = new Set();
+  const pairs = [];
+
+  const rawPairs = Array.isArray(rigging?.pairs) ? rigging.pairs : [];
+  for (const item of rawPairs) {
+    if (!Array.isArray(item) || item.length !== 2) continue;
+    const idA = String(item[0] || "");
+    const idB = String(item[1] || "");
+    if (!idA || !idB || idA === idB) continue;
+    if (!poolSet.has(idA) || !poolSet.has(idB)) continue;
+    if (used.has(idA) || used.has(idB)) continue;
+    used.add(idA);
+    used.add(idB);
+    pairs.push([idA, idB]);
+  }
+
+  let randomByeId = null;
+  if (allowRandomBye && rigging?.randomByeId) {
+    const candidate = String(rigging.randomByeId);
+    if (poolSet.has(candidate) && !used.has(candidate)) {
+      randomByeId = candidate;
+    }
+  }
+
+  return { pairs, randomByeId };
+}
+
+/**
+ * 严格校验暗签配置并生成不阻断的规则覆盖警告。
+ * @param {object|null|undefined} rigging
+ * @param {string[]} poolIds
+ * @param {Record<string, object>} [contestants={}]
+ * @param {object} [drawOptions={}]
+ * @param {number} [remainingRandomByes=0]
+ * @param {(c: object, id: string) => boolean} [isPlayerFn=defaultIsPlayerFn]
+ * @returns {{ rigging: { pairs: Array<[string, string]>, randomByeId: string|null }, warnings: Array<{ code: string, message: string, pairIndex?: number, contestantId?: string }> }}
+ */
+export function validateRiggingConfig(
+  rigging,
+  poolIds = [],
+  contestants = {},
+  drawOptions = {},
+  remainingRandomByes = 0,
+  isPlayerFn = defaultIsPlayerFn
+) {
+  const safePoolIds = Array.isArray(poolIds) ? poolIds : [];
+  const poolSet = new Set(safePoolIds);
+  const used = new Set();
+  const pairs = [];
+  const normOpts = normalizeDrawOptions(drawOptions);
+  const isPlayer = id => Boolean(isPlayerFn(contestants[id], id));
+
+  const rawPairs = Array.isArray(rigging?.pairs) ? rigging.pairs : [];
+  for (let i = 0; i < rawPairs.length; i++) {
+    const item = rawPairs[i];
+    if (!Array.isArray(item) || item.length !== 2) {
+      throw new ArenaEngineError(`第 ${i + 1} 组暗签格式无效，必须包含两名选手。`);
+    }
+    const idA = String(item[0] || "");
+    const idB = String(item[1] || "");
+    if (!idA || !idB) {
+      throw new ArenaEngineError(`第 ${i + 1} 组暗签存在空选手。`);
+    }
+    if (idA === idB) {
+      throw new ArenaEngineError(`第 ${i + 1} 组暗签不能将同一选手与自己配对。`);
+    }
+    if (!poolSet.has(idA) || !poolSet.has(idB)) {
+      throw new ArenaEngineError(`第 ${i + 1} 组暗签包含不在当前待抽池中的选手。`);
+    }
+    if (used.has(idA) || used.has(idB)) {
+      throw new ArenaEngineError(`第 ${i + 1} 组暗签包含重复指定的选手。`);
+    }
+    used.add(idA);
+    used.add(idB);
+    pairs.push([idA, idB]);
+  }
+
+  let randomByeId = null;
+  if (rigging?.randomByeId !== null && rigging?.randomByeId !== undefined && rigging?.randomByeId !== "") {
+    const candidate = String(rigging.randomByeId);
+    if (remainingRandomByes <= 0) {
+      throw new ArenaEngineError("当前待抽池没有剩余随机轮空签，不可暗定随机轮空。");
+    }
+    if (!poolSet.has(candidate)) {
+      throw new ArenaEngineError("暗定随机轮空的选手不在当前待抽池中。");
+    }
+    if (used.has(candidate)) {
+      throw new ArenaEngineError("同一选手不能同时被暗签配对并暗定随机轮空。");
+    }
+    used.add(candidate);
+    randomByeId = candidate;
+  }
+
+  if (used.size > safePoolIds.length) {
+    throw new ArenaEngineError("暗签锁定人数不能超过当前待抽池人数。");
+  }
+
+  const warnings = [];
+  if (normOpts.avoidPlayerVsPlayer) {
+    pairs.forEach(([idA, idB], pairIndex) => {
+      if (isPlayer(idA) && isPlayer(idB)) {
+        const nameA = contestants[idA]?.name || idA;
+        const nameB = contestants[idB]?.name || idB;
+        warnings.push({
+          code: "override_avoid_pvp",
+          pairIndex,
+          message: `暗签「${nameA}」对阵「${nameB}」包含两名玩家角色，将覆盖「避免玩家内战」规则。`
+        });
+      }
+    });
+
+    // 检查暗签是否间接抽干自由池的非玩家对手，迫使剩余玩家内战。
+    if (used.size > 0) {
+      const freeIds = safePoolIds.filter(id => !used.has(id));
+      const freePlayers = freeIds.filter(isPlayer).length;
+      const freeNonPlayers = freeIds.length - freePlayers;
+      const effectiveFreeByes = randomByeId ? 0 : remainingRandomByes;
+      const maxAvoidablePlayers = (!normOpts.allowPlayerBye && freeNonPlayers >= effectiveFreeByes)
+        ? (freeNonPlayers - effectiveFreeByes)
+        : (freeNonPlayers + effectiveFreeByes);
+      if (freePlayers >= 2 && freePlayers > maxAvoidablePlayers) {
+        warnings.push({
+          code: "override_avoid_pvp_pool",
+          message: "当前未锁定的自由待抽池中玩家多于可配对的非玩家，将不可避免地出现玩家内战。"
+        });
+      }
+    }
+  }
+
+  if (!normOpts.allowPlayerBye && remainingRandomByes > 0) {
+    if (randomByeId) {
+      if (isPlayer(randomByeId)) {
+        const name = contestants[randomByeId]?.name || randomByeId;
+        warnings.push({
+          code: "override_disallow_player_bye",
+          contestantId: randomByeId,
+          message: `暗定随机轮空「${name}」为玩家角色，将覆盖「禁止玩家抽中随机轮空」规则。`
+        });
+      }
+    } else {
+      const freeNonPlayers = safePoolIds.filter(id => !used.has(id) && !isPlayer(id)).length;
+      if (freeNonPlayers < remainingRandomByes) {
+        warnings.push({
+          code: "override_disallow_player_bye",
+          message: "当前未锁定的自由待抽池中已无非玩家角色，剩余随机轮空将不得不落到玩家身上。"
+        });
+      }
+    }
+  }
+
+  return {
+    rigging: { pairs, randomByeId },
+    warnings
   };
 }
 
@@ -457,6 +632,7 @@ function commitDrawPairOrBye(round, drawerId, opponentId, actorUserId, idGen, ti
  * @param {string} [options.actorUserId=""]
  * @param {() => string} [options.idGen=defaultIdGen]
  * @param {number} [options.timestamp=Date.now()]
+ * @param {object|null} [options.rigging=null]
  * @returns {{ round: object, entry: object, completed: boolean }}
  */
 export function performSingleDraw(round, drawerId, contestants = {}, options = {}) {
@@ -481,29 +657,78 @@ export function performSingleDraw(round, drawerId, contestants = {}, options = {
   const isPlayer = id => Boolean(isPlayerFn(contestants[id], id));
   const poolIds = drawState.poolIds;
 
+  // 清洗暗签配置（优先使用显式传入的 options.rigging，否则读取轮次内的 drawState.rigging）。
+  const rawRigging = options.rigging !== undefined ? options.rigging : drawState.rigging;
+  const rigging = normalizeRiggingConfig(rawRigging, poolIds, {
+    allowRandomBye: drawState.remainingRandomByes > 0
+  });
+  const finishDraw = (entry) => {
+    if (nextRound.status === "ongoing") {
+      delete drawState.rigging;
+    } else {
+      const nextRigging = normalizeRiggingConfig(rigging, drawState.poolIds, {
+        allowRandomBye: drawState.remainingRandomByes > 0
+      });
+      if (nextRigging.pairs.length > 0 || nextRigging.randomByeId) {
+        drawState.rigging = nextRigging;
+      } else {
+        delete drawState.rigging;
+      }
+    }
+    return { round: nextRound, entry, completed: nextRound.status === "ongoing" };
+  };
+
+  const riggedPartnerMap = new Map();
+  const lockedIds = new Set();
+  for (const [idA, idB] of rigging.pairs) {
+    riggedPartnerMap.set(idA, idB);
+    riggedPartnerMap.set(idB, idA);
+    lockedIds.add(idA);
+    lockedIds.add(idB);
+  }
+  if (rigging.randomByeId) {
+    lockedIds.add(rigging.randomByeId);
+  }
+
+  // 情况 1：抽签者被暗定抽中随机轮空
+  if (rigging.randomByeId && drawerId === rigging.randomByeId && drawState.remainingRandomByes > 0) {
+    return finishDraw(commitDrawPairOrBye(nextRound, drawerId, null, actorUserId, idGen, timestamp));
+  }
+
+  // 情况 2：抽签者存在暗签对手，跳过随机轮空判定直接配对
+  if (riggedPartnerMap.has(drawerId)) {
+    const opponentId = riggedPartnerMap.get(drawerId);
+    return finishDraw(commitDrawPairOrBye(nextRound, drawerId, opponentId, actorUserId, idGen, timestamp));
+  }
+
+  // 情况 3：自由选手仅在自由待抽池范围内判定随机轮空与合规对手
+  const freePoolIds = lockedIds.size > 0
+    ? poolIds.filter(id => !lockedIds.has(id))
+    : poolIds;
+  const effectiveRandomByes = rigging.randomByeId ? 0 : drawState.remainingRandomByes;
+
   // 1. 判定随机轮空签
-  if (drawState.remainingRandomByes > 0) {
-    const nonPlayersInPool = poolIds.filter(id => !isPlayer(id));
+  if (effectiveRandomByes > 0) {
+    const nonPlayersInPool = freePoolIds.filter(id => !isPlayer(id));
     const eligibleByeIds = (!drawOptions.allowPlayerBye && nonPlayersInPool.length > 0)
       ? nonPlayersInPool
-      : poolIds;
+      : freePoolIds;
 
     if (eligibleByeIds.includes(drawerId)) {
-      const byeChance = drawState.remainingRandomByes / eligibleByeIds.length;
+      const byeChance = effectiveRandomByes / eligibleByeIds.length;
       if (rng() < byeChance) {
-        const entry = commitDrawPairOrBye(nextRound, drawerId, null, actorUserId, idGen, timestamp);
-        return { round: nextRound, entry, completed: nextRound.status === "ongoing" };
+        return finishDraw(commitDrawPairOrBye(nextRound, drawerId, null, actorUserId, idGen, timestamp));
       }
     }
   }
 
   // 2. 未抽中轮空，抽取合规对手
   const candidates = selectLegalOpponents(
-    poolIds,
+    freePoolIds,
     drawerId,
     contestants,
     drawOptions,
-    drawState.remainingRandomByes,
+    effectiveRandomByes,
     isPlayerFn
   );
 
@@ -513,13 +738,7 @@ export function performSingleDraw(round, drawerId, contestants = {}, options = {
 
   const pickIndex = Math.floor(rng() * candidates.length) % candidates.length;
   const opponentId = candidates[pickIndex];
-  const entry = commitDrawPairOrBye(nextRound, drawerId, opponentId, actorUserId, idGen, timestamp);
-
-  return {
-    round: nextRound,
-    entry,
-    completed: nextRound.status === "ongoing"
-  };
+  return finishDraw(commitDrawPairOrBye(nextRound, drawerId, opponentId, actorUserId, idGen, timestamp));
 }
 
 /**
@@ -533,6 +752,7 @@ export function performSingleDraw(round, drawerId, contestants = {}, options = {
  * @param {string} [options.actorUserId=""]
  * @param {() => string} [options.idGen=defaultIdGen]
  * @param {number} [options.timestamp=Date.now()]
+ * @param {object|null} [options.rigging=null]
  * @returns {{ round: object, entry: object, addedMatches: object[], randomByeContestantId: string|null }}
  */
 export function performBatchDrawRemaining(round, contestants = {}, options = {}) {
@@ -552,6 +772,7 @@ export function performBatchDrawRemaining(round, contestants = {}, options = {})
   const isPlayer = id => Boolean(isPlayerFn(contestants[id], id));
 
   if (drawState.poolIds.length === 0) {
+    delete drawState.rigging;
     nextRound.status = "ongoing";
     const emptyEntry = {
       eventId: idGen(),
@@ -567,16 +788,40 @@ export function performBatchDrawRemaining(round, contestants = {}, options = {})
     return { round: nextRound, entry: emptyEntry, addedMatches: [], randomByeContestantId: null };
   }
 
-  let randomByeContestantId = null;
+  const rawRigging = options.rigging !== undefined ? options.rigging : drawState.rigging;
+  const rigging = normalizeRiggingConfig(rawRigging, drawState.poolIds, {
+    allowRandomBye: drawState.remainingRandomByes > 0
+  });
+  const hasRigging = rigging.pairs.length > 0 || Boolean(rigging.randomByeId);
 
-  // 1. 若尚有随机轮空签未发出，先从合规候选池均匀抽出，保证其余人员恰为偶数。
+  let randomByeContestantId = null;
+  const addedMatches = [];
+  const lockedPairIds = new Set();
+  for (const [idA, idB] of rigging.pairs) {
+    lockedPairIds.add(idA);
+    lockedPairIds.add(idB);
+  }
+
+  // 1. 先处理随机轮空（有暗定轮空优先取用；否则在排除暗签对后的自由池中按原有规则抽取）。
+  let pendingRiggedBye = rigging.randomByeId;
   while (drawState.remainingRandomByes > 0 && drawState.poolIds.length > 0) {
-    const nonPlayersInPool = drawState.poolIds.filter(id => !isPlayer(id));
-    const eligibleByeIds = (!drawOptions.allowPlayerBye && nonPlayersInPool.length > 0)
-      ? nonPlayersInPool
-      : drawState.poolIds;
-    const byeIdx = Math.floor(rng() * eligibleByeIds.length) % eligibleByeIds.length;
-    const byeContestantId = eligibleByeIds[byeIdx];
+    let byeContestantId = null;
+    if (pendingRiggedBye && drawState.poolIds.includes(pendingRiggedBye)) {
+      byeContestantId = pendingRiggedBye;
+      pendingRiggedBye = null;
+    } else {
+      const freePool = lockedPairIds.size > 0
+        ? drawState.poolIds.filter(id => !lockedPairIds.has(id))
+        : drawState.poolIds;
+      const byePool = freePool.length > 0 ? freePool : drawState.poolIds;
+      const nonPlayersInPool = byePool.filter(id => !isPlayer(id));
+      const eligibleByeIds = (!drawOptions.allowPlayerBye && nonPlayersInPool.length > 0)
+        ? nonPlayersInPool
+        : byePool;
+      const byeIdx = Math.floor(rng() * eligibleByeIds.length) % eligibleByeIds.length;
+      byeContestantId = eligibleByeIds[byeIdx];
+    }
+
     const slotIndex = drawState.reservedByeSlots.shift();
     if (slotIndex === undefined || !nextRound.nodes[slotIndex]) {
       throw new ArenaEngineError("随机轮空预留席位不足，无法完成批量补抽。");
@@ -588,8 +833,14 @@ export function performBatchDrawRemaining(round, contestants = {}, options = {})
     randomByeContestantId = byeContestantId;
   }
 
-  // 2. 剩余人员两两随机配对；开启回避内战时优先为玩家角色匹配。
-  const addedMatches = [];
+  // 2. 先组装暗签对（随机正反顺序），再按原有回避内战规则配对自由池剩余选手。
+  const plannedPairs = [];
+  for (const [idA, idB] of rigging.pairs) {
+    if (!drawState.poolIds.includes(idA) || !drawState.poolIds.includes(idB)) continue;
+    plannedPairs.push(rng() < 0.5 ? [idA, idB] : [idB, idA]);
+    drawState.poolIds = drawState.poolIds.filter(id => id !== idA && id !== idB);
+  }
+
   while (drawState.poolIds.length >= 2) {
     const playerPool = drawState.poolIds.filter(id => isPlayer(id));
     const drawerPool = (drawOptions.avoidPlayerVsPlayer && playerPool.length > 0)
@@ -612,15 +863,27 @@ export function performBatchDrawRemaining(round, contestants = {}, options = {})
     const oppIdx = Math.floor(rng() * candidates.length) % candidates.length;
     const opponentId = candidates[oppIdx];
 
+    plannedPairs.push([drawerId, opponentId]);
+    drawState.poolIds = drawState.poolIds.filter(id => id !== drawerId && id !== opponentId);
+  }
+
+  // 3. 仅在存在暗签时洗牌席位顺序（避免暗签扎堆总榜前部，同时保持无暗签时 rng 消耗顺序不变）。
+  if (hasRigging && plannedPairs.length > 1) {
+    for (let i = plannedPairs.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1)) % (i + 1);
+      [plannedPairs[i], plannedPairs[j]] = [plannedPairs[j], plannedPairs[i]];
+    }
+  }
+
+  for (const [fighterAId, fighterBId] of plannedPairs) {
     const emptyMatch = nextRound.nodes.find(
       node => node.type === "match" && !node.contestantAId && !node.contestantBId
     );
     if (!emptyMatch) {
       throw new ArenaEngineError("没有可用的空对决席位，无法完成批量补抽。");
     }
-    emptyMatch.contestantAId = drawerId;
-    emptyMatch.contestantBId = opponentId;
-    drawState.poolIds = drawState.poolIds.filter(id => id !== drawerId && id !== opponentId);
+    emptyMatch.contestantAId = fighterAId;
+    emptyMatch.contestantBId = fighterBId;
     addedMatches.push(cloneData(emptyMatch));
   }
 
@@ -628,6 +891,7 @@ export function performBatchDrawRemaining(round, contestants = {}, options = {})
     throw new ArenaEngineError("批量补抽后仍有未配对选手，请检查本轮人数与轮空配置。");
   }
 
+  delete drawState.rigging;
   nextRound.status = "ongoing";
   const entry = {
     eventId: idGen(),

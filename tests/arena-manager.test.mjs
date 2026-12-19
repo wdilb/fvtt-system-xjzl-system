@@ -118,6 +118,7 @@ const appendedOverlays = [];
 const registeredSettings = new Map();
 
 globalThis.game = {
+  world: { id: "world-a" },
   user: gmUser1,
   users: usersList,
   i18n: {
@@ -202,6 +203,7 @@ registerArenaFxSetting();
 function resetState() {
   idCounter = 0;
   storedArenas = { version: 1, items: {} };
+  game.world = { id: "world-a" };
   createdChatCards.length = 0;
   renderedChatCards.length = 0;
   socketBroadcasts.length = 0;
@@ -1240,4 +1242,234 @@ test("相机重定位：非 100% 旧缩放状态下新渲染画布不得因未�
   assert.ok(Math.abs(app.bracketPan.x - expectedPanX) < 0.01, `panX=${app.bracketPan.x} 应精确居中于 ${expectedPanX}`);
   assert.ok(Math.abs(app.bracketPan.y - expectedPanY) < 0.01, `panY=${app.bracketPan.y} 应精确居中于 ${expectedPanY}`);
   assert.match(canvasEl.style.transform, /scale\(0\.912\)/);
+});
+
+test("暗签权限与多 GM 交接：非 GM 拒绝，主/副 GM 共享且玩家视图不暴露", async () => {
+  resetState();
+  ArenaManager.registerSettings();
+  assert.equal(registeredSettings.has("xjzl-system.arenaRigging"), false);
+
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "暗签共享测试",
+    settings: { broadcastDraw: false, broadcastMatchResult: false, playAnimations: false }
+  }, gmUser1.id);
+  const a1 = makeMockActor("rig1", "张无忌");
+  const a2 = makeMockActor("rig2", "赵敏");
+  const a3 = makeMockActor("rig3", "周芷若");
+  const a4 = makeMockActor("rig4", "小昭");
+  const ids = [];
+  for (const actor of [a1, a2, a3, a4]) {
+    const r = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: actor.uuid }, gmUser1.id);
+    ids.push(r.contestantId);
+  }
+
+  // 非 GM 调用被拒绝
+  await assert.rejects(
+    () => ArenaManager.executeActionAsGM("setRigging", {
+      arenaId,
+      scope: "draft",
+      rigging: { pairs: [[ids[0], ids[1]]], randomByeId: null }
+    }, playerUser1.id),
+    /GM/
+  );
+
+  // 副 GM 也能设置暗签，交接后活动 GM 读取到同一份配置
+  const saved = await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "draft",
+    rigging: { pairs: [[ids[0], ids[1]]], randomByeId: null }
+  }, gmUser2.id);
+  assert.deepEqual(saved.rigging.pairs, [[ids[0], ids[1]]]);
+  assert.deepEqual(ArenaManager.getArena(arenaId).draft.rigging.pairs, [[ids[0], ids[1]]]);
+
+  // 玩家视图上下文不暴露任何暗签字段
+  const app = new XJZLArenaApp();
+  const arena = ArenaManager.getArena(arenaId);
+  const playerDraftCtx = app._prepareDraftContext(arena, false, arena.draft.rigging);
+  assert.equal(playerDraftCtx.hasRigging, false);
+  assert.equal(playerDraftCtx.riggingCount, 0);
+  assert.equal(playerDraftCtx.canManageRigging, false);
+  assert.equal(playerDraftCtx.contestants.some(c => Boolean(c.riggingPairLabel) || c.isRiggedRandomBye), false);
+});
+
+test("暗签全流程：筹备清理、开启抽签迁移、单抽生效、战报零泄露与抽完即焚", async () => {
+  resetState();
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "暗签全流程测试",
+    settings: { broadcastDraw: true, broadcastMatchResult: false, playAnimations: true }
+  }, gmUser1.id);
+
+  const p1 = makeMockActor("fp1", "令狐冲");
+  p1.testUserPermission = (u) => u.id === playerUser1.id;
+  const n2 = makeMockActor("fn2", "东方不败");
+  const n3 = makeMockActor("fn3", "任我行");
+  const n4 = makeMockActor("fn4", "岳不群");
+  const n5 = makeMockActor("fn5", "左冷禅");
+
+  const ids = [];
+  for (const actor of [p1, n2, n3, n4, n5]) {
+    const r = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: actor.uuid }, gmUser1.id);
+    ids.push(r.contestantId);
+  }
+
+  // 设暗签：[p1, n2] 配对，暗定随机轮空 n5，再设 [n3, n4] 后勾手动轮空检查原子清理
+  await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "draft",
+    rigging: { pairs: [[ids[0], ids[1]], [ids[2], ids[3]]], randomByeId: ids[4] }
+  }, gmUser1.id);
+
+  await ArenaManager.executeActionAsGM("setManualBye", {
+    arenaId,
+    contestantId: ids[3],
+    enabled: true,
+    preferredSlot: null
+  }, gmUser1.id);
+
+  assert.deepEqual(ArenaManager.getArena(arenaId).draft.rigging, {
+    pairs: [[ids[0], ids[1]]],
+    randomByeId: null
+  });
+
+  // 取消 n4 手动轮空并把 n5 设为暗定随机轮空
+  await ArenaManager.executeActionAsGM("setManualBye", {
+    arenaId,
+    contestantId: ids[3],
+    enabled: false
+  }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "draft",
+    rigging: { pairs: [[ids[0], ids[1]]], randomByeId: ids[4] }
+  }, gmUser1.id);
+
+  // 开启抽签：draft.rigging 自动迁移到 round.drawState.rigging
+  const { roundId } = await ArenaManager.executeActionAsGM("startDrawing", { arenaId }, gmUser1.id);
+  assert.equal(ArenaManager.getArena(arenaId).draft, null);
+  assert.deepEqual(ArenaManager.getArena(arenaId).rounds[0].drawState.rigging, {
+    pairs: [[ids[0], ids[1]]],
+    randomByeId: ids[4]
+  });
+
+  // 玩家亲自抽签：必中 n2
+  const draw1 = await ArenaManager.executeActionAsGM("playerDraw", { arenaId, drawerId: ids[0] }, playerUser1.id);
+  assert.equal(draw1.entry.kind, "pair");
+  assert.equal(draw1.entry.opponentId, ids[1]);
+  assert.equal(draw1.completed, false);
+  // [p1, n2] 已消化，仅保留 randomByeId: n5
+  assert.deepEqual(ArenaManager.getArena(arenaId).rounds[0].drawState.rigging, {
+    pairs: [],
+    randomByeId: ids[4]
+  });
+
+  // 演出广播 payload 不含任何暗签字段
+  const fxPayloads = socketBroadcasts.filter(b => b.name === "arenaPlayFx");
+  assert.equal(fxPayloads.length, 1);
+  assert.equal(JSON.stringify(fxPayloads[0].payload).includes("rigging"), false);
+
+  // drawing 阶段中途增设暗签并由 GM 一键补抽剩余
+  await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "drawing",
+    roundId,
+    rigging: { pairs: [[ids[2], ids[3]]], randomByeId: ids[4] }
+  }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("gmBatchDraw", { arenaId }, gmUser1.id);
+
+  const arenaAfter = ArenaManager.getArena(arenaId);
+  assert.equal(arenaAfter.status, "ongoing");
+  const roundAfter = arenaAfter.rounds[0];
+  const byeNode = roundAfter.nodes.find(n => n.type === "bye");
+  assert.equal(byeNode.contestantId, ids[4]);
+  assert.equal(byeNode.byeSource, "random");
+
+  // 整轮抽签完成后抽完即焚，drawState.rigging 被彻底删除
+  assert.equal(roundAfter.drawState.rigging, undefined);
+  assert.equal(JSON.stringify(arenaAfter).includes("rigging"), false);
+});
+
+test("暗签新增选手清理：3人暗定轮空→加第4人立刻清除→加第5人不会复活旧暗轮空", async () => {
+  resetState();
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "新增选手清理测试",
+    settings: { broadcastDraw: false, broadcastMatchResult: false, playAnimations: false }
+  }, gmUser1.id);
+
+  const ids = [];
+  for (let i = 1; i <= 3; i++) {
+    const actor = makeMockActor(`add_rig_${i}`, `侠客${i}`);
+    const r = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: actor.uuid }, gmUser1.id);
+    ids.push(r.contestantId);
+  }
+
+  await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "draft",
+    rigging: { pairs: [], randomByeId: ids[2] }
+  }, gmUser1.id);
+  assert.equal(ArenaManager.getArena(arenaId).draft.rigging.randomByeId, ids[2]);
+
+  const a4 = makeMockActor("add_rig_4", "侠客4");
+  await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: a4.uuid }, gmUser1.id);
+  assert.equal(ArenaManager.getArena(arenaId).draft.rigging, undefined);
+
+  const a5 = makeMockActor("add_rig_5", "侠客5");
+  await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: a5.uuid }, gmUser1.id);
+  assert.equal(ArenaManager.getArena(arenaId).draft.rigging, undefined);
+});
+
+test("暗签并发保护与末位轮空只读：旧基线保存被拒绝，仅剩暗定轮空时不可再点开编辑", async () => {
+  resetState();
+  const { arenaId } = await ArenaManager.executeActionAsGM("createArena", {
+    name: "暗签并发测试",
+    settings: { broadcastDraw: false, broadcastMatchResult: false, playAnimations: false }
+  }, gmUser1.id);
+
+  const ids = [];
+  for (let i = 1; i <= 3; i++) {
+    const actor = makeMockActor(`conc_rig_${i}`, `选手${i}`);
+    const r = await ArenaManager.executeActionAsGM("addContestant", { arenaId, actorUuid: actor.uuid }, gmUser1.id);
+    ids.push(r.contestantId);
+  }
+
+  // GM A 打开空白弹窗得到 expectedRigging = { pairs: [], randomByeId: null }
+  const snapshotA = { pairs: [], randomByeId: null };
+
+  // GM B 先保存了一组暗签
+  await ArenaManager.executeActionAsGM("setRigging", {
+    arenaId,
+    scope: "draft",
+    rigging: { pairs: [[ids[0], ids[1]]], randomByeId: ids[2] },
+    expectedRigging: snapshotA
+  }, gmUser2.id);
+
+  // GM A 用旧基线保存空白配置，必须被拒绝，GM B 的暗签完好保留
+  await assert.rejects(
+    () => ArenaManager.executeActionAsGM("setRigging", {
+      arenaId,
+      scope: "draft",
+      rigging: { pairs: [], randomByeId: null },
+      expectedRigging: snapshotA
+    }, gmUser1.id),
+    /RiggingChanged/
+  );
+  assert.deepEqual(ArenaManager.getArena(arenaId).draft.rigging, {
+    pairs: [[ids[0], ids[1]]],
+    randomByeId: ids[2]
+  });
+
+  // 开启抽签并抽掉 [ids[0], ids[1]] 后，仅剩暗定轮空者 ids[2]，界面应只读显示
+  await ArenaManager.executeActionAsGM("startDrawing", { arenaId }, gmUser1.id);
+  await ArenaManager.executeActionAsGM("playerDraw", { arenaId, drawerId: ids[0] }, gmUser1.id);
+
+  const arenaAfterDraw = ArenaManager.getArena(arenaId);
+  const app = new XJZLArenaApp();
+  const drawingCtx = app._prepareDrawingContext(
+    arenaAfterDraw,
+    true,
+    arenaAfterDraw.rounds[0].drawState.rigging
+  );
+  assert.equal(drawingCtx.remainingCount, 1);
+  assert.equal(drawingCtx.hasRigging, true);
+  assert.equal(drawingCtx.canManageRigging, false);
 });

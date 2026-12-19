@@ -16,7 +16,9 @@ import {
   buildRoundRobinRound,
   computeRobinStandings,
   getRoundRobinParticipants,
-  computeArenaPodium
+  computeArenaPodium,
+  normalizeRiggingConfig,
+  validateRiggingConfig
 } from "../module/utils/arena-engine.mjs";
 
 function makeContestants(specs) {
@@ -670,4 +672,246 @@ test("淘汰赛终局荣誉榜与4人循环加赛名次回溯", () => {
   assert.equal(rr6Podium.championId, "b");
   assert.equal(rr6Podium.runnerUpId, "a");
   assert.deepEqual(new Set(rr6Podium.thirdPlaceIds), new Set(["c", "d"]));
+});
+
+test("暗签配置：normalizeRiggingConfig 清洗非法/重复/越界条目且配对优先于轮空", () => {
+  const pool = ["a", "b", "c", "d", "e"];
+  const raw = {
+    pairs: [
+      ["a", "b"],
+      ["b", "c"],
+      ["c", "c"],
+      ["d", "ghost"],
+      ["d"],
+      ["d", "e"]
+    ],
+    randomByeId: "a"
+  };
+
+  assert.deepEqual(normalizeRiggingConfig(raw, pool, { allowRandomBye: true }), {
+    pairs: [["a", "b"], ["d", "e"]],
+    randomByeId: null
+  });
+
+  assert.deepEqual(normalizeRiggingConfig({ pairs: [["a", "b"]], randomByeId: "c" }, pool, { allowRandomBye: true }), {
+    pairs: [["a", "b"]],
+    randomByeId: "c"
+  });
+
+  assert.deepEqual(normalizeRiggingConfig({ pairs: [["a", "b"]], randomByeId: "c" }, pool, { allowRandomBye: false }), {
+    pairs: [["a", "b"]],
+    randomByeId: null
+  });
+});
+
+test("暗签配置：validateRiggingConfig 硬校验报错与软警告提示", () => {
+  const contestants = makeContestants([
+    { id: "p1", name: "甲", player: true },
+    { id: "p2", name: "乙", player: true },
+    { id: "n1", name: "丙", player: false },
+    { id: "n2", name: "丁", player: false },
+    { id: "n3", name: "戊", player: false }
+  ]);
+  const pool = ["p1", "p2", "n1", "n2", "n3"];
+
+  assert.throws(
+    () => validateRiggingConfig({ pairs: [["p1", "p1"]] }, pool, contestants, {}, 1),
+    /不能将同一选手与自己配对/
+  );
+  assert.throws(
+    () => validateRiggingConfig({ pairs: [["p1", "n1"], ["n1", "n2"]] }, pool, contestants, {}, 1),
+    /重复指定/
+  );
+  assert.throws(
+    () => validateRiggingConfig({ pairs: [["p1", "out"]] }, pool, contestants, {}, 1),
+    /不在当前待抽池/
+  );
+  assert.throws(
+    () => validateRiggingConfig({ pairs: [], randomByeId: "n1" }, pool, contestants, {}, 0),
+    /没有剩余随机轮空签/
+  );
+  assert.throws(
+    () => validateRiggingConfig({ pairs: [["p1", "n1"]], randomByeId: "p1" }, pool, contestants, {}, 1),
+    /不能同时/
+  );
+
+  // 玩家互配覆盖 avoidPlayerVsPlayer + 暗定玩家随机轮空覆盖 disallowPlayerBye
+  const res1 = validateRiggingConfig(
+    { pairs: [["p1", "p2"]], randomByeId: "n1" },
+    pool,
+    contestants,
+    { avoidPlayerVsPlayer: true, allowPlayerBye: false },
+    1
+  );
+  assert.equal(res1.warnings.length, 1);
+  assert.equal(res1.warnings[0].code, "override_avoid_pvp");
+
+  const res2 = validateRiggingConfig(
+    { pairs: [["n1", "n2"]], randomByeId: "p1" },
+    pool,
+    contestants,
+    { avoidPlayerVsPlayer: false, allowPlayerBye: false },
+    1
+  );
+  assert.equal(res2.warnings.length, 1);
+  assert.equal(res2.warnings[0].code, "override_disallow_player_bye");
+  assert.equal(res2.warnings[0].contestantId, "p1");
+
+  // NPC 全部被配对锁定，自由池只剩玩家，无法避免玩家随机轮空
+  const res3 = validateRiggingConfig(
+    { pairs: [["n1", "n2"], ["n3", "p1"]], randomByeId: null },
+    pool,
+    contestants,
+    { avoidPlayerVsPlayer: false, allowPlayerBye: false },
+    1
+  );
+  assert.equal(res3.warnings.length, 1);
+  assert.equal(res3.warnings[0].code, "override_disallow_player_bye");
+  assert.equal(res3.warnings[0].contestantId, undefined);
+
+  // 2 玩家 + 2 NPC：暗签锁死两 NPC，迫使两名玩家在自由池内战
+  const res4 = validateRiggingConfig(
+    { pairs: [["n1", "n2"]], randomByeId: null },
+    ["p1", "p2", "n1", "n2"],
+    contestants,
+    { avoidPlayerVsPlayer: true, allowPlayerBye: true },
+    0
+  );
+  assert.equal(res4.warnings.length, 1);
+  assert.equal(res4.warnings[0].code, "override_avoid_pvp_pool");
+
+  // 允许玩家轮空时，2 玩家 + 3 NPC（1 个随机轮空）仍可由玩家轮空避免内战，不应误报
+  const res5 = validateRiggingConfig(
+    { pairs: [["n1", "n2"]], randomByeId: null },
+    pool,
+    contestants,
+    { avoidPlayerVsPlayer: true, allowPlayerBye: true },
+    1
+  );
+  assert.equal(res5.warnings.some(w => w.code === "override_avoid_pvp_pool"), false);
+});
+
+test("暗签单抽：A 必中 B、B 必中 A、无关 C 排除锁定池、暗定随机轮空生效", () => {
+  const contestants = makeContestants([
+    { id: "a", name: "甲" },
+    { id: "b", name: "乙" },
+    { id: "c", name: "丙" },
+    { id: "d", name: "丁" },
+    { id: "e", name: "戊" }
+  ]);
+  const baseRound = buildDrawingRound(
+    { roundNumber: 1, entrantIds: ["a", "b", "c", "d", "e"], manualByes: {}, drawOptions: {} },
+    contestants,
+    { idGen: makeSeqIdGen("s") }
+  );
+  const rigging = { pairs: [["a", "b"]], randomByeId: "e" };
+
+  // 1. A 先抽，即使 rng 固定返回 0（否则会中轮空），也必须直接配对 B
+  const rA = performSingleDraw(baseRound, "a", contestants, {
+    rng: () => 0,
+    idGen: makeSeqIdGen("da"),
+    rigging
+  });
+  assert.equal(rA.entry.kind, "pair");
+  assert.equal(rA.entry.drawerId, "a");
+  assert.equal(rA.entry.opponentId, "b");
+
+  // 2. B 先抽，同样必中 A
+  const rB = performSingleDraw(baseRound, "b", contestants, {
+    rng: () => 0,
+    idGen: makeSeqIdGen("db"),
+    rigging
+  });
+  assert.equal(rB.entry.kind, "pair");
+  assert.equal(rB.entry.drawerId, "b");
+  assert.equal(rB.entry.opponentId, "a");
+
+  // 3. E 先抽，即使 rng 返回 0.9999，也必须命中暗定随机轮空
+  const rE = performSingleDraw(baseRound, "e", contestants, {
+    rng: () => 0.9999,
+    idGen: makeSeqIdGen("de"),
+    rigging
+  });
+  assert.equal(rE.entry.kind, "bye");
+  assert.equal(rE.entry.drawerId, "e");
+
+  // 4. 无关选手 C 先抽：不能抽中 A/B，也不能抢走 E 的随机轮空签，必中 D
+  const rC = performSingleDraw(baseRound, "c", contestants, {
+    rng: () => 0,
+    idGen: makeSeqIdGen("dc"),
+    rigging
+  });
+  assert.equal(rC.entry.kind, "pair");
+  assert.equal(rC.entry.drawerId, "c");
+  assert.equal(rC.entry.opponentId, "d");
+
+  // 5. 未暗定随机轮空时，自由选手抽轮空的分母只包含自由池（C/D/E 共 3 人）
+  const rCBye = performSingleDraw(baseRound, "c", contestants, {
+    rng: () => 0.3, // 0.3 < 1/3 应中轮空；若误用总池 5 人则 0.3 >= 1/5 不会中
+    idGen: makeSeqIdGen("dcb"),
+    rigging: { pairs: [["a", "b"]], randomByeId: null }
+  });
+  assert.equal(rCBye.entry.kind, "bye");
+  assert.equal(rCBye.entry.drawerId, "c");
+});
+
+test("暗签批量补抽：暗签对与暗定随机轮空正确落位，且会洗牌席位顺序", () => {
+  const contestants = makeContestants([
+    { id: "a", name: "甲" },
+    { id: "b", name: "乙" },
+    { id: "c", name: "丙" },
+    { id: "d", name: "丁" },
+    { id: "e", name: "戊" },
+    { id: "f", name: "己" },
+    { id: "g", name: "庚" }
+  ]);
+  const baseRound = buildDrawingRound(
+    { roundNumber: 1, entrantIds: ["a", "b", "c", "d", "e", "f", "g"], manualByes: {}, drawOptions: {} },
+    contestants,
+    { idGen: makeSeqIdGen("b") }
+  );
+  const rigging = { pairs: [["a", "b"], ["c", "d"]], randomByeId: "g" };
+
+  const res = performBatchDrawRemaining(baseRound, contestants, {
+    rng: makeFixedRng([0.1, 0.9, 0.2, 0.8, 0.3, 0.7]),
+    idGen: makeSeqIdGen("bb"),
+    rigging
+  });
+
+  assert.equal(res.round.status, "ongoing");
+  assert.equal(res.randomByeContestantId, "g");
+  assert.equal(res.round.drawState.poolIds.length, 0);
+
+  const pairKeys = res.round.nodes
+    .filter(n => n.type === "match")
+    .map(n => [n.contestantAId, n.contestantBId].sort().join("-"));
+  assert.ok(pairKeys.includes("a-b"));
+  assert.ok(pairKeys.includes("c-d"));
+  assert.ok(pairKeys.includes("e-f"));
+
+  const byeNode = res.round.nodes.find(n => n.type === "bye");
+  assert.equal(byeNode.contestantId, "g");
+  assert.equal(byeNode.byeSource, "random");
+
+  // 验证日志里没有任何暗签标识泄露
+  assert.equal(res.entry.kind, "batch_complete");
+  assert.equal(JSON.stringify(res.round).includes("rigging"), false);
+
+  // 用多组 rng 验证暗签对不会死板固定在第 1 个 match 席位
+  const firstMatchKeys = new Set();
+  for (let seed = 1; seed <= 20; seed++) {
+    let s = seed;
+    const pseudoRng = () => {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+    const run = performBatchDrawRemaining(baseRound, contestants, {
+      rng: pseudoRng,
+      idGen: makeSeqIdGen(`s${seed}`),
+      rigging
+    });
+    const firstMatch = run.round.nodes.find(n => n.type === "match");
+    firstMatchKeys.add([firstMatch.contestantAId, firstMatch.contestantBId].sort().join("-"));
+  }
+  assert.ok(firstMatchKeys.size >= 2, `期望洗牌后首场出现多种对阵，实际: ${Array.from(firstMatchKeys).join(",")}`);
 });

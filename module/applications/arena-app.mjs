@@ -3,7 +3,9 @@ import {
   computeRobinStandings,
   computeRoundCapacity,
   getRoundAdvancers,
-  getRoundRobinParticipants
+  getRoundRobinParticipants,
+  normalizeRiggingConfig,
+  validateRiggingConfig
 } from "../utils/arena-engine.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
@@ -43,6 +45,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       toggleHideDetails: XJZLArenaApp.prototype._onToggleHideDetails,
       startDrawing: XJZLArenaApp.prototype._onStartDrawing,
       cancelRedrawDraft: XJZLArenaApp.prototype._onCancelRedrawDraft,
+      manageRigging: XJZLArenaApp.prototype._onManageRigging,
       playerDraw: XJZLArenaApp.prototype._onPlayerDraw,
       gmBatchDraw: XJZLArenaApp.prototype._onGmBatchDraw,
       inspectContestant: XJZLArenaApp.prototype._onInspectContestant,
@@ -242,9 +245,14 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     if (activeArena && isGM && this.viewMode === "draft") {
-      context.draftCtx = this._prepareDraftContext(activeArena, isGM);
+      context.draftCtx = this._prepareDraftContext(activeArena, isGM, activeArena.draft?.rigging || null);
     } else if (activeArena && this.viewMode === "drawing") {
-      context.drawingCtx = this._prepareDrawingContext(activeArena, isGM);
+      const rounds = activeArena.rounds || [];
+      const currentRound = rounds[rounds.length - 1] || null;
+      const rigging = (isGM && activeArena.status === "drawing" && currentRound?.status === "drawing")
+        ? (currentRound.drawState?.rigging || null)
+        : null;
+      context.drawingCtx = this._prepareDrawingContext(activeArena, isGM, rigging);
     } else if (activeArena && this.viewMode === "bracket") {
       context.bracketCtx = this._prepareBracketContext(activeArena, isGM);
     }
@@ -252,7 +260,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return context;
   }
 
-  _prepareDraftContext(arena, isGM) {
+  _prepareDraftContext(arena, isGM, rawRigging = null) {
     const draft = arena.draft;
     if (!draft) return null;
 
@@ -271,6 +279,20 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
 
+    const drawPoolIds = entrantIds.filter(id => !Object.hasOwn(manualByes, id));
+    const rigging = isGM
+      ? normalizeRiggingConfig(rawRigging, drawPoolIds, {
+        allowRandomBye: Boolean(capacity && capacity.randomByeCount > 0)
+      })
+      : { pairs: [], randomByeId: null };
+    const riggingPairByContestant = new Map();
+    rigging.pairs.forEach(([idA, idB], idx) => {
+      const pairNum = idx + 1;
+      riggingPairByContestant.set(idA, { pairNum, opponentId: idB });
+      riggingPairByContestant.set(idB, { pairNum, opponentId: idA });
+    });
+    const riggingCount = rigging.pairs.length + (rigging.randomByeId ? 1 : 0);
+
     const totalSlots = capacity?.totalSlots || 0;
     const halfSplit = Math.ceil(totalSlots / 2);
     const takenSlots = new Map();
@@ -286,6 +308,8 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const isPlayer = ArenaManager.isContestantPlayerControlled(raw);
       const isManualBye = Object.hasOwn(manualByes, id);
       const preferredSlot = isManualBye ? manualByes[id] : null;
+      const pairInfo = isGM ? riggingPairByContestant.get(id) : null;
+      const opponentName = pairInfo ? (arena.contestants[pairInfo.opponentId]?.name || "") : "";
 
       const slotOptions = [];
       if (isManualBye && totalSlots >= 1) {
@@ -314,7 +338,10 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
         isManualBye,
         preferredSlot,
         slotOptions,
-        canToggleManualBye: isManualBye || (entrantCount >= 2 && manualByeCount < entrantCount - 2)
+        canToggleManualBye: isManualBye || (entrantCount >= 2 && manualByeCount < entrantCount - 2),
+        riggingPairLabel: pairInfo ? loc("XJZL.Arena.Rigging.PairBadge", { num: pairInfo.pairNum }) : "",
+        riggingPairTip: pairInfo ? loc("XJZL.Arena.Rigging.PairBadgeTip", { opponent: opponentName }) : "",
+        isRiggedRandomBye: Boolean(isGM && rigging.randomByeId === id)
       };
     });
 
@@ -338,6 +365,9 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       capacity,
       formulaText,
       canStartDrawing: isGM && Boolean(capacity) && !capacityError,
+      hasRigging: riggingCount > 0,
+      riggingCount,
+      canManageRigging: isGM && Boolean(capacity) && !capacityError && capacity.remainingForDraw >= 2,
       drawOptions: {
         avoidPlayerVsPlayer: Boolean(draft.drawOptions?.avoidPlayerVsPlayer),
         allowPlayerBye: draft.drawOptions?.allowPlayerBye !== false
@@ -345,7 +375,7 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
 
-  _prepareDrawingContext(arena, isGM) {
+  _prepareDrawingContext(arena, isGM, rawRigging = null) {
     const rounds = arena.rounds || [];
     if (rounds.length === 0) return null;
 
@@ -479,15 +509,24 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       };
     });
 
+    const remainingRandomByes = round.drawState?.remainingRandomByes || 0;
+    const rigging = (isGM && isRoundDrawing)
+      ? normalizeRiggingConfig(rawRigging, poolIds, { allowRandomBye: remainingRandomByes > 0 })
+      : { pairs: [], randomByeId: null };
+    const riggingCount = rigging.pairs.length + (rigging.randomByeId ? 1 : 0);
+
     return {
       roundLabel: round.label,
       isRoundDrawing,
       hasMultipleRounds: roundOptions.length > 1,
       roundOptions,
       remainingCount: poolContestants.length,
-      remainingRandomByes: round.drawState?.remainingRandomByes || 0,
+      remainingRandomByes,
       remainingPlayerCount,
       hasRemainingPlayers: remainingPlayerCount > 0,
+      hasRigging: riggingCount > 0,
+      riggingCount,
+      canManageRigging: isGM && isRoundDrawing && poolIds.length >= 2,
       poolContestants,
       ownedChoices,
       hasZeroOwned: ownedChoices.length === 0,
@@ -1540,6 +1579,350 @@ export class XJZLArenaApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this.viewMode = "drawing";
       this._lastKnownStatus = "drawing";
       await this.render({ force: false });
+    }
+  }
+
+  /**
+   * 打开仅 GM 可见的「暗中定签」管理弹窗，支持筹备期与抽签进行中两步点选成对及暗定随机轮空。
+   */
+  async _onManageRigging() {
+    if (!game.user?.isGM || !this.selectedArenaId) return;
+    const arenaId = this.selectedArenaId;
+    const arena = ArenaManager.getArena(arenaId);
+    if (!arena) return;
+
+    let scope = "draft";
+    let roundId = null;
+    let poolIds = [];
+    let remainingRandomByes = 0;
+    let drawOptions = {};
+
+    if (arena.status === "draft" && arena.draft) {
+      scope = "draft";
+      const manualByes = arena.draft.manualByes || {};
+      poolIds = (arena.draft.entrantIds || []).filter(id => !Object.hasOwn(manualByes, id));
+      if (arena.draft.entrantIds.length >= 2) {
+        try {
+          remainingRandomByes = computeRoundCapacity(
+            arena.draft.entrantIds.length,
+            Object.keys(manualByes).length
+          ).randomByeCount;
+        } catch (_err) {
+          remainingRandomByes = poolIds.length % 2;
+        }
+      }
+      drawOptions = arena.draft.drawOptions || {};
+    } else if (arena.status === "drawing" && arena.rounds?.length > 0) {
+      const currentRound = arena.rounds[arena.rounds.length - 1];
+      if (!currentRound || currentRound.status !== "drawing") return;
+      scope = "drawing";
+      roundId = currentRound.id;
+      poolIds = [...(currentRound.drawState?.poolIds || [])];
+      remainingRandomByes = currentRound.drawState?.remainingRandomByes || 0;
+      drawOptions = currentRound.drawOptions || {};
+    } else {
+      return;
+    }
+
+    if (poolIds.length < 2) return;
+
+    const currentRigging = scope === "draft" ? arena.draft?.rigging : arena.rounds[arena.rounds.length - 1]?.drawState?.rigging;
+    const initial = normalizeRiggingConfig(currentRigging, poolIds, {
+      allowRandomBye: remainingRandomByes > 0
+    });
+
+    const isPlayerFn = (c) => ArenaManager.isContestantPlayerControlled(c);
+    const contestantMeta = new Map();
+    for (const id of poolIds) {
+      const raw = arena.contestants?.[id];
+      if (!raw) continue;
+      contestantMeta.set(id, {
+        id,
+        name: raw.name || id,
+        img: raw.img || "",
+        sect: raw.sect || "",
+        isPlayer: isPlayerFn(raw)
+      });
+    }
+
+    let localPairs = initial.pairs.map(([a, b]) => [a, b]);
+    let localRandomByeId = initial.randomByeId;
+    let selectedId = null;
+    let searchQuery = "";
+
+    const renderBody = (container) => {
+      if (!container) return;
+      const lockedSet = new Set();
+      for (const [a, b] of localPairs) {
+        lockedSet.add(a);
+        lockedSet.add(b);
+      }
+      if (localRandomByeId) lockedSet.add(localRandomByeId);
+
+      if (selectedId && lockedSet.has(selectedId)) {
+        selectedId = null;
+      }
+
+      const keyword = searchQuery.trim().toLowerCase();
+      const freeList = poolIds
+        .filter(id => !lockedSet.has(id))
+        .map(id => contestantMeta.get(id))
+        .filter(c => c && (!keyword || c.name.toLowerCase().includes(keyword)));
+
+      const poolHtml = freeList.length > 0
+        ? freeList.map(c => {
+          const isSelected = c.id === selectedId;
+          return `
+            <button type="button" class="rigging-fighter-pill ${isSelected ? "is-selected" : ""}" data-rigging-pick="${escapeHtml(c.id)}">
+              <img src="${escapeHtml(c.img)}" alt="${escapeHtml(c.name)}">
+              <span class="rigging-pill-text">
+                <strong>${escapeHtml(c.name)}</strong>
+                ${c.isPlayer ? `<small class="rigging-player-tag">${escapeHtml(loc("XJZL.Arena.PlayerBadge"))}</small>` : ""}
+              </span>
+            </button>
+          `;
+        }).join("")
+        : `<p class="rigging-empty-hint">${escapeHtml(loc("XJZL.Arena.Rigging.PoolEmpty"))}</p>`;
+
+      const selectedMeta = selectedId ? contestantMeta.get(selectedId) : null;
+      const pickHint = selectedMeta
+        ? loc("XJZL.Arena.Rigging.SelectSecondHint", { name: selectedMeta.name })
+        : loc("XJZL.Arena.Rigging.SelectFirstHint");
+
+      const canAssignRandomBye = Boolean(selectedMeta && remainingRandomByes > 0 && !localRandomByeId);
+      const randomByeActionHtml = canAssignRandomBye
+        ? `
+          <button type="button" class="rigging-bye-assign-btn" data-rigging-assign-bye="${escapeHtml(selectedMeta.id)}">
+            <i class="fas fa-feather"></i> ${escapeHtml(loc("XJZL.Arena.Rigging.SetRandomByeBtn", { name: selectedMeta.name }))}
+          </button>
+        `
+        : "";
+
+      const pairRowsHtml = localPairs.map(([idA, idB], idx) => {
+        const a = contestantMeta.get(idA) || { name: idA, img: "" };
+        const b = contestantMeta.get(idB) || { name: idB, img: "" };
+        return `
+          <div class="rigging-list-row">
+            <span class="rigging-row-index">#${idx + 1}</span>
+            <span class="rigging-row-fighter">
+              <img src="${escapeHtml(a.img)}" alt="${escapeHtml(a.name)}">
+              <b>${escapeHtml(a.name)}</b>
+            </span>
+            <span class="rigging-row-vs">VS</span>
+            <span class="rigging-row-fighter">
+              <img src="${escapeHtml(b.img)}" alt="${escapeHtml(b.name)}">
+              <b>${escapeHtml(b.name)}</b>
+            </span>
+            <button type="button" class="rigging-remove-btn" data-rigging-remove-pair="${idx}" title="${escapeHtml(loc("XJZL.Arena.Rigging.RemoveItem"))}">
+              <i class="fas fa-xmark"></i>
+            </button>
+          </div>
+        `;
+      }).join("");
+
+      const byeRowHtml = localRandomByeId
+        ? (() => {
+          const c = contestantMeta.get(localRandomByeId) || { name: localRandomByeId, img: "" };
+          return `
+            <div class="rigging-list-row is-bye">
+              <span class="rigging-row-index"><i class="fas fa-feather"></i></span>
+              <span class="rigging-row-fighter">
+                <img src="${escapeHtml(c.img)}" alt="${escapeHtml(c.name)}">
+                <b>${escapeHtml(c.name)}</b>
+              </span>
+              <span class="rigging-row-bye-label">${escapeHtml(loc("XJZL.Arena.Rigging.RandomByeItemLabel"))}</span>
+              <button type="button" class="rigging-remove-btn" data-rigging-remove-bye="1" title="${escapeHtml(loc("XJZL.Arena.Rigging.RemoveItem"))}">
+                <i class="fas fa-xmark"></i>
+              </button>
+            </div>
+          `;
+        })()
+        : "";
+
+      const hasItems = localPairs.length > 0 || Boolean(localRandomByeId);
+      const listHtml = hasItems
+        ? `${pairRowsHtml}${byeRowHtml}`
+        : `<p class="rigging-empty-hint">${escapeHtml(loc("XJZL.Arena.Rigging.ListEmpty"))}</p>`;
+
+      let warningsHtml = "";
+      try {
+        const check = validateRiggingConfig(
+          { pairs: localPairs, randomByeId: localRandomByeId },
+          poolIds,
+          arena.contestants,
+          drawOptions,
+          remainingRandomByes,
+          isPlayerFn
+        );
+        if (check.warnings.length > 0) {
+          const warningItems = check.warnings.map(w => {
+            let text = w.message;
+            if (w.code === "override_avoid_pvp" && Number.isInteger(w.pairIndex)) {
+              const pair = localPairs[w.pairIndex];
+              if (pair) {
+                text = loc("XJZL.Arena.Rigging.OverrideAvoidPvPWarn", {
+                  a: contestantMeta.get(pair[0])?.name || pair[0],
+                  b: contestantMeta.get(pair[1])?.name || pair[1]
+                });
+              }
+            } else if (w.code === "override_avoid_pvp_pool") {
+              text = loc("XJZL.Arena.Rigging.OverrideAvoidPvPPoolWarn");
+            } else if (w.code === "override_disallow_player_bye" && w.contestantId) {
+              text = loc("XJZL.Arena.Rigging.OverridePlayerByeSelfWarn", {
+                name: contestantMeta.get(w.contestantId)?.name || w.contestantId
+              });
+            } else if (w.code === "override_disallow_player_bye") {
+              text = loc("XJZL.Arena.Rigging.OverridePlayerByePoolWarn");
+            }
+            return `<li><i class="fas fa-triangle-exclamation"></i> ${escapeHtml(text)}</li>`;
+          }).join("");
+          warningsHtml = `<ul class="rigging-warnings">${warningItems}</ul>`;
+        }
+      } catch (err) {
+        warningsHtml = `<ul class="rigging-warnings is-error"><li><i class="fas fa-circle-exclamation"></i> ${escapeHtml(err.message)}</li></ul>`;
+      }
+
+      const poolEl = container.querySelector(".rigging-pool-grid");
+      if (poolEl) poolEl.innerHTML = poolHtml;
+      const hintEl = container.querySelector(".rigging-pick-hint");
+      if (hintEl) hintEl.textContent = pickHint;
+      const byeSlotEl = container.querySelector(".rigging-bye-action-slot");
+      if (byeSlotEl) byeSlotEl.innerHTML = randomByeActionHtml;
+      const listEl = container.querySelector(".rigging-list-body");
+      if (listEl) listEl.innerHTML = listHtml;
+      const clearBtn = container.querySelector("[data-rigging-clear]");
+      if (clearBtn) clearBtn.disabled = !hasItems;
+      const warnSlotEl = container.querySelector(".rigging-warnings-slot");
+      if (warnSlotEl) warnSlotEl.innerHTML = warningsHtml;
+    };
+
+    const content = `
+      <div class="xjzl-arena-rigging-body">
+        <p class="rigging-secret-note">
+          <i class="fas fa-eye-slash"></i>
+          <span>${escapeHtml(loc("XJZL.Arena.Rigging.SecretHint"))}</span>
+        </p>
+
+        <div class="rigging-section">
+          <div class="rigging-section-head">
+            <h4>${escapeHtml(loc("XJZL.Arena.Rigging.PoolTitle"))}</h4>
+            <input type="search" class="rigging-search-input" placeholder="${escapeHtml(loc("XJZL.Arena.Rigging.SearchPlaceholder"))}">
+          </div>
+          <p class="rigging-pick-hint"></p>
+          <div class="rigging-bye-action-slot"></div>
+          <div class="rigging-pool-grid"></div>
+        </div>
+
+        <div class="rigging-section">
+          <div class="rigging-section-head">
+            <h4>${escapeHtml(loc("XJZL.Arena.Rigging.ListTitle"))}</h4>
+            <button type="button" class="rigging-clear-btn" data-rigging-clear>
+              <i class="fas fa-trash-can"></i> ${escapeHtml(loc("XJZL.Arena.Rigging.ClearAll"))}
+            </button>
+          </div>
+          <div class="rigging-list-body"></div>
+          <div class="rigging-warnings-slot"></div>
+        </div>
+      </div>
+    `;
+
+    const result = await DialogV2.wait({
+      classes: ["xjzl-arena-dialog", "xjzl-arena-rigging-dialog"],
+      position: { width: 640 },
+      window: { title: loc("XJZL.Arena.Rigging.DialogTitle"), icon: "fas fa-user-secret" },
+      content,
+      render: (_ev, dialog) => {
+        const container = dialog.element?.querySelector(".xjzl-arena-rigging-body");
+        if (!container) return;
+
+        renderBody(container);
+
+        const searchInput = container.querySelector(".rigging-search-input");
+        if (searchInput) {
+          searchInput.addEventListener("input", (event) => {
+            searchQuery = event.currentTarget.value || "";
+            renderBody(container);
+          });
+        }
+
+        container.addEventListener("click", (event) => {
+          const pickBtn = event.target.closest("[data-rigging-pick]");
+          if (pickBtn) {
+            const id = pickBtn.dataset.riggingPick;
+            if (!selectedId) {
+              selectedId = id;
+            } else if (selectedId === id) {
+              selectedId = null;
+            } else {
+              localPairs.push([selectedId, id]);
+              selectedId = null;
+            }
+            renderBody(container);
+            return;
+          }
+
+          const assignByeBtn = event.target.closest("[data-rigging-assign-bye]");
+          if (assignByeBtn) {
+            localRandomByeId = assignByeBtn.dataset.riggingAssignBye || null;
+            selectedId = null;
+            renderBody(container);
+            return;
+          }
+
+          const removePairBtn = event.target.closest("[data-rigging-remove-pair]");
+          if (removePairBtn) {
+            const idx = Number(removePairBtn.dataset.riggingRemovePair);
+            if (Number.isInteger(idx) && idx >= 0 && idx < localPairs.length) {
+              localPairs.splice(idx, 1);
+              renderBody(container);
+            }
+            return;
+          }
+
+          if (event.target.closest("[data-rigging-remove-bye]")) {
+            localRandomByeId = null;
+            renderBody(container);
+            return;
+          }
+
+          if (event.target.closest("[data-rigging-clear]")) {
+            localPairs = [];
+            localRandomByeId = null;
+            selectedId = null;
+            renderBody(container);
+          }
+        });
+      },
+      buttons: [
+        {
+          action: "save",
+          label: loc("XJZL.Arena.Rigging.SaveBtn"),
+          icon: "fas fa-save",
+          default: true,
+          callback: () => ({
+            pairs: localPairs.map(([a, b]) => [a, b]),
+            randomByeId: localRandomByeId
+          })
+        },
+        {
+          action: "cancel",
+          label: loc("Cancel"),
+          icon: "fas fa-xmark"
+        }
+      ],
+      rejectClose: false
+    });
+
+    if (!result || typeof result !== "object") return;
+    const saved = await this._runAction("setRigging", {
+      arenaId,
+      scope,
+      roundId,
+      rigging: result,
+      expectedRigging: initial
+    });
+    if (saved) {
+      ui.notifications.info(loc("XJZL.Arena.Rigging.SavedNotice"));
     }
   }
 

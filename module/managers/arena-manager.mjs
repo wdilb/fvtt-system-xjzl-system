@@ -11,11 +11,13 @@ import {
   getRoundAdvancers,
   getRoundRobinParticipants,
   normalizeDrawOptions,
+  normalizeRiggingConfig,
   performBatchDrawRemaining,
   performSingleDraw,
   setMatchWinner,
   swapMatchContestants,
-  swapRoundNodes
+  swapRoundNodes,
+  validateRiggingConfig
 } from "../utils/arena-engine.mjs";
 import { resolveTargetPortrait } from "../utils/portrait.mjs";
 import { xjzlSocket } from "../socket.mjs";
@@ -51,6 +53,20 @@ function loc(key, data) {
 
 function isBusinessRejection(err) {
   return Boolean(err?.isBusinessError || err?.name === "ArenaBusinessError" || err?.name === "ArenaEngineError");
+}
+
+/**
+ * 将暗签配置归一化为与配对顺序无关的稳定字符串签名，用于多 GM 乐观并发比对。
+ * @param {object|null|undefined} raw
+ * @returns {string}
+ */
+function serializeRiggingSignature(raw) {
+  const pairs = (Array.isArray(raw?.pairs) ? raw.pairs : [])
+    .filter(p => Array.isArray(p) && p.length === 2)
+    .map(([a, b]) => [String(a || ""), String(b || "")].sort())
+    .sort((p1, p2) => p1[0].localeCompare(p2[0]) || p1[1].localeCompare(p2[1]));
+  const randomByeId = raw?.randomByeId ? String(raw.randomByeId) : null;
+  return JSON.stringify({ pairs, randomByeId });
 }
 
 /**
@@ -528,6 +544,7 @@ export class ArenaManager {
 
           arena.contestants[snapshot.id] = snapshot;
           arena.draft.entrantIds.push(snapshot.id);
+          this._reconcileDraftRigging(arena.draft);
           arena.updatedAt = Date.now();
           await saveStore();
           return { contestantId: snapshot.id };
@@ -543,6 +560,7 @@ export class ArenaManager {
           arena.draft.entrantIds = arena.draft.entrantIds.filter(id => id !== contestantId);
           delete arena.draft.manualByes[contestantId];
           this._reconcileDraftByes(arena.draft);
+          this._reconcileDraftRigging(arena.draft);
           arena.updatedAt = Date.now();
           await saveStore();
           return { contestantId };
@@ -599,6 +617,7 @@ export class ArenaManager {
 
           arena.draft.manualByes = nextManualByes;
           this._reconcileDraftByes(arena.draft);
+          this._reconcileDraftRigging(arena.draft);
           arena.updatedAt = Date.now();
           await saveStore();
           return { manualByes: arena.draft.manualByes };
@@ -617,6 +636,72 @@ export class ArenaManager {
           arena.updatedAt = Date.now();
           await saveStore();
           return { drawOptions: arena.draft.drawOptions };
+        }
+
+        case "setRigging": {
+          requireGM();
+          const arena = getArenaOrThrow(payload.arenaId);
+          const scope = payload.scope === "drawing" ? "drawing" : "draft";
+          const isPlayerFn = (c) => this.isContestantPlayerControlled(c);
+          let poolIds = [];
+          let drawOptions = {};
+          let remainingRandomByes = 0;
+          let targetHolder = null;
+
+          if (scope === "draft") {
+            if (arena.status !== "draft" || !arena.draft) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInDraft"));
+            }
+            const poolInfo = this._getDraftRiggingPoolInfo(arena.draft);
+            poolIds = poolInfo.poolIds;
+            remainingRandomByes = poolInfo.randomByeCount;
+            drawOptions = arena.draft.drawOptions || {};
+            targetHolder = arena.draft;
+          } else {
+            if (arena.status !== "drawing" || arena.rounds.length === 0) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.NotInDrawing"));
+            }
+            const currentRound = arena.rounds[arena.rounds.length - 1];
+            const targetRoundId = String(payload.roundId || currentRound?.id || "");
+            if (!currentRound || currentRound.status !== "drawing" || currentRound.id !== targetRoundId) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.OnlyLatestRoundEditable"));
+            }
+            poolIds = currentRound.drawState?.poolIds || [];
+            remainingRandomByes = currentRound.drawState?.remainingRandomByes || 0;
+            drawOptions = currentRound.drawOptions || {};
+            targetHolder = currentRound.drawState;
+          }
+
+          // 多 GM 并发编辑保护：提交附带打开弹窗时的基线快照时，先核对当前配置是否已被他人改动。
+          if (payload.expectedRigging !== undefined) {
+            const currentNormalized = normalizeRiggingConfig(targetHolder.rigging, poolIds, {
+              allowRandomBye: remainingRandomByes > 0
+            });
+            const expectedNormalized = normalizeRiggingConfig(payload.expectedRigging, poolIds, {
+              allowRandomBye: remainingRandomByes > 0
+            });
+            if (serializeRiggingSignature(currentNormalized) !== serializeRiggingSignature(expectedNormalized)) {
+              throw new ArenaBusinessError(loc("XJZL.Arena.Errors.RiggingChanged"));
+            }
+          }
+
+          const { rigging, warnings } = validateRiggingConfig(
+            payload.rigging,
+            poolIds,
+            arena.contestants,
+            drawOptions,
+            remainingRandomByes,
+            isPlayerFn
+          );
+
+          if (rigging.pairs.length > 0 || rigging.randomByeId) {
+            targetHolder.rigging = rigging;
+          } else {
+            delete targetHolder.rigging;
+          }
+          arena.updatedAt = Date.now();
+          await saveStore();
+          return { rigging, warnings };
         }
 
         case "startDrawing": {
@@ -1063,6 +1148,45 @@ export class ArenaManager {
       if (slot !== null && slot !== undefined && (slot < 1 || slot > cap.totalSlots)) {
         draft.manualByes[id] = null;
       }
+    }
+  }
+
+  /**
+   * 计算筹备草稿的暗签有效待抽池与随机轮空数。
+   * @param {object} draft
+   * @returns {{ poolIds: string[], randomByeCount: number, allowRandomBye: boolean }}
+   */
+  static _getDraftRiggingPoolInfo(draft) {
+    const entrantIds = Array.isArray(draft?.entrantIds) ? draft.entrantIds : [];
+    const manualByes = draft?.manualByes && typeof draft.manualByes === "object" ? draft.manualByes : {};
+    const poolIds = entrantIds.filter(id => !Object.hasOwn(manualByes, id));
+    let randomByeCount = 0;
+    if (entrantIds.length >= 2) {
+      try {
+        randomByeCount = computeRoundCapacity(entrantIds.length, Object.keys(manualByes).length).randomByeCount;
+      } catch (_err) {
+        randomByeCount = poolIds.length % 2;
+      }
+    }
+    return {
+      poolIds,
+      randomByeCount,
+      allowRandomBye: randomByeCount > 0
+    };
+  }
+
+  /**
+   * 筹备名单或手动轮空变更后，同步清洗草稿内的失效暗签；为空时直接删除字段。
+   * @param {object} draft
+   */
+  static _reconcileDraftRigging(draft) {
+    if (!draft?.rigging) return;
+    const { poolIds, allowRandomBye } = this._getDraftRiggingPoolInfo(draft);
+    const next = normalizeRiggingConfig(draft.rigging, poolIds, { allowRandomBye });
+    if (next.pairs.length > 0 || next.randomByeId) {
+      draft.rigging = next;
+    } else {
+      delete draft.rigging;
     }
   }
 
