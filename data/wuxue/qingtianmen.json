@@ -1975,19 +1975,19 @@
                                 "label": "挥舞剑气-询问并打标",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "if (args.move.type === \"basic\") {\n    // 清理可能残留的历史标记（自愈机制）\n    await actor.unsetFlag(\"xjzl-system\", \"tempJianyue\");\n    \n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"剑嶽 - 挥舞剑气\" },\n        content: \"<p>是否消耗<b>次要动作</b>施展【挥舞剑气】？</p><p style='color:#666;'>(本次普攻将无视目标架招)</p>\",\n        yes: { label: \"是 (无视架招)\", icon: \"fas fa-check\" },\n        no: { label: \"否 (普通平A)\", icon: \"fas fa-times\" }\n    });\n\n    if (confirm) {\n        await actor.setFlag(\"xjzl-system\", \"tempJianyue\", true);\n        args.flags.damageResult.breakdown += \"\\n+ 剑嶽效果: 附加无视架招\";\n    }\n}"
+                                "script": "if (args.move.type === \"basic\") {\n    // 清理可能残留的历史标记（自愈机制）\n    await counters.remove(\"tempJianyue\", { castId: args.castId });\n    \n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"剑嶽 - 挥舞剑气\" },\n        content: \"<p>是否消耗<b>次要动作</b>施展【挥舞剑气】？</p><p style='color:#666;'>(本次普攻将无视目标架招)</p>\",\n        yes: { label: \"是 (无视架招)\", icon: \"fas fa-check\" },\n        no: { label: \"否 (普通平A)\", icon: \"fas fa-times\" }\n    });\n\n    if (confirm) {\n        await counters.set(\"tempJianyue\", true, { name: \"剑嶽挥舞剑气\", castId: args.castId, reset: \"manual\" });\n        args.flags.damageResult.breakdown += \"\\n+ 剑嶽效果: 附加无视架招\";\n    }\n}"
                             },
                             {
                                 "label": "挥舞剑气-应用穿透",
                                 "trigger": "check",
                                 "active": true,
-                                "script": "if (args.move.type === \"basic\" && actor.getFlag(\"xjzl-system\", \"tempJianyue\")) {\n    args.flags.ignoreStance = true;\n}"
+                                "script": "if (args.move.type === \"basic\" && counters.get(\"tempJianyue\", { castId: args.castId })) {\n    args.flags.ignoreStance = true;\n}"
                             },
                             {
                                 "label": "挥舞剑气-清理与提示",
                                 "trigger": "hit_once",
                                 "active": true,
-                                "script": "if (args.move.type === \"basic\" && actor.getFlag(\"xjzl-system\", \"tempJianyue\")) {\n    await actor.unsetFlag(\"xjzl-system\", \"tempJianyue\");\n    \n    // 发送精美的提示卡片（左边距+边框设计）\n    const content = `\n    <div class=\"xjzl-chat-card\">\n        <div style=\"margin-left: 4px; padding: 6px 8px; border-left: 4px solid #5d4037; background: rgba(93, 64, 55, 0.08); border-radius: 0 4px 4px 0;\">\n            <div style=\"font-weight: bold; color: #4e342e; margin-bottom: 3px;\">\n                <i class=\"fas fa-wind\"></i> 挥舞剑气\n            </div>\n            <div style=\"font-size: 0.9em; color: #555;\">\n                本次普通攻击触发了<span style=\"color:#d35400; font-weight:bold;\">无视架招</span>效果！\n            </div>\n        </div>\n    </div>`;\n    \n    await ChatMessage.create({\n        author: game.user.id,\n        speaker: ChatMessage.getSpeaker({ actor: actor }),\n        content: content\n    });\n}"
+                                "script": "if (args.move.type === \"basic\" && counters.get(\"tempJianyue\", { castId: args.castId })) {\n    await counters.remove(\"tempJianyue\", { castId: args.castId });\n    \n    // 发送精美的提示卡片（左边距+边框设计）\n    const content = `\n    <div class=\"xjzl-chat-card\">\n        <div style=\"margin-left: 4px; padding: 6px 8px; border-left: 4px solid #5d4037; background: rgba(93, 64, 55, 0.08); border-radius: 0 4px 4px 0;\">\n            <div style=\"font-weight: bold; color: #4e342e; margin-bottom: 3px;\">\n                <i class=\"fas fa-wind\"></i> 挥舞剑气\n            </div>\n            <div style=\"font-size: 0.9em; color: #555;\">\n                本次普通攻击触发了<span style=\"color:#d35400; font-weight:bold;\">无视架招</span>效果！\n            </div>\n        </div>\n    </div>`;\n    \n    await ChatMessage.create({\n        author: game.user.id,\n        speaker: ChatMessage.getSpeaker({ actor: actor }),\n        content: content\n    });\n}"
                             }
                         ]
                     }

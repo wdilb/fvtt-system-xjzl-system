@@ -1277,7 +1277,27 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
     }
   });
 
-  const execScripts = async (scripts, trigger, { actor, context, castAction = null, thisItem = null, thisEffect = null, askFn = null, macrosMock = null } = {}) => {
+  const counterStore = new WeakMap();
+  const makeMockCounters = (boundActor, boundEffect = null) => {
+    const getMap = (a) => {
+      if (!counterStore.has(a)) counterStore.set(a, new Map());
+      return counterStore.get(a);
+    };
+    const slot = (key, opts = {}) => {
+      const scope = opts.scope ?? "actor";
+      const eff = opts.effect ?? boundEffect;
+      const scopeId = scope === "effect" ? (eff?.id ?? eff?.getFlag?.("xjzl-system", "slug") ?? "") : "";
+      return `${scope}:${scopeId}:${opts.castId ?? ""}:${key}`;
+    };
+    return {
+      get(key, opts = {}) { return getMap(opts.target ?? boundActor).get(slot(key, opts)); },
+      has(key, opts = {}) { return getMap(opts.target ?? boundActor).has(slot(key, opts)); },
+      async set(key, value, opts = {}) { getMap(opts.target ?? boundActor).set(slot(key, opts), value); return value; },
+      async remove(key, opts = {}) { return getMap(opts.target ?? boundActor).delete(slot(key, opts)); }
+    };
+  };
+
+  const execScripts = async (scripts, trigger, { actor, context, castAction = null, thisItem = null, thisEffect = null, askFn = null, macrosMock = null, countersMock = null } = {}) => {
     const ctx = { ...context };
     if (castAction !== undefined) injectCastActionArgs(ctx, castAction);
     const sandbox = {
@@ -1293,6 +1313,7 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
       Macros: macrosMock ?? { requestContest: async () => ({}), requestSave: async () => ({}) },
       thisItem,
       thisEffect,
+      counters: countersMock ?? makeMockCounters(actor, thisEffect),
       ask: askFn ?? (async () => ({ status: "cancelled" }))
     };
     for (const s of (scripts || [])) {
@@ -1936,26 +1957,32 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
       const actor = makeSandboxActor({
         effects: [makeMockEffect("焚江煮海", "fenjiang", { flags: { dmgBonus: 10 } })]
       });
+      const existingFenjiang = actor.effects.find(e => e.getFlag("xjzl-system", "slug") === "fenjiang");
+      const d1Counters = makeMockCounters(actor, existingFenjiang);
       await execScripts(fenjiangMove.scripts, "hit", {
         actor, castAction: "major", thisItem: makeBookItem(jilie, actor),
+        countersMock: d1Counters,
         context: { target: actor, isHit: true, move: { ...fenjiangMove, computedLevel: 2 } }
       });
       const updatedAE = actor.effects.find(e => e.getFlag("xjzl-system", "slug") === "fenjiang");
-      assert.equal(updatedAE.getFlag("xjzl-system", "dmgBonus"), 20, "刷新既有焚江煮海时也应同步最新 dmgBonus");
+      assert.equal(d1Counters.get("dmgBonus", { scope: "effect", effect: updatedAE }), 20, "刷新既有焚江煮海时也应同步最新 dmgBonus");
 
       const aeScripts = fenjiangAE.flags["xjzl-system"].scripts;
       const d1Atk = await execScripts(aeScripts, "attack", {
         actor, castAction: "reaction", thisEffect: updatedAE,
+        countersMock: d1Counters,
         context: { actionType: "attack", move: { type: "real", id: "m1" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
       });
       assert.equal(d1Atk.flags.damageResult.damage, 30);
       const d1Heal = await execScripts(aeScripts, "attack", {
         actor, castAction: "reaction", thisEffect: updatedAE,
+        countersMock: d1Counters,
         context: { actionType: "heal", move: { type: "qi", actionType: "heal" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
       });
       assert.equal(d1Heal.flags.damageResult.damage, 10, "反应治疗气招不应误加焚江伤害");
       const d1Basic = await execScripts(aeScripts, "attack", {
         actor, castAction: "reaction", thisEffect: updatedAE,
+        countersMock: d1Counters,
         context: { actionType: "attack", move: { type: "basic", id: "basic-attack" }, flags: { damageResult: { damage: 10, breakdown: "" } } }
       });
       assert.equal(d1Basic.flags.damageResult.damage, 10);

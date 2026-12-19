@@ -150,7 +150,7 @@ globalThis.game = {
             slug: data?.flags?.["xjzl-system"]?.slug ?? data?.name,
             count
           });
-          return { id: `added-${addedEffects.length}` };
+          return { id: `added-${addedEffects.length}`, delete: async () => true };
         },
         removeEffect: async (actor, slug, amount = 1) => {
           const effect = actor.effects.find(e => e.getFlag("xjzl-system", "slug") === slug);
@@ -2162,14 +2162,26 @@ function makeEffect(id, slug, stacks = null) {
 }
 
 /** 以 mock ask 执行迁移后脚本；askImpl(spec) 返回结构化答案。 */
-async function runScript(entry, actor, { askImpl, thisItem = null, args = null, trigger = "preTake" } = {}) {
+async function runScript(entry, actor, { askImpl, thisItem = null, args = null, trigger = "preTake", countersLog = null } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
-  const fn = new AsyncFunction("ask", "actor", "S", "args", "thisItem", "move", "item", "trigger", "Macros", "game", "ui", "ChatMessage", "canvas", "foundry", "combat", entry.script);
+  const mockStore = new Map();
+  const countersMock = {
+    get: (k, o = {}) => mockStore.get(`${o.scope ?? "actor"}:${o.effect?.id ?? ""}:${k}`),
+    has: (k, o = {}) => mockStore.has(`${o.scope ?? "actor"}:${o.effect?.id ?? ""}:${k}`),
+    set: async (k, v, o = {}) => {
+      mockStore.set(`${o.scope ?? "actor"}:${o.effect?.id ?? ""}:${k}`, v);
+      countersLog?.push({ op: "set", key: k, value: v, options: o });
+      return v;
+    },
+    add: async (k, d, o = {}) => { const sk = `${o.scope ?? "actor"}:${o.effect?.id ?? ""}:${k}`; const next = (mockStore.get(sk) ?? 0) + d; mockStore.set(sk, next); countersLog?.push({ op: "add", key: k, delta: d, value: next, options: o }); return next; },
+    remove: async (k, o = {}) => { countersLog?.push({ op: "remove", key: k, options: o }); return mockStore.delete(`${o.scope ?? "actor"}:${o.effect?.id ?? ""}:${k}`); }
+  };
+  const fn = new AsyncFunction("ask", "actor", "S", "args", "thisItem", "move", "item", "trigger", "Macros", "counters", "game", "ui", "ChatMessage", "canvas", "foundry", "combat", entry.script);
   const sandboxArgs = args ?? {};
   await fn(
     askImpl, actor, actor.system, sandboxArgs,
     thisItem ?? { id: "item-src", name: "来源", system: { moves: [] }, effects: { getName: () => ({ toObject: () => ({ name: "模板", flags: { "xjzl-system": {} } }) }) } },
-    undefined, null, trigger, MacrosMock, game, ui, ChatMessage, undefined, foundry,
+    undefined, null, trigger, MacrosMock, countersMock, game, ui, ChatMessage, undefined, foundry,
     mockCombat // 第三步：进战/回合脚本显式引用事件 combat（与 combats mock 同一实例）
   );
   return sandboxArgs;
@@ -2690,11 +2702,14 @@ const guJinEntry = loadEntry("data/neigong/jianghushili1.json", 6, "system.confi
   registry.set(actor.uuid, actor);
   actor.system.skills.shuxie = { total: 25, checkMod: 0 };
   setClient(localPlayer, [localPlayer, otherGM], "gm-other");
-  const setFlags = [];
-  actor.setFlag = async (scope, key, value) => { setFlags.push(value); };
+  const counterLog = [];
   await withDialog([{ action: "roll", values: { bonus: 0, level: 0 } }], null, () =>
-    runScript(guJinEntry, actor, { askImpl: async () => ({ status: "answered", action: "shuxie" }), trigger: "combatStart" }));
-  assert.deepEqual(setFlags, [10 + 25], "检定完成后覆盖书音值");
+    runScript(guJinEntry, actor, { askImpl: async () => ({ status: "answered", action: "shuxie" }), trigger: "combatStart", countersLog: counterLog }));
+  assert.deepEqual(
+    counterLog.filter(e => e.op === "set" && e.key === "neigong_shuyin").map(e => e.value),
+    [10 + 25],
+    "检定完成后覆盖书音值"
+  );
   registry.delete(actor.uuid);
 }
 pass("古今秘谱：选择后 controller 检定并覆盖书音值");
@@ -2706,11 +2721,10 @@ pass("古今秘谱：选择后 controller 检定并覆盖书音值");
   registry.set(actor.uuid, actor);
   actor.system.skills.yanzou = { total: 25, checkMod: 0 };
   setClient(localPlayer, [localPlayer, otherGM], "gm-other");
-  const setFlags = [];
-  actor.setFlag = async (scope, key, value) => { setFlags.push(value); };
+  const counterLog = [];
   await withDialog([], null, () =>
-    runScript(guJinEntry, actor, { askImpl: async () => ({ status: "answered", action: "yanzou" }), trigger: "combatStart" }));
-  assert.deepEqual(setFlags, [], "检定取消时不覆盖书音值");
+    runScript(guJinEntry, actor, { askImpl: async () => ({ status: "answered", action: "yanzou" }), trigger: "combatStart", countersLog: counterLog }));
+  assert.deepEqual(counterLog.filter(e => e.key === "neigong_shuyin"), [], "检定取消时不覆盖书音值");
   registry.delete(actor.uuid);
 }
 pass("古今秘谱：检定被取消时保留默认，不写书音值");

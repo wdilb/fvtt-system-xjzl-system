@@ -110,19 +110,13 @@
             "damage": 25,
             "block": 1,
             "description": "使用寒铁铸成的大斧，威力非凡。<br>效果：当你在一回合出招三次之后，获得一层“蓄劲”，持续到战斗结束。<br>蓄劲：每层使暴击骰-1",
-            "automationNote": "完全自动化：通过 Flags 计数，回合开始重置。",
+            "automationNote": "完全自动化：自动记录本回合出招次数（可在角色计数器中查看或调整），回合开始时自动重置。",
             "scripts": [
                 {
                     "label": "混世斧-连击蓄劲",
                     "trigger": "attack",
                     "active": true,
-                    "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\n// 1. 读取当前回合计数\nlet count = actor.getFlag('xjzl-system', 'weapon_hunshifu_count') || 0;\ncount += 1;\nawait actor.setFlag('xjzl-system', 'weapon_hunshifu_count', count);\n\n// 2. 判断是否第三次\nif (count === 3) {\n    await game.xjzl.api.effects.addEffect(actor, 'xujin');\n    ui.notifications.info('混世斧：已出招三次，获得蓄劲！');\n}"
-                },
-                {
-                    "label": "混世斧-计数重置",
-                    "trigger": "turnStart",
-                    "active": true,
-                    "script": "await actor.setFlag('xjzl-system', 'weapon_hunshifu_count', 0);"
+                    "script": "if (args.move.type === 'basic' && args.move.id !== 'opportunity-attack') return;\nconst { before, after } = await counters.addDetailed('weapon_hunshifu_count', 1, {\n    name: '连击蓄劲',\n    min: 0,\n    max: 3,\n    reset: 'turnStart',\n    display: 'nonzero'\n});\nif (before === 2 && after === 3) {\n    await game.xjzl.api.effects.addEffect(actor, 'xujin');\n    ui.notifications.info('混世斧：已出招三次，获得蓄劲！');\n}"
                 }
             ]
         }
@@ -594,13 +588,13 @@
             "damage": 20,
             "block": 10,
             "description": "传闻铸造时恰逢皓月当空，突然炉火绽放出耀眼光芒，刀光斩杀苍天青龙，嗜龙血回炉而成。又称“关刀”，重八十二斤。<br>进入战斗后，以该武器施展的第一招必定暴击，且招式伤害+10点。",
-            "automationNote": "部分自动化：首刀必爆与首刀+10伤害已实现。战斗状态重置需手动清理 Flag。",
+            "automationNote": "完全自动化：首刀必爆与首刀+10伤害已实现；进入战斗时自动重置标记（也可在角色计数器中手动重置）。",
             "scripts": [
                 {
                     "label": "青龙-首刀必爆增伤",
                     "trigger": "attack",
                     "active": true,
-                    "script": "const used = actor.getFlag('xjzl-system', 'weapon_qinglong_used');\nif (!used) {\n    args.flags.critThresholdMod += 20;\n    // 首刀+10伤害：伤害面板在 attack 之前已经算好（calc 先于 attack），\n    // 直接改写本卡伤害结果；不能放 calc——calc 会因打开面板/预览反复执行\n    if (args.actionType === 'attack' && args.flags.damageResult) {\n        args.flags.damageResult.damage += 10;\n        args.flags.damageResult.breakdown += '\\n+ 青龙首刀(+10)';\n    }\n    // 标记已使用\n    await actor.setFlag('xjzl-system', 'weapon_qinglong_used', true);\n    ui.notifications.warn('青龙偃月刀：拖刀计触发！');\n}"
+                    "script": "const used = counters.get('weapon_qinglong_used');\nif (!used) {\n    args.flags.critThresholdMod += 20;\n    // 首刀+10伤害：伤害面板在 attack 之前已经算好（calc 先于 attack），\n    // 直接改写本卡伤害结果；不能放 calc——calc 会因打开面板/预览反复执行\n    if (args.actionType === 'attack' && args.flags.damageResult) {\n        args.flags.damageResult.damage += 10;\n        args.flags.damageResult.breakdown += '\\n+ 青龙首刀(+10)';\n    }\n    await counters.set('weapon_qinglong_used', true, {\n        name: '青龙首刀已触发',\n        reset: 'combatStart'\n    });\n    ui.notifications.warn('青龙偃月刀：拖刀计触发！');\n}"
                 }
             ]
         }
@@ -884,13 +878,13 @@
                     "label": "吸魂增益",
                     "trigger": "passive",
                     "active": true,
-                    "script": "const bonus = Math.min(100, actor.getFlag(\"xjzl-system\", \"weapon_xihun_bonus\") || 0);\nS.resources.mp.bonus += bonus;"
+                    "script": "const bonus = Math.min(100, counters.get('weapon_xihun_bonus') ?? 0);\nS.resources.mp.bonus += bonus;"
                 },
                 {
                     "label": "吸魂",
                     "trigger": "hit",
                     "active": true,
-                    "script": "if (args.damageResult?.isDead) {\n    const currentBonus = Math.min(100, actor.getFlag(\"xjzl-system\", \"weapon_xihun_bonus\") || 0);\n    if (currentBonus < 100) {\n        await actor.setFlag(\"xjzl-system\", \"weapon_xihun_bonus\", currentBonus + 1);\n        ui.notifications.info(\"吸魂邪刀：吞噬生魂！\");\n    }\n}"
+                    "script": "if (args.damageResult?.isDead) {\n    const { before, after } = await counters.addDetailed('weapon_xihun_bonus', 1, {\n        name: '吸魂内力上限',\n        min: 0,\n        max: 100,\n        reset: 'manual'\n    });\n    if (after > before) {\n        ui.notifications.info('吸魂邪刀：吞噬生魂！');\n    }\n}"
                 }
             ]
         }
@@ -1121,7 +1115,7 @@
                     "label": "七星-续命",
                     "trigger": "dying",
                     "active": true,
-                    "script": "const used = actor.getFlag('xjzl-system', 'weapon_qixing_daily');\nif (!used) {\n    await actor.applyHealing({ healer: actor,  amount: 10, type: 'hp' });\n    await actor.setFlag('xjzl-system', 'weapon_qixing_daily', true);\n    ui.notifications.info('七星宝刀：护主续命！');\n}"
+                    "script": "const used = counters.get('weapon_qixing_daily');\nif (!used) {\n    await actor.applyHealing({ healer: actor, amount: 10, type: 'hp' });\n    await counters.set('weapon_qixing_daily', true, {\n        name: '七星宝刀今日已触发',\n        reset: 'manual'\n    });\n    ui.notifications.info('七星宝刀：护主续命！');\n}"
                 }
             ]
         }

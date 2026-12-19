@@ -580,19 +580,19 @@
                         {
                             "label": "选择针法",
                             "trigger": "preAttack",
-                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 蕴脾血针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续回血)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回血)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\n\n// 提示扣除物品\nconst itemName = dialog === 'feng' ? '锋针' : '大针';\nui.notifications.info(`请手动扣除背包中的 [${itemName}]。`);\n\n// 记录选择到 Item 上\nawait args.item.setFlag('xjzl-system', 'temp_needle_spleen', dialog);",
+                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 蕴脾血针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续回血)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回血)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\n\n// 提示扣除物品\nconst itemName = dialog === 'feng' ? '锋针' : '大针';\nui.notifications.info(`请手动扣除背包中的 [${itemName}]。`);\n\n// 记录选择到 Item 上\nawait counters.set('temp_needle_spleen', dialog, { name: '蕴脾血针针具选择', scope: 'item', castId: args.castId, type: 'select', choices: { feng: '锋针', da: '大针' }, reset: 'manual' });",
                             "active": true
                         },
                         {
                             "label": "应用效果",
                             "trigger": "hit",
-                            "script": "const choice = args.item.getFlag('xjzl-system', 'temp_needle_spleen');\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    // 锋针: 持续回血 (基础3回合 + 升级)\n    const template = thisItem.effects.getName(\"蕴脾-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    // 大针: 瞬间回血 (30 + (lvl-1)*10)\n    const amount = 30 + (lvl - 1) * 10;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"hp\", showScrolling: true });\n}",
+                            "script": "const choice = counters.get('temp_needle_spleen', { scope: 'item', castId: args.castId });\nif (choice !== 'feng' && choice !== 'da') return;\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    // 锋针: 持续回血 (基础3回合 + 升级)\n    const template = thisItem.effects.getName(\"蕴脾-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    // 大针: 瞬间回血 (30 + (lvl-1)*10)\n    const amount = 30 + (lvl - 1) * 10;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"hp\", showScrolling: true });\n}",
                             "active": true
                         },
                         {
                             "label": "清理标记",
                             "trigger": "hit_once",
-                            "script": "await args.item.unsetFlag('xjzl-system', 'temp_needle_spleen');",
+                            "script": "await counters.remove('temp_needle_spleen', { scope: 'item', castId: args.castId });",
                             "active": true
                         }
                     ]
@@ -625,19 +625,19 @@
                         {
                             "label": "选择针法",
                             "trigger": "preAttack",
-                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 理肺气针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续回内)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回内)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait args.item.setFlag('xjzl-system', 'temp_needle_lung', dialog);",
+                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 理肺气针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续回内)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回内)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait counters.set('temp_needle_lung', dialog, { name: '理肺气针针具选择', scope: 'item', castId: args.castId, type: 'select', choices: { feng: '锋针', da: '大针' }, reset: 'manual' });",
                             "active": true
                         },
                         {
                             "label": "应用效果",
                             "trigger": "hit",
-                            "script": "const choice = args.item.getFlag('xjzl-system', 'temp_needle_lung');\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"理肺-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    const amount = 15 + (lvl - 1) * 5;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"mp\", showScrolling: true });\n}",
+                            "script": "const choice = counters.get('temp_needle_lung', { scope: 'item', castId: args.castId });\nif (choice !== 'feng' && choice !== 'da') return;\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"理肺-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    const amount = 15 + (lvl - 1) * 5;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"mp\", showScrolling: true });\n}",
                             "active": true
                         },
                         {
                             "label": "清理标记",
                             "trigger": "hit_once",
-                            "script": "await args.item.unsetFlag('xjzl-system', 'temp_needle_lung');",
+                            "script": "await counters.remove('temp_needle_lung', { scope: 'item', castId: args.castId });",
                             "active": true
                         }
                     ]
@@ -670,19 +670,19 @@
                         {
                             "label": "选择针法",
                             "trigger": "preAttack",
-                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 生肾水针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续护体)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间护体)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait args.item.setFlag('xjzl-system', 'temp_needle_kidney', dialog);",
+                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 生肾水针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons: [\n        { label: \"锋针 (持续护体)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间护体)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait counters.set('temp_needle_kidney', dialog, { name: '生肾水针针具选择', scope: 'item', castId: args.castId, type: 'select', choices: { feng: '锋针', da: '大针' }, reset: 'manual' });",
                             "active": true
                         },
                         {
                             "label": "应用效果",
                             "trigger": "hit",
-                            "script": "const choice = args.item.getFlag('xjzl-system', 'temp_needle_kidney');\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"生肾-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    const amount = 15 + (lvl - 1) * 5;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"huti\", showScrolling: true });\n}",
+                            "script": "const choice = counters.get('temp_needle_kidney', { scope: 'item', castId: args.castId });\nif (choice !== 'feng' && choice !== 'da') return;\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"生肾-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    const amount = 15 + (lvl - 1) * 5;\n    await args.target.applyHealing({ healer: actor,  amount: amount, type: \"huti\", showScrolling: true });\n}",
                             "active": true
                         },
                         {
                             "label": "清理标记",
                             "trigger": "hit_once",
-                            "script": "await args.item.unsetFlag('xjzl-system', 'temp_needle_kidney');",
+                            "script": "await counters.remove('temp_needle_kidney', { scope: 'item', castId: args.castId });",
                             "active": true
                         }
                     ]
@@ -715,19 +715,19 @@
                         {
                             "label": "选择针法",
                             "trigger": "preAttack",
-                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 养肝精针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons:[\n        { label: \"锋针 (持续回怒)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回怒)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait args.item.setFlag('xjzl-system', 'temp_needle_liver', dialog);",
+                            "script": "const dialog = await foundry.applications.api.DialogV2.wait({\n    window: { title: \"选择针法: 养肝精针\" },\n    content: \"<p>请选择使用的针具：</p>\",\n    buttons:[\n        { label: \"锋针 (持续回怒)\", action: \"feng\", icon: \"fas fa-clock\" },\n        { label: \"大针 (瞬间回怒)\", action: \"da\", icon: \"fas fa-bolt\" }\n    ]\n});\n\nif (!dialog) { args.abort = true; args.abortReason = \"已取消针法选择，本次出招中止。\"; return; }\nui.notifications.info(`请手动扣除背包中的 [${dialog === 'feng' ? '锋针' : '大针'}]。`);\nawait counters.set('temp_needle_liver', dialog, { name: '养肝精针针具选择', scope: 'item', castId: args.castId, type: 'select', choices: { feng: '锋针', da: '大针' }, reset: 'manual' });",
                             "active": true
                         },
                         {
                             "label": "应用效果",
                             "trigger": "hit",
-                            "script": "const choice = args.item.getFlag('xjzl-system', 'temp_needle_liver');\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"养肝-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    // 大针：applyHealing 原生支持 rage（自带禁怒锁定与上限处理）\n    await args.target.applyHealing({ healer: actor, amount: 1, type: \"rage\", showScrolling: true });\n}",
+                            "script": "const choice = counters.get('temp_needle_liver', { scope: 'item', castId: args.castId });\nif (choice !== 'feng' && choice !== 'da') return;\nconst lvl = Math.max(1, args.move.computedLevel || 1);\n\nif (choice === 'feng') {\n    const template = thisItem.effects.getName(\"养肝-锋针\");\n    if (template) {\n        const eff = template.toObject();\n        delete eff._id;\n        eff.duration = { value: 3 + (lvl - 1), units: \"rounds\", expiry: \"turnStart\" };\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n} else {\n    // 大针：applyHealing 原生支持 rage（自带禁怒锁定与上限处理）\n    await args.target.applyHealing({ healer: actor, amount: 1, type: \"rage\", showScrolling: true });\n}",
                             "active": true
                         },
                         {
                             "label": "清理标记",
                             "trigger": "hit_once",
-                            "script": "await args.item.unsetFlag('xjzl-system', 'temp_needle_liver');",
+                            "script": "await counters.remove('temp_needle_liver', { scope: 'item', castId: args.castId });",
                             "active": true
                         }
                     ]
@@ -905,13 +905,13 @@
                             "label": "时辰判定与赋予",
                             "trigger": "preAttack",
                             "active": true,
-                            "script": "const content = `<form><div class='form-group'><label>时辰属性:</label><select name='type'><option value='yang'>阳盛</option><option value='yin'>阴盛</option></select></div><div class='form-group'><label>已打通对应经脉 (子午):</label><input type='checkbox' name='ziwu'></div></form>`;\n\nconst choice = await foundry.applications.api.DialogV2.prompt({\n    window: { title: '日时变易 - 时辰判定' },\n    content: content,\n    rejectClose: false,\n    ok: {\n        callback: (event, button) => {\n            const formData = new FormData(button.form);\n            return { type: formData.get('type'), ziwu: formData.get('ziwu') === 'on' };\n        }\n    }\n});\nif (choice === null) { args.abort = true; args.abortReason = \"已取消时辰判定，本次开启架招中止。\"; return; }\n// 只记录选择；实际施加放在 attack 阶段（扣费成功后），避免余额不足出招失败却已上状态\nawait args.item.setFlag('xjzl-system', 'temp_richen', choice);"
+                            "script": "const content = `<form><div class='form-group'><label>时辰属性:</label><select name='type'><option value='yang'>阳盛</option><option value='yin'>阴盛</option></select></div><div class='form-group'><label>已打通对应经脉 (子午):</label><input type='checkbox' name='ziwu'></div></form>`;\n\nconst choice = await foundry.applications.api.DialogV2.prompt({\n    window: { title: '日时变易 - 时辰判定' },\n    content: content,\n    rejectClose: false,\n    ok: {\n        callback: (event, button) => {\n            const formData = new FormData(button.form);\n            return { type: formData.get('type'), ziwu: formData.get('ziwu') === 'on' };\n        }\n    }\n});\nif (choice === null) { args.abort = true; args.abortReason = \"已取消时辰判定，本次开启架招中止。\"; return; }\n// 只记录选择；实际施加放在 attack 阶段（扣费成功后），避免余额不足出招失败却已上状态\nawait counters.set('temp_richen', choice, { name: '日时变易时辰选择', scope: 'item', castId: args.castId, type: 'object', fieldLabels: { type: '时辰属性', ziwu: '子午经脉' }, reset: 'manual' });"
                         },
                         {
                             "label": "施加时辰状态",
                             "trigger": "attack",
                             "active": true,
-                            "script": "// 架招开启分支不会执行 hit/hit_once，因此在 attack（资源已扣除）阶段施加，保证先扣费再上状态\nconst choice = args.item.getFlag('xjzl-system', 'temp_richen');\nif (!choice) return;\n\n// 清理旧状态防重叠\nawait game.xjzl.api.effects.removeEffect(actor, 'yang-sheng', 99);\nawait game.xjzl.api.effects.removeEffect(actor, 'yin-sheng', 99);\nawait game.xjzl.api.effects.removeEffect(actor, 'zi-wu', 99);\n\n// 计算阳盛阴盛成长数值 (基础3 + 等级-1)\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst bonus = 3 + (lvl - 1);\n\nconst aeName = choice.type === 'yang' ? '阳盛' : '阴盛';\nconst eff = thisItem.effects.getName(aeName).toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\n// 将算好的数值存入flag供Check阶段读取\neff.flags['xjzl-system'].bonus = bonus;\nawait game.xjzl.api.effects.addEffect(actor, eff);\n\nif (choice.ziwu) {\n    const ziwuEffect = thisItem.effects.getName('子午').toObject();\n    delete ziwuEffect._id;\n    ziwuEffect.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, ziwuEffect);\n}\nawait args.item.unsetFlag('xjzl-system', 'temp_richen');"
+                            "script": "// 架招开启分支不会执行 hit/hit_once，因此在 attack（资源已扣除）阶段施加，保证先扣费再上状态\nconst choice = counters.get('temp_richen', { scope: 'item', castId: args.castId });\nif (!choice) return;\n\n// 清理旧状态防重叠\nawait game.xjzl.api.effects.removeEffect(actor, 'yang-sheng', 99);\nawait game.xjzl.api.effects.removeEffect(actor, 'yin-sheng', 99);\nawait game.xjzl.api.effects.removeEffect(actor, 'zi-wu', 99);\n\n// 计算阳盛阴盛成长数值 (基础3 + 等级-1)\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst bonus = 3 + (lvl - 1);\n\nconst aeName = choice.type === 'yang' ? '阳盛' : '阴盛';\nconst eff = thisItem.effects.getName(aeName).toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\n// 将算好的数值存入flag供Check阶段读取\neff.flags['xjzl-system'].bonus = bonus;\nawait game.xjzl.api.effects.addEffect(actor, eff);\n\nif (choice.ziwu) {\n    const ziwuEffect = thisItem.effects.getName('子午').toObject();\n    delete ziwuEffect._id;\n    ziwuEffect.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, ziwuEffect);\n}\nawait counters.remove('temp_richen', { scope: 'item', castId: args.castId });"
                         }
                     ]
                 },

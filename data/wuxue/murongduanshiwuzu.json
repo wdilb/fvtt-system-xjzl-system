@@ -416,7 +416,7 @@
                             "label": "格挡获气脉",
                             "trigger": "damaged",
                             "active": true,
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst effData = thisItem.effects.getName(\"气脉\").toObject();\ndelete effData._id;\neffData.origin = thisItem.uuid;\n\n// 补充持续时间\neffData.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n\nconst stanceId = actor.system.martial.stance;\nconst moveData = thisItem.system.moves.find(m => m.id === stanceId);\nconst lvl = Math.max(1, moveData?.computedLevel || 1);\n\nconst costMod = 5 + (lvl - 1) * 5;\nconst hitMod = 5 + (lvl - 1) * 5;\nconst dmgMod = 10 + (lvl - 1) * 10;\n\neffData.flags[\"xjzl-system\"].qimai = { cost: costMod, hit: hitMod, dmg: dmgMod };\neffData.description += ` (消耗+${costMod}, 命中-${hitMod}, 伤害+${dmgMod})`;\n\nawait game.xjzl.api.effects.addEffect(actor, effData);"
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst effData = thisItem.effects.getName(\"气脉\").toObject();\ndelete effData._id;\neffData.origin = thisItem.uuid;\n\n// 补充持续时间\neffData.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n\nconst stanceId = actor.system.martial.stance;\nconst moveData = thisItem.system.moves.find(m => m.id === stanceId);\nconst lvl = Math.max(1, moveData?.computedLevel || 1);\n\nconst costMod = 5 + (lvl - 1) * 5;\nconst hitMod = 5 + (lvl - 1) * 5;\nconst dmgMod = 10 + (lvl - 1) * 10;\n\neffData.description += ` (消耗+${costMod}, 命中-${hitMod}, 伤害+${dmgMod})`;\n\nconst createdQimai = await game.xjzl.api.effects.addEffect(actor, effData);\nif (createdQimai) {\n    await counters.set('qimai', { cost: costMod, hit: hitMod, dmg: dmgMod }, {\n        name: '气脉参数',\n        scope: 'effect',\n        effect: createdQimai,\n        type: 'object',\n        fieldLabels: { cost: '额外内力消耗', hit: '命中降低', dmg: '伤害加成' },\n        reset: 'manual'\n    });\n}"
                         }
                     ]
                 },
@@ -565,19 +565,19 @@
                                 "label": "气脉增伤",
                                 "trigger": "calc",
                                 "active": true,
-                                "script": "if (args.item?.name === '六脉神指') {\n    const data = thisEffect.getFlag('xjzl-system', 'qimai') || { cost: 5, hit: 5, dmg: 10 };\n    args.output.damage += data.dmg;\n    args.output.bonusDesc.push(`气脉增伤 +${data.dmg}`);\n}"
+                                "script": "if (args.item?.name === '六脉神指') {\n    const data = counters.get('qimai', { scope: 'effect' }) || { cost: 5, hit: 5, dmg: 10 };\n    args.output.damage += data.dmg;\n    args.output.bonusDesc.push(`气脉增伤 +${data.dmg}`);\n}"
                             },
                             {
                                 "label": "气脉耗蓝",
                                 "trigger": "preAttack",
                                 "active": true,
-                                "script": "if (args.item?.name === '六脉神指') {\n    if (!actor.effects.some(e => e.getFlag('xjzl-system', 'slug') === 'ningqi')) {\n        const data = thisEffect.getFlag('xjzl-system', 'qimai') || { cost: 5, hit: 5, dmg: 10 };\n        args.costConfig.mp += data.cost;\n        ChatMessage.create({\n            speaker: ChatMessage.getSpeaker({actor}),\n            content: `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"border-left:3px solid #c0392b; padding:5px 8px; background:rgba(192,57,43,0.1);\"><div style=\"font-weight:bold; color:#922b21;\"><i class=\"fas fa-fire\"></i> 气脉激荡</div><div style=\"font-size:0.9em; color:#555;\">额外消耗 ${data.cost} 点内力。</div></div></div>`\n        });\n    }\n}"
+                                "script": "if (args.item?.name === '六脉神指') {\n    if (!actor.effects.some(e => e.getFlag('xjzl-system', 'slug') === 'ningqi')) {\n        const data = counters.get('qimai', { scope: 'effect' }) || { cost: 5, hit: 5, dmg: 10 };\n        args.costConfig.mp += data.cost;\n        ChatMessage.create({\n            speaker: ChatMessage.getSpeaker({actor}),\n            content: `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"border-left:3px solid #c0392b; padding:5px 8px; background:rgba(192,57,43,0.1);\"><div style=\"font-weight:bold; color:#922b21;\"><i class=\"fas fa-fire\"></i> 气脉激荡</div><div style=\"font-size:0.9em; color:#555;\">额外消耗 ${data.cost} 点内力。</div></div></div>`\n        });\n    }\n}"
                             },
                             {
                                 "label": "气脉减命中",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "if (args.item?.name === '六脉神指') {\n    const data = thisEffect.getFlag('xjzl-system', 'qimai') || { cost: 5, hit: 5, dmg: 10 };\n    args.flags.bonusHit -= data.hit;\n}"
+                                "script": "if (args.item?.name === '六脉神指') {\n    const data = counters.get('qimai', { scope: 'effect' }) || { cost: 5, hit: 5, dmg: 10 };\n    args.flags.bonusHit -= data.hit;\n}"
                             },
                             {
                                 "label": "气脉移除",

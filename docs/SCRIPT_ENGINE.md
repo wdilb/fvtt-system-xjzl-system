@@ -1474,9 +1474,9 @@ if (before === 2 && after === 3) {
 
 默认记录在宿主角色上，消耗品 `usageScript` 默认记录在用药对象上。角色、NPC 和野兽可用，物资容器除外。宏和界面通过 `game.xjzl.api.counters.forActor(actor)` 获取同一组方法。请通过 API 访问记录，勿直接读写 `actor.system.counters` 的序列化内容。
 
-- **归属**　`scope` 默认 `"actor"`，同一角色的多个招式可共用同一个键，消耗或删除来源物品不影响记录。`"item"` 绑定所属物品，`"effect"` 绑定效果，可显式传入 `item` 或 `effect`。删除实例时清理对应记录，卸下或禁用时保留。
+- **归属**　`scope` 默认 `"actor"`，同一角色的多个招式可共用同一个键，消耗或删除来源物品不影响记录。`"item"` 绑定所属物品，`"effect"` 绑定效果，可显式传入 `item` 或 `effect`；只有实例标识时可传 `scopeId`（物品 ID 或效果 UUID）。删除实例时清理对应记录，卸下或禁用时保留。
 - **出招隔离**　同一招式有多张待结算卡时，读、写、删均带上相同的 `scope` 和 `castId: args.castId`。同次出招的多个目标共享该标识。发卡前中止时系统清理已跟踪的临时记录，成功发卡后由脚本在最后一次消费后删除。架招等不执行 `hit_once` 的路径应在实际终点清理。
-- **重置**　`reset` 默认 `"manual"`，每日限制也由玩家手动重置。`"turnStart"`、`"turnEnd"` 在自身回合对应阶段的自动回复与脚本前重置。`"combatStart"` 在首次入战时按角色重置，同场多个链接 Token 仍各自执行进战脚本。回退到第 0 轮后重新开战会重新计数。`"combatEnd"` 在删除已开打的战斗时重置仍在场的角色。
+- **重置**　`reset` 默认 `"manual"`，每日限制也由玩家手动重置。`"turnStart"`、`"turnEnd"` 在自身回合对应阶段的自动回复与脚本前重置。`"combatStart"` 在首次入战时按角色重置，同场多个链接 Token 仍各自执行进战脚本。回退到第 0 轮后重新开战会重新计数。`"combatEnd"` 在删除已开打的战斗时重置仍在场的角色。使用阶段重置后，省去同阶段仅负责清零的脚本，以保留玩家配置的初值和重置时机。
 - **跨目标**　通过 `target` 指定目标 Actor 或 Token。活动 GM 在线时，脚本可委托修改其他角色的角色级或效果级自动化值，不能管理他人的自定义记录、物品专属记录或配置。公开管理入口要求目标编辑权限。消耗品委托以物品持有者为来源。
 - **并发与权限**　活动 GM 按实际角色 UUID 串行提交，离线时只能本地修改有权限的角色。GM 会复核发送者权限及记录身份，无法独立验证客户端执行了哪段脚本，请仅在可信团内使用。`passive` 和 `calc` 只能同步读取，写入会同步抛出 `XJZLSyncScriptWriteError`。
 
@@ -1511,7 +1511,7 @@ await counters.remove("temp_needle_spleen", { scope: "item", castId: args.castId
 | `createCustom(spec)` | 创建可重名的自定义记录，返回带独立 ID 的记录。 |
 | `batch(operations)` | 按 `{ id, action }` 列表（`reset` 或 `remove`）合并提交，返回 `{ succeeded, failed }`。重复 ID 仅处理第一项。 |
 
-编辑已有记录时，`set` 和 `configure` 可传入 `{ id, expectedRecord }`。`expectedRecord` 使用开始编辑时由 `getRecord` 返回的完整记录。提交时若该记录已变更或删除，操作会抛出 `CONFLICT`，调用方可提示用户重新读取。
+`set` 和 `configure` 可用 `expectedRecord` 校验写入前的记录。更新已有记录时传入 `getRecord` 返回的完整记录；首次写入时，`set` 可传入 `expectedRecord: null` 校验记录尚未创建。记录已变更时会抛出 `CONFLICT`。脚本需重试时，重新读取记录并计算结果后再提交。
 
 首次写入可以指定 `type`，通常由值推断。`number`、`boolean`、`string`、`select`、`array`、`object` 的默认初值依次为 `0`、`false`、`""`、`null`、`[]`、`{}`。通过 `initial` 指定初值，数字可设 `min` 和 `max`，选项用 `choices` 映射中文名称。数组可设 `itemType`，对象可设 `fieldLabels`。另可设置 `name`、`description`、`source` 和 `reset`。
 

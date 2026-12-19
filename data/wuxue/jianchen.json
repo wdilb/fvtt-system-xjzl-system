@@ -819,21 +819,15 @@
                     },
                     "scripts": [
                         {
-                            "label": "开战清理次数",
-                            "trigger": "combatStart",
-                            "script": "await actor.setFlag('xjzl-system', 'wuxue_ranzhi_used', 0);",
-                            "active": true
-                        },
-                        {
                             "label": "检查上限",
                             "trigger": "attack",
-                            "script": "const used = actor.getFlag('xjzl-system', 'wuxue_ranzhi_used') || 0;\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst limit = 1 + (lvl - 1);\nif (used >= limit) {\n    args.flags.abort = true;\n    args.flags.abortReason = `燃指供佛：本场战斗使用次数已达上限（${limit}次）！`;\n}",
+                            "script": "const used = counters.get('wuxue_ranzhi_used') ?? 0;\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst limit = 1 + (lvl - 1);\nif (used >= limit) {\n    args.flags.abort = true;\n    args.flags.abortReason = `燃指供佛：本场战斗使用次数已达上限（${limit}次）！`;\n}",
                             "active": true
                         },
                         {
                             "label": "燃指恢复与强化",
                             "trigger": "hit",
-                            "script": "const u = actor.getFlag('xjzl-system', 'wuxue_ranzhi_used') || 0;\nawait actor.setFlag('xjzl-system', 'wuxue_ranzhi_used', u + 1);\n\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst pct = 0.2 + (lvl - 1) * 0.1;\nconst hpHeal = Math.floor(S.resources.hp.max * pct);\nconst mpHeal = Math.floor(S.resources.mp.max * pct);\n\nawait actor.applyHealing({ healer: actor, amount: hpHeal, type: 'hp', showScrolling: true});\nawait actor.applyHealing({ healer: actor, amount: mpHeal, type: 'mp', showScrolling: true});\n\nconst eff = thisItem.effects.getName('燃指之力').toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nconst bonusVal = 20 + (lvl - 1) * 10;\neff.system.changes[0].value = String(bonusVal);\neff.system.changes[1].value = String(bonusVal);\nawait game.xjzl.api.effects.addEffect(actor, eff);\n\nChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"border-left: 4px solid red; padding: 5px; background:rgba(255,0,0,0.05);\">\n        <p><b style=\"color:#c0392b; font-size:1.1em;\"><i class=\"fas fa-fire\"></i> 燃指供佛</b></p>\n        <p>失去了一根手指！(请玩家手动记录残疾)</p>\n        <p>向佛陀献祭，恢复了 ${Math.floor(pct * 100)}% 的气血与内力，并获得招式伤害与格挡 +${bonusVal}！</p>\n        <p style=\"font-size:0.8em; color:#888; margin-top:5px;\">注意：燃烧的躯体不可用常规手段恢复。</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({actor: actor})\n});",
+                            "script": "await counters.add('wuxue_ranzhi_used', 1, { name: '燃指供佛已用次数', min: 0, reset: 'combatStart' });\n\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst pct = 0.2 + (lvl - 1) * 0.1;\nconst hpHeal = Math.floor(S.resources.hp.max * pct);\nconst mpHeal = Math.floor(S.resources.mp.max * pct);\n\nawait actor.applyHealing({ healer: actor, amount: hpHeal, type: 'hp', showScrolling: true});\nawait actor.applyHealing({ healer: actor, amount: mpHeal, type: 'mp', showScrolling: true});\n\nconst eff = thisItem.effects.getName('燃指之力').toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nconst bonusVal = 20 + (lvl - 1) * 10;\neff.system.changes[0].value = String(bonusVal);\neff.system.changes[1].value = String(bonusVal);\nawait game.xjzl.api.effects.addEffect(actor, eff);\n\nChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\" style=\"border-left: 4px solid red; padding: 5px; background:rgba(255,0,0,0.05);\">\n        <p><b style=\"color:#c0392b; font-size:1.1em;\"><i class=\"fas fa-fire\"></i> 燃指供佛</b></p>\n        <p>失去了一根手指！(请玩家手动记录残疾)</p>\n        <p>向佛陀献祭，恢复了 ${Math.floor(pct * 100)}% 的气血与内力，并获得招式伤害与格挡 +${bonusVal}！</p>\n        <p style=\"font-size:0.8em; color:#888; margin-top:5px;\">注意：燃烧的躯体不可用常规手段恢复。</p>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({actor: actor})\n});",
                             "active": true
                         }
                     ]

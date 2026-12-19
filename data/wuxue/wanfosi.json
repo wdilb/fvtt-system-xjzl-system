@@ -2329,7 +2329,7 @@
                         {
                             "label": "记录使用",
                             "trigger": "hit",
-                            "script": "if(args.isHit) await actor.setFlag(\"xjzl-system\", \"wuxue_wuxiang_wuyi\", true);"
+                            "script": "if(args.isHit) await counters.set(\"wuxue_wuxiang_wuyi\", true, { name: \"无忆刀已命中\", reset: \"manual\" });"
                         }
                     ],
                     "weaponType": "blade",
@@ -2365,7 +2365,7 @@
                         {
                             "label": "记录使用",
                             "trigger": "hit",
-                            "script": "if(args.isHit) await actor.setFlag(\"xjzl-system\", \"wuxue_wuxiang_wunian\", true);"
+                            "script": "if(args.isHit) await counters.set(\"wuxue_wuxiang_wunian\", true, { name: \"无念刀已命中\", reset: \"manual\" });"
                         }
                     ],
                     "weaponType": "blade",
@@ -2401,7 +2401,7 @@
                         {
                             "label": "记录使用",
                             "trigger": "hit",
-                            "script": "if(args.isHit) await actor.setFlag(\"xjzl-system\", \"wuxue_wuxiang_mowang\", true);"
+                            "script": "if(args.isHit) await counters.set(\"wuxue_wuxiang_mowang\", true, { name: \"莫妄刀已命中\", reset: \"manual\" });"
                         }
                     ],
                     "weaponType": "blade",
@@ -2445,12 +2445,12 @@
                             "label": "战斗开始清理三刀记录",
                             "trigger": "combatStart",
                             "active": true,
-                            "script": "// 这些标记只记录当前战斗是否成功施展过三刀，避免上一场战斗的记录污染本场绝招判定。\nawait actor.unsetFlag(\"xjzl-system\", \"wuxue_wuxiang_wuyi\");\nawait actor.unsetFlag(\"xjzl-system\", \"wuxue_wuxiang_wunian\");\nawait actor.unsetFlag(\"xjzl-system\", \"wuxue_wuxiang_mowang\");"
+                            "script": "// 这些标记只记录当前战斗是否成功施展过三刀，避免上一场战斗的记录污染本场绝招判定。\nawait counters.remove(\"wuxue_wuxiang_wuyi\");\nawait counters.remove(\"wuxue_wuxiang_wunian\");\nawait counters.remove(\"wuxue_wuxiang_mowang\");"
                         },
                         {
                             "label": "三刀合一",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    const f = actor.flags[\"xjzl-system\"] || {};\n    if (f.wuxue_wuxiang_wuyi && f.wuxue_wuxiang_wunian && f.wuxue_wuxiang_mowang) {\n        await game.xjzl.api.effects.toggleStatus(args.target, \"chizhi\", true);\n        const hasImmunity = actor.effects.find(e => e.name === \"免疫迟滞\");\n        if (!hasImmunity) {\n            const immuneEffect = thisItem.effects.find(e => e.name === \"免疫迟滞\");\n            if (immuneEffect) {\n                await game.xjzl.api.effects.addEffect(actor, immuneEffect.toObject());\n                ui.notifications.info(\"三刀圆满，获得迟滞免疫！\");\n            }\n        }\n    }\n}"
+                            "script": "if (args.isHit) {\n    if (counters.get(\"wuxue_wuxiang_wuyi\") && counters.get(\"wuxue_wuxiang_wunian\") && counters.get(\"wuxue_wuxiang_mowang\")) {\n        await game.xjzl.api.effects.toggleStatus(args.target, \"chizhi\", true);\n        const hasImmunity = actor.effects.find(e => e.name === \"免疫迟滞\");\n        if (!hasImmunity) {\n            const immuneEffect = thisItem.effects.find(e => e.name === \"免疫迟滞\");\n            if (immuneEffect) {\n                await game.xjzl.api.effects.addEffect(actor, immuneEffect.toObject());\n                ui.notifications.info(\"三刀圆满，获得迟滞免疫！\");\n            }\n        }\n    }\n}"
                         }
                     ],
                     "weaponType": "blade",

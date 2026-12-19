@@ -2145,13 +2145,13 @@
                             "label": "战斗开始统计准备",
                             "trigger": "combatStart",
                             "active": true,
-                            "script": "// 每场战斗开始：清零流失计数并确保统计印记存在（克隆物品模板以保留统计脚本）\nawait actor.setFlag(\"xjzl-system\", \"wuxue_chichengHpLossCount\", 0);\nconst hasMark = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_chicheng_mark\");\nconst tpl = thisItem.effects.getName(\"赤诚印记\");\nif (!hasMark && tpl) {\n    const markData = tpl.toObject();\n    delete markData._id;\n    markData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, markData);\n}"
+                            "script": "// 每场战斗开始：确保统计印记存在（克隆物品模板以保留统计脚本）；流失计数由计数器按 combatStart 自动重置\nconst hasMark = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_chicheng_mark\");\nconst tpl = thisItem.effects.getName(\"赤诚印记\");\nif (!hasMark && tpl) {\n    const markData = tpl.toObject();\n    delete markData._id;\n    markData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, markData);\n}"
                         },
                         {
                             "label": "赤诚回馈",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.isHit) return;\nconst isXia = (actor.system.social.xiayi >= 100 && actor.system.social.exing <= 50);\nif (!isXia) return;\nconst count = actor.getFlag(\"xjzl-system\", \"wuxue_chichengHpLossCount\") || 0;\nif (count <= 0) return;\nconst loss = count * 5;\nawait args.target.applyDamage({ amount: loss, type: \"liushi\", attacker: actor, isHit: true, ignoreDefense: true });\nawait ChatMessage.create({\n    speaker: ChatMessage.getSpeaker({ actor: actor }),\n    content: `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"padding:5px 8px; border-left:3px solid #c62828;\"><b>丹漆随梦：</b>赤诚回馈，${args.target.name} 流失 ${loss} 点气血（本场自身流失 ${count} 次）。</div></div>`\n});"
+                            "script": "if (!args.isHit) return;\nconst isXia = (actor.system.social.xiayi >= 100 && actor.system.social.exing <= 50);\nif (!isXia) return;\nconst count = counters.get(\"wuxue_chichengHpLossCount\") ?? 0;\nif (count <= 0) return;\nconst loss = count * 5;\nawait args.target.applyDamage({ amount: loss, type: \"liushi\", attacker: actor, isHit: true, ignoreDefense: true });\nawait ChatMessage.create({\n    speaker: ChatMessage.getSpeaker({ actor: actor }),\n    content: `<div class=\"xjzl-chat-card\" style=\"margin-left:6px;\"><div style=\"padding:5px 8px; border-left:3px solid #c62828;\"><b>丹漆随梦：</b>赤诚回馈，${args.target.name} 流失 ${loss} 点气血（本场自身流失 ${count} 次）。</div></div>`\n});"
                         }
                     ]
                 }
@@ -2196,7 +2196,7 @@
                                 "label": "流失计数",
                                 "trigger": "resourceChanged",
                                 "active": true,
-                                "script": "const hp = args.byResource?.hp;\n// 仅【流失】类气血减少计入次数（普通伤害、消耗不算）\nif (!hp || hp.delta >= 0 || args.type !== \"liushi\") return;\nconst cur = actor.getFlag(\"xjzl-system\", \"wuxue_chichengHpLossCount\") || 0;\nawait actor.setFlag(\"xjzl-system\", \"wuxue_chichengHpLossCount\", cur + 1);"
+                                "script": "const hp = args.byResource?.hp;\n// 仅【流失】类气血减少计入次数（普通伤害、消耗不算）\nif (!hp || hp.delta >= 0 || args.type !== \"liushi\") return;\nawait counters.add(\"wuxue_chichengHpLossCount\", 1, { name: \"赤诚气血流失次数\", min: 0, reset: \"combatStart\" });"
                             }
                         ]
                     }
@@ -2356,7 +2356,7 @@
                                 "label": "回合末检查",
                                 "trigger": "turnEnd",
                                 "active": true,
-                                "script": "const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nconst last = thisEffect.getFlag(\"xjzl-system\", \"xieqiRoundStacks\") || 0;\nif (stacks <= last) {\n    // 本回合层数没有增加，清除所有邪气\n    await game.xjzl.api.effects.removeEffect(actor, \"xieqi\", stacks);\n    return;\n}\nawait thisEffect.setFlag(\"xjzl-system\", \"xieqiRoundStacks\", stacks);"
+                                "script": "const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nconst last = counters.get(\"xieqiRoundStacks\", { scope: \"effect\" }) ?? 0;\nif (stacks <= last) {\n    // 本回合层数没有增加，清除所有邪气\n    await game.xjzl.api.effects.removeEffect(actor, \"xieqi\", stacks);\n    return;\n}\nawait counters.set(\"xieqiRoundStacks\", stacks, { name: \"邪气上回合层数\", scope: \"effect\", min: 0, reset: \"manual\" });"
                             }
                         ]
                     }
@@ -6196,18 +6196,18 @@
                             "label": "禁气统计重置",
                             "trigger": "attack",
                             "active": true,
-                            "script": "// 重置本次出招的禁气统计累加器（check 阶段逐目标累加，preDamage 读取，hit_once 清理）\nawait actor.setFlag(\"xjzl-system\", \"wuxue_bingji_jinqiTargets\", []);"
+                            "script": "// 重置本次出招的禁气统计累加器（check 阶段逐目标累加，preDamage 读取，hit_once 清理）\nawait counters.set(\"wuxue_bingji_jinqiTargets\", [], { name: \"冰寂禁气目标列表\", castId: args.castId, type: \"array\", itemType: \"string\", reset: \"manual\" });"
                         },
                         {
                             "label": "禁气统计",
                             "trigger": "check",
                             "active": true,
-                            "script": "// check 循环先于全部伤害结算，此时目标身上的禁气尚未被 hit 转换为冰封\nif (!args.target) return;\nif (!args.target.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jinqi\")) return;\nconst list = actor.getFlag(\"xjzl-system\", \"wuxue_bingji_jinqiTargets\") || [];\nif (list.includes(args.target.uuid)) return;\nlist.push(args.target.uuid);\nawait actor.setFlag(\"xjzl-system\", \"wuxue_bingji_jinqiTargets\", list);"
+                            "script": "// check 循环先于全部伤害结算，此时目标身上的禁气尚未被 hit 转换为冰封\nif (!args.target) return;\nif (!args.target.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jinqi\")) return;\nawait counters.mutate(\"wuxue_bingji_jinqiTargets\", { op: \"appendUnique\", item: args.target.uuid }, { name: \"冰寂禁气目标列表\", castId: args.castId, type: \"array\", itemType: \"string\", reset: \"manual\" });"
                         },
                         {
                             "label": "禁气增伤",
                             "trigger": "preDamage",
-                            "script": "const list = actor.getFlag(\"xjzl-system\", \"wuxue_bingji_jinqiTargets\") || [];\nif (list.length > 0) args.config.amount += 10 * list.length;",
+                            "script": "const list = counters.get(\"wuxue_bingji_jinqiTargets\", { castId: args.castId }) || [];\nif (list.length > 0) args.config.amount += 10 * list.length;",
                             "active": true
                         },
                         {
@@ -6220,7 +6220,7 @@
                             "label": "清理禁气统计",
                             "trigger": "hit_once",
                             "active": true,
-                            "script": "await actor.unsetFlag(\"xjzl-system\", \"wuxue_bingji_jinqiTargets\");"
+                            "script": "await counters.remove(\"wuxue_bingji_jinqiTargets\", { castId: args.castId });"
                         }
                     ]
                 }
@@ -7947,14 +7947,8 @@
                         {
                             "label": "选择衍兵类型",
                             "trigger": "hit",
-                            "script": "const types = {\n    \"blade\": \"刀\",\n    \"staff\": \"棍\",\n    \"dagger\": \"匕首\",\n    \"hidden\": \"暗器\",\n    \"unarmed\": \"徒手\",\n    \"instrument\": \"乐器\",\n    \"special\": \"奇门\"\n};\n\nlet content = `<form><div class=\"form-group\"><label>选择武器类型:</label><select name=\"wType\">`;\nfor (let [k, v] of Object.entries(types)) {\n    content += `<option value=\"${k}\">${v}</option>`;\n}\ncontent += `</select></div></form>`;\n\nconst newType = await foundry.applications.api.DialogV2.prompt({\n    window: { title: \"衍兵变形\" },\n    content: content,\n    ok: { callback: (event, button) => new FormData(button.form).get(\"wType\") }\n});\n\nif (newType) {\n    // 移除旧状态\n    const oldEff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\n    if (oldEff) await game.xjzl.api.effects.removeEffect(actor, \"yanbing\", 1);\n\n    const eff = {\n        name: `衍兵-${types[newType]}`,\n        img: \"icons/weapons/swords/sword-guard-flanged-purple.webp\",\n        flags: {\n            \"xjzl-system\": {\n                slug: \"yanbing\",\n                wuxue_yanbingType: newType // 记录类型供脚本读取\n            }\n        }\n    };\n    \n    // 记录变换次数 (用于大招)\n    let changeCount = actor.getFlag(\"xjzl-system\", \"wuxue_yanbingChangeCount\") || 0;\n    await actor.setFlag(\"xjzl-system\", \"wuxue_yanbingChangeCount\", changeCount + 1);\n    \n    await game.xjzl.api.effects.addEffect(actor, eff);\n    ui.notifications.info(`手中剑已衍化为: ${types[newType]}`);\n}",
+                            "script": "const types = {\n    \"blade\": \"刀\",\n    \"staff\": \"棍\",\n    \"dagger\": \"匕首\",\n    \"hidden\": \"暗器\",\n    \"unarmed\": \"徒手\",\n    \"instrument\": \"乐器\",\n    \"special\": \"奇门\"\n};\n\nlet content = `<form><div class=\"form-group\"><label>选择武器类型:</label><select name=\"wType\">`;\nfor (let [k, v] of Object.entries(types)) {\n    content += `<option value=\"${k}\">${v}</option>`;\n}\ncontent += `</select></div></form>`;\n\nconst newType = await foundry.applications.api.DialogV2.prompt({\n    window: { title: \"衍兵变形\" },\n    content: content,\n    ok: { callback: (event, button) => new FormData(button.form).get(\"wType\") }\n});\n\nif (newType) {\n    // 移除旧状态\n    const oldEff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\n    if (oldEff) await game.xjzl.api.effects.removeEffect(actor, \"yanbing\", 1);\n\n    const eff = {\n        name: `衍兵-${types[newType]}`,\n        img: \"icons/weapons/swords/sword-guard-flanged-purple.webp\",\n        flags: {\n            \"xjzl-system\": {\n                slug: \"yanbing\"\n            }\n        }\n    };\n    \n    // 记录变换次数 (用于大招)\n    await counters.add(\"wuxue_yanbingChangeCount\", 1, { name: \"衍兵变换次数\", min: 0, reset: \"combatStart\" });\n    \n    const createdYanbing = await game.xjzl.api.effects.addEffect(actor, eff);\n    if (createdYanbing) {\n        await counters.set(\"wuxue_yanbingType\", newType, {\n            name: \"衍兵武器类型\",\n            scope: \"effect\",\n            effect: createdYanbing,\n            type: \"select\",\n            choices: types,\n            reset: \"manual\"\n        });\n    }\n    ui.notifications.info(`手中剑已衍化为: ${types[newType]}`);\n}",
                             "active": true
-                        },
-                        {
-                            "label": "战斗开始重置计数",
-                            "trigger": "combatStart",
-                            "active": true,
-                            "script": "await actor.setFlag(\"xjzl-system\", \"wuxue_yanbingChangeCount\", 0);"
                         }
                     ]
                 },
@@ -7985,7 +7979,7 @@
                         {
                             "label": "同兵器提示",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\n\nconst yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = yanbing.getFlag(\"xjzl-system\", \"wuxue_yanbingType\");\n    ui.notifications.info(`当前衍兵类型: ${type}。若攻击者使用相同类型武器，其武器加成无效（请手动减免伤害）。`);\n}",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\n\nconst yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = counters.get(\"wuxue_yanbingType\", { scope: \"effect\", effect: yanbing });\n    ui.notifications.info(`当前衍兵类型: ${type}。若攻击者使用相同类型武器，其武器加成无效（请手动减免伤害）。`);\n}",
                             "active": true
                         }
                     ]
@@ -8033,7 +8027,7 @@
                         {
                             "label": "虚招加成提示",
                             "trigger": "calc",
-                            "script": "const yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = yanbing.getFlag(\"xjzl-system\", \"wuxue_yanbingType\");\n    // 基础虚招成长 (Lv-1)\n    const lvl = Math.max(1, move.computedLevel || 1);\n    const bonus = (lvl - 1);\n    args.output.feint += bonus;\n    args.output.feintBonusDesc.push(`升级虚招加值 +${bonus}`);\n    args.output.feintBonusDesc.push(`若敌方武器为 [${type}]，虚招值额外+2 (未计入面板)`);\n}",
+                            "script": "const yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = counters.get(\"wuxue_yanbingType\", { scope: \"effect\", effect: yanbing });\n    // 基础虚招成长 (Lv-1)\n    const lvl = Math.max(1, move.computedLevel || 1);\n    const bonus = (lvl - 1);\n    args.output.feint += bonus;\n    args.output.feintBonusDesc.push(`升级虚招加值 +${bonus}`);\n    args.output.feintBonusDesc.push(`若敌方武器为 [${type}]，虚招值额外+2 (未计入面板)`);\n}",
                             "active": true
                         },
                         {
@@ -8055,7 +8049,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>唤出万千兵器幻影，轰击而出，造成伤害。</p><p>·本次战斗中，你每使用【随心万变】改变过一次“衍兵-【武器类型】”，招式伤害+10。</p><p>·若你攻击的目标使用的武器和你具有的“衍兵-【武器类型】”相同，则招式必定暴击。</p><p><strong>升级：</strong>招式伤害+20，怒气消耗-1，内力消耗+8。</p>",
-                    "automationNote": "伤害加成自动（读取Flag）。同武器必暴击需手动（脚本提示）。低防结算自动。",
+                    "automationNote": "伤害加成自动（读取计数器）。同武器必暴击需手动（脚本提示）。低防结算自动。",
                     "calculation": {
                         "base": 0,
                         "growth": 20,
@@ -8090,13 +8084,13 @@
                         {
                             "label": "变幻加伤",
                             "trigger": "calc",
-                            "script": "const count = actor.getFlag(\"xjzl-system\", \"wuxue_yanbingChangeCount\") || 0;\nconst bonus = count * 10;\nargs.output.damage += bonus;\nargs.output.bonusDesc.push(`变幻加伤 (${count}次) +${bonus}`);",
+                            "script": "const count = counters.get(\"wuxue_yanbingChangeCount\") ?? 0;\nconst bonus = count * 10;\nargs.output.damage += bonus;\nargs.output.bonusDesc.push(`变幻加伤 (${count}次) +${bonus}`);",
                             "active": true
                         },
                         {
                             "label": "暴击提示",
                             "trigger": "attack",
-                            "script": "const yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = yanbing.getFlag(\"xjzl-system\", \"wuxue_yanbingType\");\n    ui.notifications.info(`当前衍兵: ${type}。若敌方武器相同，请手动勾选 [强制暴击] 或 [手动修正]。`);\n}",
+                            "script": "const yanbing = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yanbing\");\nif (yanbing) {\n    const type = counters.get(\"wuxue_yanbingType\", { scope: \"effect\", effect: yanbing });\n    ui.notifications.info(`当前衍兵: ${type}。若敌方武器相同，请手动勾选 [强制暴击] 或 [手动修正]。`);\n}",
                             "active": true
                         }
                     ]
@@ -8404,20 +8398,20 @@
                         {
                             "label": "选择消耗与提示",
                             "trigger": "attack",
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst duration = 1 + (lvl - 1);\n\nconst slugMap = { \"落雨\": \"luoyu\", \"听雨\": \"tingyu\", \"画雨\": \"huayu\" };\nconst content = `<form><div class=\"form-group\"><label>消耗状态:</label><select name=\"state\"><option value=\"落雨\">落雨 (弥天: 命中-10)</option><option value=\"听雨\">听雨 (欺天: 虚招-5)</option><option value=\"画雨\">画雨 (破天: 看破-5)</option></select></div></form>`;\n\nconst selection = await foundry.applications.api.DialogV2.prompt({\n    window: { title: \"潮起潮落\" },\n    content: content,\n    ok: { callback: (event, button) => new FormData(button.form).get(\"state\") }\n});\n\nif (selection) {\n    const slug = slugMap[selection];\n    const eff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === slug);\n    if (eff) {\n        await game.xjzl.api.effects.removeEffect(actor, slug, 1);\n        await actor.setFlag(\"xjzl-system\", \"wuxue_fuyu_weather\", selection);\n        await actor.setFlag(\"xjzl-system\", \"wuxue_fuyu_weatherLeft\", duration);\n        // 天候种类与剩余回合跨回合存活必须持久化；pending 只在本卡 attack\n        // 两段脚本间传递——同一次触发共享 args，用临时键避免多卡交错覆盖。\n        args.fuyuWeatherPending = true;\n        ui.notifications.info(`已消耗 [${selection}]，开启对应天候 (${duration}回合)。范围内角色将自动获得对应天候减益。`);\n    } else {\n        ui.notifications.warn(`身上没有 [${selection}] 状态！`);\n    }\n}",
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst duration = 1 + (lvl - 1);\n\nconst slugMap = { \"落雨\": \"luoyu\", \"听雨\": \"tingyu\", \"画雨\": \"huayu\" };\nconst content = `<form><div class=\"form-group\"><label>消耗状态:</label><select name=\"state\"><option value=\"落雨\">落雨 (弥天: 命中-10)</option><option value=\"听雨\">听雨 (欺天: 虚招-5)</option><option value=\"画雨\">画雨 (破天: 看破-5)</option></select></div></form>`;\n\nconst selection = await foundry.applications.api.DialogV2.prompt({\n    window: { title: \"潮起潮落\" },\n    content: content,\n    ok: { callback: (event, button) => new FormData(button.form).get(\"state\") }\n});\n\nif (selection) {\n    const slug = slugMap[selection];\n    const eff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === slug);\n    if (eff) {\n        await game.xjzl.api.effects.removeEffect(actor, slug, 1);\n        await counters.set(\"wuxue_fuyu_weather\", selection, { name: \"覆雨当前天候\", type: \"select\", choices: { \"落雨\": \"落雨（弥天剑雨）\", \"听雨\": \"听雨（欺天剑雨）\", \"画雨\": \"画雨（破天剑雨）\" }, reset: \"manual\" });\n        await counters.set(\"wuxue_fuyu_weatherLeft\", duration, { name: \"覆雨天候剩余回合\", min: 0, reset: \"manual\" });\n        // 天候种类与剩余回合跨回合存活必须持久化；pending 只在本卡 attack\n        // 两段脚本间传递——同一次触发共享 args，用临时键避免多卡交错覆盖。\n        args.fuyuWeatherPending = true;\n        ui.notifications.info(`已消耗 [${selection}]，开启对应天候 (${duration}回合)。范围内角色将自动获得对应天候减益。`);\n    } else {\n        ui.notifications.warn(`身上没有 [${selection}] 状态！`);\n    }\n}",
                             "active": true
                         },
                         {
                             "label": "天候计时",
                             "trigger": "turnEnd",
                             "active": true,
-                            "script": "const left = actor.getFlag(\"xjzl-system\", \"wuxue_fuyu_weatherLeft\");\nif (!left) return;\nif (left <= 1) {\n    await actor.unsetFlag(\"xjzl-system\", \"wuxue_fuyu_weather\");\n    await actor.unsetFlag(\"xjzl-system\", \"wuxue_fuyu_weatherLeft\");\n    ui.notifications.info(\"覆雨神剑的天候已消散。\");\n} else {\n    await actor.setFlag(\"xjzl-system\", \"wuxue_fuyu_weatherLeft\", left - 1);\n}"
+                            "script": "const left = counters.get(\"wuxue_fuyu_weatherLeft\");\nif (!left) return;\nif (left <= 1) {\n    await counters.remove(\"wuxue_fuyu_weather\");\n    await counters.remove(\"wuxue_fuyu_weatherLeft\");\n    ui.notifications.info(\"覆雨神剑的天候已消散。\");\n} else {\n    await counters.set(\"wuxue_fuyu_weatherLeft\", left - 1, { name: \"覆雨天候剩余回合\", min: 0, reset: \"manual\" });\n}"
                         },
                         {
                             "label": "天候光环",
                             "trigger": "attack",
                             "active": true,
-                            "script": "// 只有本次成功消耗天气状态才创建区域，避免取消弹窗后复用旧标记\n//（pending 为同一次 attack 内两段脚本经 args 传递的临时标记）。\nif (!args.fuyuWeatherPending) return;\nconst thWeather = actor.getFlag(\"xjzl-system\", \"wuxue_fuyu_weather\");\nif (!thWeather) return;\nconst thMap = {\"落雨\": \"弥天剑雨(天候)\", \"听雨\": \"欺天剑雨(天候)\", \"画雨\": \"破天剑雨(天候)\"};\nconst thPayload = thMap[thWeather];\nif (!thPayload) return;\nconst thLvl = Math.max(1, move.computedLevel || 1);\nawait game.xjzl.aura.create(actor, {\n    // 天候按原文全场景唯一（新天候替换旧天候），标签不按施展者隔离\n    label: \"wuxue-tianhou\",\n    uniqueness: \"scene\",\n    displayName: \"天候·\" + thWeather,\n    follow: true,\n    radius: 20,\n    faction: \"all\",\n    includeSelf: true,\n    payloadItemUuid: item.uuid,\n    payloadEffectName: thPayload,\n    durationRounds: 1 + (thLvl - 1),\n    lifecycle: \"combat\",\n    combatId: game.combat?.id ?? null,\n    cleanupOnExit: true\n});"
+                            "script": "// 只有本次成功消耗天气状态才创建区域，避免取消弹窗后复用旧标记\n//（pending 为同一次 attack 内两段脚本经 args 传递的临时标记）。\nif (!args.fuyuWeatherPending) return;\nconst thWeather = counters.get(\"wuxue_fuyu_weather\");\nif (!thWeather) return;\nconst thMap = {\"落雨\": \"弥天剑雨(天候)\", \"听雨\": \"欺天剑雨(天候)\", \"画雨\": \"破天剑雨(天候)\"};\nconst thPayload = thMap[thWeather];\nif (!thPayload) return;\nconst thLvl = Math.max(1, move.computedLevel || 1);\nawait game.xjzl.aura.create(actor, {\n    // 天候按原文全场景唯一（新天候替换旧天候），标签不按施展者隔离\n    label: \"wuxue-tianhou\",\n    uniqueness: \"scene\",\n    displayName: \"天候·\" + thWeather,\n    follow: true,\n    radius: 20,\n    faction: \"all\",\n    includeSelf: true,\n    payloadItemUuid: item.uuid,\n    payloadEffectName: thPayload,\n    durationRounds: 1 + (thLvl - 1),\n    lifecycle: \"combat\",\n    combatId: game.combat?.id ?? null,\n    cleanupOnExit: true\n});"
                         }
                     ]
                 },
@@ -8432,7 +8426,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>斩出一道剑光，倏然炸开，化为无边剑雨，倾泄而下，而手中之剑，隐没于剑光之中，无迹可循，对目标造成伤害，击破架招时，根据天候产生以下效果：</p><p><strong>弥天剑雨：</strong>使目标流失 200 点气血。</p><p><strong>欺天剑雨：</strong>使目标陷入“眩晕”一回合。</p><p><strong>破天剑雨：</strong>使目标陷入“封招”“错骨”一回合。</p><p><strong>升级：</strong>招式伤害+10，消耗+4。</p>",
-                    "automationNote": "天候效果自动（读取Flag）。",
+                    "automationNote": "天候效果自动（读取计数器）。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -8455,7 +8449,7 @@
                         {
                             "label": "天候击破效果",
                             "trigger": "hit",
-                            "script": "if (args.isBroken) {\n    const weather = actor.getFlag(\"xjzl-system\", \"wuxue_fuyu_weather\");\n    if (weather === \"落雨\") {\n        await args.target.applyDamage({ amount: 200, type: \"liushi\", attacker: actor, isHit: true, ignoreDefense: true });\n        ui.notifications.info(\"弥天剑雨：流失 200 气血\");\n    } else if (weather === \"听雨\") {\n        const eff = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('xuanyun'));\n        eff.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    } else if (weather === \"画雨\") {\n        const fz = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('fengzhao'));\n        const cg = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('cuogu'));\n        fz.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        cg.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, fz);\n        await game.xjzl.api.effects.addEffect(args.target, cg);\n    }\n}",
+                            "script": "if (args.isBroken) {\n    const weather = counters.get(\"wuxue_fuyu_weather\");\n    if (weather === \"落雨\") {\n        await args.target.applyDamage({ amount: 200, type: \"liushi\", attacker: actor, isHit: true, ignoreDefense: true });\n        ui.notifications.info(\"弥天剑雨：流失 200 气血\");\n    } else if (weather === \"听雨\") {\n        const eff = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('xuanyun'));\n        eff.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    } else if (weather === \"画雨\") {\n        const fz = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('fengzhao'));\n        const cg = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('cuogu'));\n        fz.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        cg.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, fz);\n        await game.xjzl.api.effects.addEffect(args.target, cg);\n    }\n}",
                             "active": true
                         }
                     ]
@@ -8494,7 +8488,7 @@
                         {
                             "label": "天候效果",
                             "trigger": "hit",
-                            "script": "const weather = actor.getFlag(\"xjzl-system\", \"wuxue_fuyu_weather\");\nif (weather === \"落雨\") {\n    // 系统暂不支持修改暴击倍率，仅提示\n    ui.notifications.info(\"弥天剑雨：若暴击，请手动结算额外 50% 伤害。\");\n} else if (args.isHit && !args.target.system.martial.stanceActive) {\n    if (weather === \"听雨\") {\n        ui.notifications.info(\"欺天剑雨：可立即闪身 5 米。\");\n    } else if (weather === \"画雨\") {\n        const eff = thisItem.effects.getName(\"淹溺\").toObject();\n        delete eff._id;\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n}",
+                            "script": "const weather = counters.get(\"wuxue_fuyu_weather\");\nif (weather === \"落雨\") {\n    // 系统暂不支持修改暴击倍率，仅提示\n    ui.notifications.info(\"弥天剑雨：若暴击，请手动结算额外 50% 伤害。\");\n} else if (args.isHit && !args.target.system.martial.stanceActive) {\n    if (weather === \"听雨\") {\n        ui.notifications.info(\"欺天剑雨：可立即闪身 5 米。\");\n    } else if (weather === \"画雨\") {\n        const eff = thisItem.effects.getName(\"淹溺\").toObject();\n        delete eff._id;\n        eff.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, eff);\n    }\n}",
                             "active": true
                         }
                     ]
@@ -8540,7 +8534,7 @@
                         {
                             "label": "天候爆发",
                             "trigger": "hit",
-                            "script": "const weather = actor.getFlag(\"xjzl-system\", \"wuxue_fuyu_weather\");\nif (weather === \"听雨\") {\n    // 欺天: 流失怒气\n    const lossRes = await args.target.applyHealing({ healer: actor, amount: -3, type: \"rage\", item: thisItem instanceof Item ? thisItem : (args.item || null), move: typeof move !== \"undefined\" ? move : (args.move || null) });\nconst lost = Math.abs(lossRes?.actualHeal ?? 0);\nif (lost > 0) ui.notifications.info(`${args.target.name} 流失 ${lost} 点怒气`);\n} else if (weather === \"落雨\") {\n    ui.notifications.info(\"弥天剑雨：请手动拉扯并击倒敌人。\");\n} else if (weather === \"画雨\") {\n    ui.notifications.info(\"破天剑雨：可追加施展 [彩云照影]。\");\n}",
+                            "script": "const weather = counters.get(\"wuxue_fuyu_weather\");\nif (weather === \"听雨\") {\n    // 欺天: 流失怒气\n    const lossRes = await args.target.applyHealing({ healer: actor, amount: -3, type: \"rage\", item: thisItem instanceof Item ? thisItem : (args.item || null), move: typeof move !== \"undefined\" ? move : (args.move || null) });\nconst lost = Math.abs(lossRes?.actualHeal ?? 0);\nif (lost > 0) ui.notifications.info(`${args.target.name} 流失 ${lost} 点怒气`);\n} else if (weather === \"落雨\") {\n    ui.notifications.info(\"弥天剑雨：请手动拉扯并击倒敌人。\");\n} else if (weather === \"画雨\") {\n    ui.notifications.info(\"破天剑雨：可追加施展 [彩云照影]。\");\n}",
                             "active": true
                         }
                     ]

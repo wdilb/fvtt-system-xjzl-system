@@ -140,7 +140,7 @@
             "quality": 0,
             "type": "medicine",
             "description": "<p>本资源为模组《隐龙群侠传》专用，由阿抽撰写。</p><hr><p><strong>效果：</strong>服用后修为+10<br>（此后每次服用时可获取的修为-1，最低为1）</p>",
-            "usageScript": "// 获取已服用次数\nconst count = actor.getFlag('xjzl-system', 'consumed_jinyinhua_count') || 0;\nconst xpGain = Math.max(1, 10 - count);\n\n// 增加修为\nawait actor.manualModifyXP('general', xpGain, { title: '服用金银花', reason: `第${count+1}次服用` });\n\n// 更新计数\nawait actor.setFlag('xjzl-system', 'consumed_jinyinhua_count', count + 1);\nui.notifications.info(`${actor.name} 服用金银花，获得 ${xpGain} 修为。`);",
+            "usageScript": "// 获取已服用次数\nconst count = counters.get('consumed_jinyinhua_count') ?? 0;\nconst xpGain = Math.max(1, 10 - count);\n\n// 增加修为\nawait actor.manualModifyXP('general', xpGain, { title: '服用金银花', reason: `第${count+1}次服用` });\n\n// 更新计数\nawait counters.add('consumed_jinyinhua_count', 1, { name: '金银花服用次数', min: 0, reset: 'manual' });\nui.notifications.info(`${actor.name} 服用金银花，获得 ${xpGain} 修为。`);",
             "automationNote": "完全自动化 (自动递减)",
             "isOfficial": false
         },
@@ -473,7 +473,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>本资源为模组《星火淬刃》专用，由为人低调撰写。神火大仙从残方推演出的丹药，服用后可以使目标功力大涨延年益寿。只是炼制办法太过骇人听闻，由玄微子改良后修为提升和延寿效果更佳，只是所用材料也更加残忍。</p><hr><p><strong>效果：</strong>服用后修为+3000，储存在丹田内。获得恶行值（大）<br>·若服用数量大于10枚，则寿命+2年。</p>",
-            "usageScript": "// 增加修为\nawait actor.manualModifyXP('general', 3000, { title: '炼魂生息丹', reason: '丹药效果' });\n\n// 记录服用数量\nconst count = (actor.getFlag('xjzl-system', 'consumed_lianhun_count') || 0) + 1;\nawait actor.setFlag('xjzl-system', 'consumed_lianhun_count', count);\n\nlet msg = `已获得3000修为，请DM发放恶行值。当前服用次数: ${count}。`;\nif (count > 10) msg += \" 寿命+2年。\";\nui.notifications.info(msg);",
+            "usageScript": "// 增加修为\nawait actor.manualModifyXP('general', 3000, { title: '炼魂生息丹', reason: '丹药效果' });\n\n// 记录服用数量\nconst count = await counters.add('consumed_lianhun_count', 1, { name: '炼魂生息丹服用次数', min: 0, reset: 'manual' });\n\nlet msg = `已获得3000修为，请DM发放恶行值。当前服用次数: ${count}。`;\nif (count > 10) msg += \" 寿命+2年。\";\nui.notifications.info(msg);",
             "automationNote": "部分自动化：修为增加自动。恶行值和寿命增加需手动。",
             "isOfficial": false
         },
@@ -586,7 +586,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>利用雪豹的尸体和大量药材熬煮而成，服用可强身健体。</p><hr><p><strong>效果：</strong>气血上限永久+5。（仅生效一次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_xuebaotang')) return ui.notifications.warn(\"你已经喝过此汤了，再喝也无用。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '雪豹补身汤',\n    enabled: true,\n    changes: [{key: 'resources.hp.bonus', value: 5}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_xuebaotang', true);\nui.notifications.info(\"气血上限永久+5！\");",
+            "usageScript": "if (counters.get('consumed_xuebaotang')) return ui.notifications.warn(\"你已经喝过此汤了，再喝也无用。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '雪豹补身汤',\n    enabled: true,\n    changes: [{key: 'resources.hp.bonus', value: 5}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_xuebaotang', true, { name: '已服用雪豹补身汤', reset: 'manual' });\nui.notifications.info(\"气血上限永久+5！\");",
             "automationNote": "完全自动化 (一次性检查 + 修正组)"
         },
         "effects": []
@@ -751,7 +751,7 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>“世上只有一种病，那就是穷病。”此药一服，药到病除！</p><hr><p><strong>效果：</strong>你的[交易]等级+1。<br>（每个侠士一生最多服用一次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_jinyingao')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '金银膏',\n    enabled: true,\n    changes: [{key: 'arts.jiaoyi.mod', value: 1}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_jinyingao', true);\nui.notifications.info(\"交易等级永久+1！\");",
+            "usageScript": "if (counters.get('consumed_jinyingao')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '金银膏',\n    enabled: true,\n    changes: [{key: 'arts.jiaoyi.mod', value: 1}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_jinyingao', true, { name: '已服用金银膏', reset: 'manual' });\nui.notifications.info(\"交易等级永久+1！\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -932,7 +932,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>珍贵药材与空青乳石上收集的晨露混合炼制而成，服用者洗经伐髓，顿感身轻如燕，五感清明。</p><hr><p><strong>效果：</strong>你的基础身法、气感永久+5。<br>（每位侠士一生只能服用最多一次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_jinfengyulu')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '金风玉露丸',\n    enabled: true,\n    changes: [\n        {key: 'stats.shenfa.mod', value: 5},\n        {key: 'stats.qigan.mod', value: 5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_jinfengyulu', true);\nui.notifications.info(\"身法气感永久+5！\");",
+            "usageScript": "if (counters.get('consumed_jinfengyulu')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '金风玉露丸',\n    enabled: true,\n    changes: [\n        {key: 'stats.shenfa.mod', value: 5},\n        {key: 'stats.qigan.mod', value: 5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_jinfengyulu', true, { name: '已服用金风玉露丸', reset: 'manual' });\nui.notifications.info(\"身法气感永久+5！\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -1661,7 +1661,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>记载于《丹溪心法》，以珍贵药材炼制，用于壮大内劲，增强力道。</p><hr><p><strong>效果：</strong>你的基础力量、内息永久+5。<br>（每位侠士一生只能服用至多1次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_longhudan')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '龙虎丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.liliang.mod', value: 5},\n        {key: 'stats.neixi.mod', value: 5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_longhudan', true);\nui.notifications.info(\"力量内息永久+5！\");",
+            "usageScript": "if (counters.get('consumed_longhudan')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '龙虎丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.liliang.mod', value: 5},\n        {key: 'stats.neixi.mod', value: 5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_longhudan', true, { name: '已服用龙虎丹', reset: 'manual' });\nui.notifications.info(\"力量内息永久+5！\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -1772,7 +1772,7 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>正气宗秘方，用于开蒙启智。</p><hr><p><strong>效果：</strong>服用后，你的悟性永久提高1点。<br>（每位侠士一生只能服用至多1次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_kaihuidan')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '玲珑开慧丹',\n    enabled: true,\n    changes: [{key: 'stats.wuxing.mod', value: 1}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_kaihuidan', true);\nui.notifications.info(\"悟性永久+1！\");",
+            "usageScript": "if (counters.get('consumed_kaihuidan')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '玲珑开慧丹',\n    enabled: true,\n    changes: [{key: 'stats.wuxing.mod', value: 1}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_kaihuidan', true, { name: '已服用玲珑开慧丹', reset: 'manual' });\nui.notifications.info(\"悟性永久+1！\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -1952,7 +1952,7 @@
                                 "label": "青龙护命",
                                 "trigger": "dying",
                                 "active": true,
-                                "script": "if (!thisEffect.getFlag('xjzl-system', 'triggered')) {\n    await thisEffect.setFlag('xjzl-system', 'triggered', true);\n    args.preventDying = true; // 拦截濒死流程\n    await actor.applyHealing({amount: 100, type: 'huti'});\n    await actor.applyHealing({amount: 100, type: 'hp'});\n    await actor.applyHealing({amount: 100, type: 'mp'});\n    const msg = `<div class=\"xjzl-chat-card\"><div style=\"border-left: 3px solid #27ae60; background: rgba(39, 174, 96, 0.1); padding: 5px 8px;\"><div style=\"font-weight:bold; color:#27ae60;\"><i class=\"fas fa-dragon\"></i> 青龙护命触发！</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\">药力发作，残疾检定视为100，免于死难！<br>恢复 <b>100</b> 气血、<b>100</b> 内力、<b>100</b> 护体真气。</div></div></div>`;\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: msg });\n    await thisEffect.delete();\n}"
+                                "script": "if (!counters.get('triggered', { scope: 'effect' })) {\n    await counters.set('triggered', true, { name: '青龙汤护命已触发', scope: 'effect', reset: 'manual' });\n    args.preventDying = true; // 拦截濒死流程\n    await actor.applyHealing({amount: 100, type: 'huti'});\n    await actor.applyHealing({amount: 100, type: 'hp'});\n    await actor.applyHealing({amount: 100, type: 'mp'});\n    const msg = `<div class=\"xjzl-chat-card\"><div style=\"border-left: 3px solid #27ae60; background: rgba(39, 174, 96, 0.1); padding: 5px 8px;\"><div style=\"font-weight:bold; color:#27ae60;\"><i class=\"fas fa-dragon\"></i> 青龙护命触发！</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\">药力发作，残疾检定视为100，免于死难！<br>恢复 <b>100</b> 气血、<b>100</b> 内力、<b>100</b> 护体真气。</div></div></div>`;\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: msg });\n    await thisEffect.delete();\n}"
                             }
                         ]
                     }
@@ -2254,8 +2254,8 @@
             "quality": 1,
             "type": "medicine",
             "description": "<p>记载于《武备志》，以木香、硼砂、焰硝、甘草、沉香、雄黄、辰砂各等份制作，可安定军卒心神，抚平战后惊惧。</p><hr><p><strong>效果：</strong>杀戮值归零（一天一次）。</p>",
-            "usageScript": "// 检查今日是否服用\nif (actor.getFlag('xjzl-system', 'consumed_dingxin_today')) return ui.notifications.warn(\"今日已服用过定心丸。\");\n\nif (actor.system.resources.shalu) {\n    await actor.update({'system.resources.shalu.value': 0});\n    ui.notifications.info(\"心神已定，杀戮归零。\");\n    // 标记今日已服 (需手动清除或配合每日重置脚本)\n    await actor.setFlag('xjzl-system', 'consumed_dingxin_today', true);\n}",
-            "automationNote": "完全自动化 (重置标记需隔日手动清除)"
+            "usageScript": "// 检查今日是否服用\nif (counters.get('consumed_dingxin_today')) return ui.notifications.warn(\"今日已服用过定心丸。\");\n\nif (actor.system.resources.shalu) {\n    await actor.update({'system.resources.shalu.value': 0});\n    ui.notifications.info(\"心神已定，杀戮归零。\");\n    // 标记今日已服 (需手动重置)\n    await counters.set('consumed_dingxin_today', true, { name: '今日已服用定心丸', reset: 'manual' });\n}",
+            "automationNote": "完全自动化 (隔日请在角色计数器中手动重置)"
         },
         "effects": []
     },
@@ -2549,7 +2549,7 @@
             "quality": 1,
             "type": "medicine",
             "description": "<p>修炼硬气功所用药物，用于治疗筋骨内部隐疾。</p><hr><p><strong>效果：</strong>你每经历一次断肢或骨折（因残疾检定而得）并接好恢复后，可以使用此膏涂抹伤患，使骨肉更加坚实，力量和体魄永久+1。（至多+10）</p>",
-            "usageScript": "// 获取已使用次数\nconst count = actor.getFlag('xjzl-system', 'consumed_cuiti_count') || 0;\nif (count >= 10) return ui.notifications.warn(\"淬体已达极限，无法再提升。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: `淬体膏 (${count+1})`,\n    enabled: true,\n    changes: [\n        {key: 'stats.liliang.mod', value: 1},\n        {key: 'stats.tipo.mod', value: 1}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_cuiti_count', count + 1);\nui.notifications.info(`淬体成功！力量体魄+1 (当前: ${count+1}/10)。请确保你满足使用条件。`);",
+            "usageScript": "// 获取已使用次数\nconst count = counters.get('consumed_cuiti_count') ?? 0;\nif (count >= 10) return ui.notifications.warn(\"淬体已达极限，无法再提升。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: `淬体膏 (${count+1})`,\n    enabled: true,\n    changes: [\n        {key: 'stats.liliang.mod', value: 1},\n        {key: 'stats.tipo.mod', value: 1}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nconst nextCount = await counters.add('consumed_cuiti_count', 1, { name: '淬体膏使用次数', min: 0, max: 10, reset: 'manual' });\nui.notifications.info(`淬体成功！力量体魄+1 (当前: ${nextCount}/10)。请确保你满足使用条件。`);",
             "automationNote": "完全自动化 (自动计数，使用条件需手动确认)"
         },
         "effects": []
@@ -3204,7 +3204,7 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>以玉面首乌、龙蜒麝香、千年灵芝、参王所制，服用后洗髓伐脉，如再造重生。</p><hr><p><strong>效果：</strong>休整时服用，永久获得20点自由属性。（每位侠士一生只能服用至多1次）<br>副作用：你的气血、内力上限-10。</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_yigu')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '易骨伐髓丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.freePoints.mod', value: 20},\n        {key: 'resources.hp.bonus', value: -10},\n        {key: 'resources.mp.bonus', value: -10}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_yigu', true);\nui.notifications.info(\"自由属性+20，上限-10。\");",
+            "usageScript": "if (counters.get('consumed_yigu')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '易骨伐髓丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.freePoints.mod', value: 20},\n        {key: 'resources.hp.bonus', value: -10},\n        {key: 'resources.mp.bonus', value: -10}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_yigu', true, { name: '已服用易骨伐髓丹', reset: 'manual' });\nui.notifications.info(\"自由属性+20，上限-10。\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -3385,7 +3385,7 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>以灯心草、穿心莲炼制的壮大精神的神丹。</p><hr><p><strong>效果：</strong>服用后，你的神采+25。<br>副作用：你的力量、身法、内息、气感-5。<br>（每个侠士一生最多服用1次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_bailian')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '百炼强魂丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.shencai.mod', value: 25},\n        {key: 'stats.liliang.mod', value: -5},\n        {key: 'stats.shenfa.mod', value: -5},\n        {key: 'stats.neixi.mod', value: -5},\n        {key: 'stats.qigan.mod', value: -5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_bailian', true);\nui.notifications.info(\"属性已修正。\");",
+            "usageScript": "if (counters.get('consumed_bailian')) return ui.notifications.warn(\"只能服用一次。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '百炼强魂丹',\n    enabled: true,\n    changes: [\n        {key: 'stats.shencai.mod', value: 25},\n        {key: 'stats.liliang.mod', value: -5},\n        {key: 'stats.shenfa.mod', value: -5},\n        {key: 'stats.neixi.mod', value: -5},\n        {key: 'stats.qigan.mod', value: -5}\n    ]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_bailian', true, { name: '已服用百炼强魂丹', reset: 'manual' });\nui.notifications.info(\"属性已修正。\");",
             "automationNote": "完全自动化 (修正组)"
         },
         "effects": []
@@ -3440,7 +3440,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>邪道秘药，刺激经络，使人内息暴增。</p><hr><p><strong>效果：</strong>服用后，如果基础内息小于40点，永久+10。（每位侠士一生只能服用至多1次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_xiya')) return ui.notifications.warn(\"只能服用一次。\");\nif (actor.system.stats.neixi.value >= 40) return ui.notifications.warn(\"你的根基已深，此药无效。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '栖鸦秘药',\n    enabled: true,\n    changes: [{key: 'stats.neixi.mod', value: 10}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_xiya', true);\nui.notifications.info(\"内息永久+10！\");",
+            "usageScript": "if (counters.get('consumed_xiya')) return ui.notifications.warn(\"只能服用一次。\");\nif (actor.system.stats.neixi.value >= 40) return ui.notifications.warn(\"你的根基已深，此药无效。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '栖鸦秘药',\n    enabled: true,\n    changes: [{key: 'stats.neixi.mod', value: 10}]\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_xiya', true, { name: '已服用栖鸦秘药', reset: 'manual' });\nui.notifications.info(\"内息永久+10！\");",
             "automationNote": "完全自动化"
         },
         "effects": []
@@ -3455,7 +3455,7 @@
             "quality": 2,
             "type": "medicine",
             "description": "<p>主治赤白游风、滞于血分发赤色，治虚弱增气力。</p><hr><p><strong>效果：</strong>服用后，如果基础力量或体魄小于40点，它们永久+5。（每位侠士一生只能服用至多1次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_siwu')) return ui.notifications.warn(\"只能服用一次。\");\nconst baseLi = actor.system.stats.liliang.value;\nconst baseTi = actor.system.stats.tipo.value;\nif (baseLi >= 40 && baseTi >= 40) return ui.notifications.warn(\"根基已深，无效。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nconst changes = [];\nif (baseLi < 40) changes.push({key: 'stats.liliang.mod', value: 5});\nif (baseTi < 40) changes.push({key: 'stats.tipo.mod', value: 5});\n\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '四物药散',\n    enabled: true,\n    changes: changes\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait actor.setFlag('xjzl-system', 'consumed_siwu', true);\nui.notifications.info(\"属性已提升！\");",
+            "usageScript": "if (counters.get('consumed_siwu')) return ui.notifications.warn(\"只能服用一次。\");\nconst baseLi = actor.system.stats.liliang.value;\nconst baseTi = actor.system.stats.tipo.value;\nif (baseLi >= 40 && baseTi >= 40) return ui.notifications.warn(\"根基已深，无效。\");\n\nconst modifiers = foundry.utils.deepClone(actor.system.customModifiers || []);\nconst changes = [];\nif (baseLi < 40) changes.push({key: 'stats.liliang.mod', value: 5});\nif (baseTi < 40) changes.push({key: 'stats.tipo.mod', value: 5});\n\nmodifiers.push({\n    id: foundry.utils.randomID(),\n    name: '四物药散',\n    enabled: true,\n    changes: changes\n});\nawait actor.update({'system.customModifiers': modifiers});\nawait counters.set('consumed_siwu', true, { name: '已服用四物药散', reset: 'manual' });\nui.notifications.info(\"属性已提升！\");",
             "automationNote": "完全自动化"
         },
         "effects": []
@@ -4679,8 +4679,8 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>以千年灵芝，人参精、天南星等四十二种成分炮制，可通脉伐筋，气贯百骸。</p><hr><p><strong>效果：</strong>回复50%最大内力。（一日只生效一次）。</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_tongsheng_today')) return ui.notifications.warn(\"今日已服用。\");\nconst amt = Math.floor(actor.system.resources.mp.max * 0.5);\nawait actor.applyHealing({amount: amt, type: 'mp'});\nawait actor.setFlag('xjzl-system', 'consumed_tongsheng_today', true);",
-            "automationNote": "完全自动化 (重置标记需隔日手动)"
+            "usageScript": "if (counters.get('consumed_tongsheng_today')) return ui.notifications.warn(\"今日已服用。\");\nconst amt = Math.floor(actor.system.resources.mp.max * 0.5);\nawait actor.applyHealing({amount: amt, type: 'mp'});\nawait counters.set('consumed_tongsheng_today', true, { name: '今日已服用通圣散', reset: 'manual' });",
+            "automationNote": "完全自动化 (隔日请在角色计数器中手动重置)"
         },
         "effects": []
     },
@@ -4709,7 +4709,7 @@
             "quality": 3,
             "type": "medicine",
             "description": "<p>以皇孔雀、极乐鸟、红腹锦鸡精血，加以大量名贵生血药材，辅以武道高手精血炮制，极为珍贵。</p><hr><p><strong>效果：</strong>回复50%最大气血。（一日只生效一次）</p>",
-            "usageScript": "if (actor.getFlag('xjzl-system', 'consumed_huangfeng_today')) return ui.notifications.warn(\"今日已服用。\");\nconst amt = Math.floor(actor.system.resources.hp.max * 0.5);\nawait actor.applyHealing({amount: amt, type: 'hp'});\nawait actor.setFlag('xjzl-system', 'consumed_huangfeng_today', true);",
+            "usageScript": "if (counters.get('consumed_huangfeng_today')) return ui.notifications.warn(\"今日已服用。\");\nconst amt = Math.floor(actor.system.resources.hp.max * 0.5);\nawait actor.applyHealing({amount: amt, type: 'hp'});\nawait counters.set('consumed_huangfeng_today', true, { name: '今日已服用皇凤血', reset: 'manual' });",
             "automationNote": "完全自动化"
         },
         "effects": []

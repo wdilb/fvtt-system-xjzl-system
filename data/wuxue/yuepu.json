@@ -868,13 +868,13 @@
                                 "label": "石泉预判",
                                 "trigger": "preAttack",
                                 "active": true,
-                                "script": "// 石泉计数（preAttack 只预判）：每次出招预判计数并随卡标记，中止出招或余额不足时不提交；\n// 普攻不触发 preAttack，不计入。出招成立后由 attack 提交。\nlet rec = actor.getFlag(\"xjzl-system\", \"wuxue_shiquan\") || {};\nconst cid = game.combat?.id || \"none\";\nif (rec.cid !== cid) rec = { cid, count: 0 };\nconst pending = (rec.count || 0) + 1;\nargs.scriptFlags.shiquanPending = pending;\nif (pending % 3 === 0) {\n    args.costConfig.mp = 0;\n    args.scriptFlags.shiquanCritReduce = parseInt(actor.getFlag(\"xjzl-system\", \"shiquanCritReduce\")) || 1;\n}"
+                                "script": "// 石泉计数（preAttack 只预判）：每次出招预判计数并随卡标记，中止出招或余额不足时不提交；\n// 普攻不触发 preAttack，不计入。出招成立后由 attack 提交。\nlet rec = counters.get(\"wuxue_shiquan\") || {};\nconst cid = game.combat?.id || \"none\";\nif (rec.cid !== cid) rec = { cid, count: 0 };\nconst pending = (rec.count || 0) + 1;\nargs.scriptFlags.shiquanPending = pending;\nif (pending % 3 === 0) {\n    args.costConfig.mp = 0;\n    args.scriptFlags.shiquanCritReduce = parseInt(actor.getFlag(\"xjzl-system\", \"shiquanCritReduce\")) || 1;\n}"
                             },
                             {
                                 "label": "石泉提交计数",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "// 出招成立后提交石泉计数；已中止的出招不计数。\nconst pending = args.flags?.shiquanPending;\nif (!pending || args.flags.abort) return;\nconst cid = game.combat?.id || \"none\";\nawait actor.setFlag(\"xjzl-system\", \"wuxue_shiquan\", { cid, count: pending });"
+                                "script": "// 出招成立后提交石泉计数；已中止的出招不计数。\nconst pending = args.flags?.shiquanPending;\nif (!pending || args.flags.abort) return;\nconst cid = game.combat?.id || \"none\";\nawait counters.set(\"wuxue_shiquan\", { cid, count: pending }, { name: \"石泉出招计数\", type: \"object\", fieldLabels: { cid: \"战斗标识\", count: \"出招次数\" }, reset: \"manual\" });"
                             },
                             {
                                 "label": "石泉暴击修正",
@@ -910,13 +910,13 @@
                                 "label": "石泉预判",
                                 "trigger": "preAttack",
                                 "active": true,
-                                "script": "// 石泉计数（preAttack 只预判）：每次出招预判计数并随卡标记，中止出招或余额不足时不提交；\n// 普攻不触发 preAttack，不计入。出招成立后由 attack 提交。\nlet rec = actor.getFlag(\"xjzl-system\", \"wuxue_shiquan\") || {};\nconst cid = game.combat?.id || \"none\";\nif (rec.cid !== cid) rec = { cid, count: 0 };\nconst pending = (rec.count || 0) + 1;\nargs.scriptFlags.shiquanPending = pending;\nif (pending % 3 === 0) {\n    args.costConfig.mp = 0;\n    args.scriptFlags.shiquanCritReduce = parseInt(actor.getFlag(\"xjzl-system\", \"shiquanCritReduce\")) || 1;\n}"
+                                "script": "// 石泉计数（preAttack 只预判）：每次出招预判计数并随卡标记，中止出招或余额不足时不提交；\n// 普攻不触发 preAttack，不计入。出招成立后由 attack 提交。\nlet rec = counters.get(\"wuxue_shiquan\") || {};\nconst cid = game.combat?.id || \"none\";\nif (rec.cid !== cid) rec = { cid, count: 0 };\nconst pending = (rec.count || 0) + 1;\nargs.scriptFlags.shiquanPending = pending;\nif (pending % 3 === 0) {\n    args.costConfig.mp = 0;\n    args.scriptFlags.shiquanCritReduce = parseInt(actor.getFlag(\"xjzl-system\", \"shiquanCritReduce\")) || 1;\n}"
                             },
                             {
                                 "label": "石泉提交计数",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "// 出招成立后提交石泉计数；已中止的出招不计数。\nconst pending = args.flags?.shiquanPending;\nif (!pending || args.flags.abort) return;\nconst cid = game.combat?.id || \"none\";\nawait actor.setFlag(\"xjzl-system\", \"wuxue_shiquan\", { cid, count: pending });"
+                                "script": "// 出招成立后提交石泉计数；已中止的出招不计数。\nconst pending = args.flags?.shiquanPending;\nif (!pending || args.flags.abort) return;\nconst cid = game.combat?.id || \"none\";\nawait counters.set(\"wuxue_shiquan\", { cid, count: pending }, { name: \"石泉出招计数\", type: \"object\", fieldLabels: { cid: \"战斗标识\", count: \"出招次数\" }, reset: \"manual\" });"
                             },
                             {
                                 "label": "石泉暴击修正",
@@ -6703,7 +6703,7 @@
                         {
                             "label": "获得广寒气",
                             "trigger": "hit_once",
-                            "script": "// 仅执行一次\nconst current = actor.getFlag(\"xjzl-system\", \"wuxue_guanghanqi\") || 0;\nif (current < 100) {\n    await actor.setFlag(\"xjzl-system\", \"wuxue_guanghanqi\", current + 1);\n    ui.notifications.info(`${actor.name} 获得 1 点广寒气 (当前: ${current + 1})`);\n    if (current + 1 >= 100) {\n        ui.notifications.info(\"广寒气已达 100，请手动增加属性！\");\n    }\n}",
+                            "script": "// 仅执行一次\nconst current = counters.get(\"wuxue_guanghanqi\") ?? 0;\nif (current < 100) {\n    const next = await counters.add(\"wuxue_guanghanqi\", 1, { name: \"广寒气\", min: 0, max: 100, reset: \"manual\" });\n    ui.notifications.info(`${actor.name} 获得 1 点广寒气 (当前: ${next})`);\n    if (next >= 100) {\n        ui.notifications.info(\"广寒气已达 100，请手动增加属性！\");\n    }\n}",
                             "active": true
                         }
                     ]
@@ -6746,7 +6746,7 @@
                             "label": "获得广寒气",
                             "trigger": "hit_once",
                             "active": true,
-                            "script": "// 仅执行一次\nconst current = actor.getFlag(\"xjzl-system\", \"wuxue_guanghanqi\") || 0;\nif (current < 100) {\n    await actor.setFlag(\"xjzl-system\", \"wuxue_guanghanqi\", current + 1);\n    ui.notifications.info(actor.name + ' 获得 1 点广寒气 (当前: ' + (current + 1) + ')');\n    if (current + 1 >= 100) {\n        ui.notifications.info(\"广寒气已达 100，请手动增加属性！\");\n    }\n}"
+                            "script": "// 仅执行一次\nconst current = counters.get(\"wuxue_guanghanqi\") ?? 0;\nif (current < 100) {\n    const next = await counters.add(\"wuxue_guanghanqi\", 1, { name: \"广寒气\", min: 0, max: 100, reset: \"manual\" });\n    ui.notifications.info(actor.name + ' 获得 1 点广寒气 (当前: ' + next + ')');\n    if (next >= 100) {\n        ui.notifications.info(\"广寒气已达 100，请手动增加属性！\");\n    }\n}"
                         }
                     ]
                 }
