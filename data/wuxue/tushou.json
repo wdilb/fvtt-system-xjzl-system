@@ -365,13 +365,13 @@
                         {
                             "label": "八卦加成预览",
                             "trigger": "calc",
-                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"baguazhang_bagua\");\nif (hasBagua) {\n    args.output.feint += 1;\n    args.output.feintBonusDesc.push(\"八卦: 虚招值 +1\");\n}",
+                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"bagua\");\nif (hasBagua) {\n    args.output.feint += 1;\n    args.output.feintBonusDesc.push(\"八卦: 虚招值 +1\");\n}",
                             "active": true
                         },
                         {
                             "label": "八卦加成判定",
                             "trigger": "attack",
-                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"baguazhang_bagua\");\nif (hasBagua) {\n    args.flags.bonusFeint += 1;\n}",
+                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"bagua\");\nif (hasBagua) {\n    args.flags.bonusFeint += 1;\n}",
                             "active": true
                         },
                         {
@@ -420,7 +420,7 @@
                         {
                             "label": "击飞提示",
                             "trigger": "hit_once",
-                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"baguazhang_bagua\");\nif (hasBagua && args.hitCount > 0) {\n    ui.notifications.info(\"八卦劲力：击飞所有命中敌人 2 米。\");\n}",
+                            "script": "const hasBagua = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"bagua\");\nif (hasBagua && args.hitCount > 0) {\n    ui.notifications.info(\"八卦劲力：击飞所有命中敌人 2 米。\");\n}",
                             "active": true
                         }
                     ]
@@ -434,7 +434,7 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "baguazhang_bagua",
+                        "slug": "bagua",
                         "stackable": false,
                         "tiedToStance": true
                     }
@@ -1226,7 +1226,7 @@
                         {
                             "label": "格挡获蓄劲",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"蓄劲\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = { id: \"xujin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff);",
                             "active": true
                         }
                     ]
@@ -1306,36 +1306,7 @@
                 }
             ]
         },
-        "effects": [
-            {
-                "name": "蓄劲",
-                "description": "降低暴击骰点数。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "taizuchangquan_xujin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/svg/target.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "-1",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_neigong",
-                            "value": "-1",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            }
-        ]
+        "effects": []
     },
     {
         "name": "四诊要诀",
@@ -1935,7 +1906,7 @@
                         {
                             "label": "格挡挂毒",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args) || !args.attacker) return;\n\n// 获取毒药AE\nconst poison = thisItem.effects.getName(\"毒\").toObject();\ndelete poison._id;\npoison.origin = thisItem.uuid;\n\n// 记录施毒者，供回合末DOT结算统计溯源\npoison.flags[\"xjzl-system\"].sourceActorUuid = actor.uuid;\n\nawait game.xjzl.api.effects.addEffect(args.attacker, poison);\nactor.showFloatyText(\"中毒!\", {fill: \"#00ff00\"});",
+                            "script": "if (!Macros.checkStance(actor, args) || !args.attacker) return;\n\n// 获取毒药AE\nconst poison = thisItem.effects.getName(\"毒\").toObject();\ndelete poison._id;\npoison.origin = thisItem.uuid;\n\n// 记录施毒者，供回合末DOT结算统计溯源\npoison.flags[\"xjzl-system\"].sourceActorUuid = actor.uuid;\n\nif (!await game.xjzl.api.effects.addEffect(args.attacker, poison)) return;\nactor.showFloatyText(\"中毒!\", {fill: \"#00ff00\"});",
                             "active": true
                         }
                     ]
@@ -2594,7 +2565,7 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "pain",
+                        "slug": "tengtong_nannai",
                         "stackable": false,
                         "scripts": [
                             {
@@ -2948,7 +2919,7 @@
                         {
                             "label": "失准",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    const eff = thisItem.effects.getName(\"失准\").toObject();\n    delete eff._id; eff.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, eff);\n}",
+                            "script": "if (args.isHit) {\n    const eff = { id: \"shizhun\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\n    await game.xjzl.api.effects.addEffect(args.target, eff);\n}",
                             "active": true
                         }
                     ]
@@ -3075,34 +3046,6 @@
                         {
                             "key": "system.combat.dodge",
                             "value": "0",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "失准",
-                "description": "命中-5。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "shizhun",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/svg/blind.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.hit_waigong",
-                            "value": "-5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.hit_neigong",
-                            "value": "-5",
                             "type": "add"
                         }
                     ]
@@ -3581,7 +3524,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>洞察弱点，一掌击出，对目标造成 0.3 力量点外功伤害。击破架招时，使自身获得一层“神机”状态，至多三层，持续到战斗脱离。</p><p><strong>神机：</strong>每层使招式释放距离+1，伤害+5。</p><p><strong>升级：</strong>招式伤害+5，内力消耗+1。</p>",
-                    "automationNote": "击破自动获得神机。神机加成手动计算。",
+                    "automationNote": "击破自动获得神机，每层招式伤害+5。每层释放距离+1需手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -3674,7 +3617,7 @@
             },
             {
                 "name": "神机",
-                "description": "距离+1，伤害+5。",
+                "description": "每层招式伤害+5。七十二路地煞拳与圆满神机军略提供的释放距离加成需手动处理。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
@@ -3685,7 +3628,13 @@
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖4.png",
                 "system": {
-                    "changes": []
+                    "changes": [
+                        {
+                            "key": "system.combat.damages.skill.mod",
+                            "value": "5",
+                            "type": "add"
+                        }
+                    ]
                 },
                 "showIcon": 2
             },
@@ -4748,7 +4697,7 @@
                         {
                             "label": "格挡获蓄劲",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"蓄劲\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = { id: \"xujin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff);",
                             "active": true
                         }
                     ]
@@ -4786,7 +4735,7 @@
                         {
                             "label": "效果处理",
                             "trigger": "hit",
-                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    // 1. 目标禁足\n    const rootEff = game.xjzl.api.effects.getStatus('root');\n    if (rootEff) {\n        const data = foundry.utils.deepClone(rootEff);\n        data.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, data);\n        ui.notifications.info(`${args.target.name} 被禁足`);\n    }\n    // 2. 自身蓄劲\n    const buff = thisItem.effects.getName(\"蓄劲\").toObject();\n    delete buff._id;\n    buff.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(actor, buff);\n}",
+                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    // 1. 目标禁足\n    const applied = await game.xjzl.api.effects.addEffect(args.target, {\n        id: \"root\", origin: thisItem.uuid, duration: { value: 2, units: \"rounds\", expiry: \"turnStart\" }\n    });\n    if (applied) ui.notifications.info(`${args.target.name} 被禁足`);\n    // 2. 自身蓄劲\n    const buff = { id: \"xujin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\n    await game.xjzl.api.effects.addEffect(actor, buff);\n}",
                             "active": true
                         }
                     ]
@@ -4906,31 +4855,7 @@
                 }
             ]
         },
-        "effects": [
-            {
-                "name": "蓄劲",
-                "description": "降低暴击骰。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "xujin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/svg/target.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "-1",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            }
-        ]
+        "effects": []
     },
     {
         "name": "咏春拳",
@@ -5077,7 +5002,7 @@
                         {
                             "label": "击破获绵劲",
                             "trigger": "hit",
-                            "script": "if (args.isBroken) {\n    const lvl = Math.max(1, move.computedLevel || 1);\n    const amount = 1 + (lvl - 1);\n    const eff = thisItem.effects.getName(\"绵劲\").toObject();\n    eff.origin = thisItem.uuid;\n    // 循环添加多次以叠加层数\n    for(let i=0; i<amount; i++) {\n        await game.xjzl.api.effects.addEffect(actor, eff);\n    }\n    ui.notifications.info(`击破架招，获得 ${amount} 层绵劲`);\n}",
+                            "script": "if (args.isBroken) {\n    const count = Math.max(1, move.computedLevel || 1);\n    await game.xjzl.api.effects.addEffect(actor, { id: \"mianjin\", origin: thisItem.uuid }, count);\n}",
                             "active": true
                         }
                     ]
@@ -5124,28 +5049,6 @@
             ]
         },
         "effects": [
-            {
-                "name": "绵劲",
-                "description": "提升柔属性招式伤害。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "mianjin",
-                        "stackable": true
-                    }
-                },
-                "img": "icons/svg/ice-aura.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.rou.mod",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
             {
                 "name": "咏春",
                 "description": "普攻增强，可连击。",
@@ -6848,7 +6751,7 @@
                         {
                             "label": "获得绵劲",
                             "trigger": "attack",
-                            "script": "const eff = thisItem.effects.getName(\"绵劲\").toObject();\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "script": "const eff = { id: \"mianjin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff);",
                             "active": true
                         }
                     ]
@@ -6954,29 +6857,6 @@
                         {
                             "key": "system.resources.hp.bonus",
                             "value": "-10",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "绵劲",
-                "description": "柔属性招式伤害增加。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "mianjin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/magic/water/wave-water-blue.webp",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.rou.mod",
-                            "value": "5",
                             "type": "add"
                         }
                     ]
@@ -8787,7 +8667,7 @@
                         {
                             "label": "获得闪避",
                             "trigger": "hit",
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst dodge = 4 + (lvl - 1) * 3;\n\nconst data = {\n    name: \"白骨皑皑\",\n    img: \"icons/magic/air/wind-stream-purple.webp\",\n    description: \"额外获得闪避。\",\n    system: { changes: [{key: \"system.combat.dodge\", type: \"add\", value: String(dodge)}] },\n    flags: {\"xjzl-system\": {slug: \"baigu\", stackable: false}}\n};\n// 持续到回合结束(1轮)\ndata.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\nawait game.xjzl.api.effects.addEffect(actor, data);",
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst dodge = 4 + (lvl - 1) * 3;\n\nconst data = {\n    name: \"白骨皑皑\",\n    img: \"icons/magic/air/wind-stream-purple.webp\",\n    description: \"额外获得闪避。\",\n    system: { changes: [{key: \"system.combat.dodge\", type: \"add\", value: String(dodge)}] },\n    flags: {\"xjzl-system\": {slug: \"baigu_aiai\", stackable: false}}\n};\n// 持续到回合结束(1轮)\ndata.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\nawait game.xjzl.api.effects.addEffect(actor, data);",
                             "active": true
                         }
                     ]
@@ -8844,7 +8724,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>单掌破空，直击胸膛，对目标造成伤害，并使目标陷入“震伤”，持续两回合。</p><p><strong>震伤：</strong>每次被攻击都会流失 10 点气血，若在此期间出招三次后，还会被添加“内伤”两回合。</p><p><strong>内伤：</strong>陷入“禁实”“禁虚”“禁足”。</p><p>若击中无架招目标，则额外使目标陷入“血流不止”状态，持续两回合。</p><p>·<strong>血流不止：</strong>在此期间内力归零，你的死亡检定必定为 1</p><p><strong>升级：</strong>招式伤害+20，怒气消耗-1，内力消耗+4。</p>",
-                    "automationNote": "震伤施加自动。震伤后续效果手动。无架招施加血流不止(清空内力)自动。死检必定1手动。",
+                    "automationNote": "震伤施加自动。震伤后续效果手动。无架招施加血流不止两回合。期间内力归零时死亡检定为 1，需手动处理。",
                     "calculation": {
                         "base": 0,
                         "growth": 20,
@@ -8875,7 +8755,7 @@
                         {
                             "label": "施加状态",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    // 震伤\n    const zhenshang = thisItem.effects.getName(\"震伤\").toObject();\n    zhenshang.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n    await game.xjzl.api.effects.addEffect(args.target, zhenshang);\n    \n    // 血流不止\n    if (!args.target.system.martial.stanceActive) {\n        // 1. 清空内力\n        await args.target.changeResources({\"system.resources.mp.value\": 0}, { cause: \"script\", source: \"move\", sourceActor: actor, target: args.target, item: thisItem instanceof Item ? thisItem : (args.item || null), move: typeof move !== \"undefined\" ? move : (args.move || null) });\n        \n        // 2. 施加持续清空效果 (防止回复)\n        const xueliu = thisItem.effects.getName(\"血流不止\").toObject();\n        xueliu.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, xueliu);\n        ui.notifications.info(`${args.target.name} 血流不止：内力归零！`);\n    }\n}",
+                            "script": "if (args.isHit) {\n    // 震伤\n    const zhenshang = thisItem.effects.getName(\"震伤\").toObject();\n    zhenshang.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n    await game.xjzl.api.effects.addEffect(args.target, zhenshang);\n    \n    if (!args.target.system.martial.stanceActive) {\n        await game.xjzl.api.effects.addEffect(args.target, {\n            id: \"endless_bleed\", origin: thisItem.uuid,\n            duration: { value: 2, units: \"rounds\", expiry: \"turnStart\" }\n        });\n    }\n}",
                             "active": true
                         }
                     ]
@@ -8904,28 +8784,6 @@
                 "img": "icons/svg/ruins.svg",
                 "system": {
                     "changes": []
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "血流不止",
-                "description": "内力清空，死检必败。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "xueliu",
-                        "stackable": false
-                    }
-                },
-                "img": "icons/svg/blood.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "flags.xjzl-system.noRecoverNeili",
-                            "value": "true",
-                            "type": "override"
-                        }
-                    ]
                 },
                 "showIcon": 2
             }
@@ -12287,7 +12145,7 @@
                                 "label": "阳增 (受击消耗)",
                                 "trigger": "preDefense",
                                 "active": true,
-                                "script": "if (!args.move || !args.attacker) return; // 仅真实招式攻击触发：九鼎毒伤与持续伤害不带 move，避免重复询问与递归\nconst useAnswer = await ask({\n    title: \"九鼎 - 阳增\",\n    content: `<p>是否消耗 1 层九鼎触发 [阳增]？</p><ul><li>敌我受到30毒伤</li><li>看破值+3</li></ul>`,\n    buttons: [\n        { action: \"confirm\", label: \"消耗\" },\n        { action: \"decline\", label: \"保留\", default: true }\n    ]\n});\n\nif (useAnswer.status === \"answered\" && useAnswer.action === \"confirm\") {\n    // 等待后按具体文档复核九鼎层数并核实消耗：层数确实减少才结算收益，\n    // 不能仅凭同 slug 的另一个效果认定原来源仍在。\n    const jiuding = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jiuding\");\n    if (jiuding) {\n        const stacksBefore = jiuding.getFlag(\"xjzl-system\", \"stacks\") || 1;\n        await game.xjzl.api.effects.removeEffect(actor, \"jiuding\", 1);\n        const afterJiuding = actor.effects.get(jiuding.id);\n        const stacksAfter = afterJiuding ? (afterJiuding.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\n        if (stacksAfter < stacksBefore) {\n            // 毒伤双方\n            await actor.applyDamage({ attacker: actor,  amount: 30, type: \"poison\", isHit: true, ignoreDefense: true });\n            if (args.attacker) {\n                await args.attacker.applyDamage({ amount: 30, type: \"poison\", attacker: actor, isHit: true, ignoreDefense: true });\n            }\n\n            // 临时增加看破\n            const buffData = {\n                name: \"九鼎·阳增\",\n                img: \"icons/svg/eye.svg\",\n                system: { changes: [{key: \"system.combat.kanpo\", type: \"add\", value: \"3\"}] },\n                duration: { value: 1, units: \"rounds\", expiry: \"turnStart\"}\n            };\n            await game.xjzl.api.effects.addEffect(actor, buffData);\n            ui.notifications.info(\"九鼎·阳增：双方毒伤，看破+3\");\n        }\n    }\n}"
+                                "script": "if (!args.move || !args.attacker) return; // 仅真实招式攻击触发：九鼎毒伤与持续伤害不带 move，避免重复询问与递归\nconst useAnswer = await ask({\n    title: \"九鼎 - 阳增\",\n    content: `<p>是否消耗 1 层九鼎触发 [阳增]？</p><ul><li>敌我受到30毒伤</li><li>看破值+3</li></ul>`,\n    buttons: [\n        { action: \"confirm\", label: \"消耗\" },\n        { action: \"decline\", label: \"保留\", default: true }\n    ]\n});\n\nif (useAnswer.status === \"answered\" && useAnswer.action === \"confirm\") {\n    // 等待后按具体文档复核九鼎层数并核实消耗：层数确实减少才结算收益，\n    // 不能仅凭同 slug 的另一个效果认定原来源仍在。\n    const jiuding = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jiuding\");\n    if (jiuding) {\n        const stacksBefore = jiuding.getFlag(\"xjzl-system\", \"stacks\") || 1;\n        await game.xjzl.api.effects.removeEffect(actor, \"jiuding\", 1);\n        const afterJiuding = actor.effects.get(jiuding.id);\n        const stacksAfter = afterJiuding ? (afterJiuding.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\n        if (stacksAfter < stacksBefore) {\n            // 毒伤双方\n            await actor.applyDamage({ attacker: actor,  amount: 30, type: \"poison\", isHit: true, ignoreDefense: true });\n            if (args.attacker) {\n                await args.attacker.applyDamage({ amount: 30, type: \"poison\", attacker: actor, isHit: true, ignoreDefense: true });\n            }\n\n            // 临时增加看破\n            const buffData = {\n                name: \"九鼎·阳增\",\n                flags: { \"xjzl-system\": { slug: \"jiuding_yangzeng\" } },\n                img: \"icons/svg/eye.svg\",\n                system: { changes: [{key: \"system.combat.kanpo\", type: \"add\", value: \"3\"}] },\n                duration: { value: 1, units: \"rounds\", expiry: \"turnStart\"}\n            };\n            await game.xjzl.api.effects.addEffect(actor, buffData);\n            ui.notifications.info(\"九鼎·阳增：双方毒伤，看破+3\");\n        }\n    }\n}"
                             }
                         ]
                     }

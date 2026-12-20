@@ -961,7 +961,7 @@
                         {
                             "label": "劲气提示",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    const jinqi = attacker.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gaibang_jinqi\");\n    if (jinqi) {\n        ui.notifications.info(\"可手动消耗 [劲气] 将击退改为击飞。\");\n    }\n}",
+                            "script": "if (args.isHit) {\n    const jinqi = attacker.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jinqi_stack\");\n    if (jinqi) {\n        ui.notifications.info(\"可手动消耗 [劲气] 将击退改为击飞。\");\n    }\n}",
                             "active": true
                         }
                     ]
@@ -1132,7 +1132,7 @@
                         {
                             "label": "劲气眩晕",
                             "trigger": "hit",
-                            "script": "const jinqi = attacker.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gaibang_jinqi\");\nif (args.isHit && jinqi && (jinqi.getFlag('xjzl-system', 'stacks') || 1) >= 3) {\n    const xuanyun = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('xuanyun'));\n    if (xuanyun) {\n        xuanyun.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, xuanyun);\n        ui.notifications.info(`${args.target.name} 被亢龙有悔震晕！`);\n    }\n}",
+                            "script": "const jinqi = attacker.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"jinqi_stack\");\nif (args.isHit && jinqi && (jinqi.getFlag('xjzl-system', 'stacks') || 1) >= 3) {\n    const xuanyun = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('xuanyun'));\n    if (xuanyun) {\n        xuanyun.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n        await game.xjzl.api.effects.addEffect(args.target, xuanyun);\n        ui.notifications.info(`${args.target.name} 被亢龙有悔震晕！`);\n    }\n}",
                             "active": true
                         }
                     ]
@@ -1153,35 +1153,12 @@
                                 "label": "总纲效果",
                                 "trigger": "attack",
                                 "active": true,
-                                "script": "// 仅对降龙神掌的非气招生效\nif (item && item.name === \"降龙神掌\" && move.type !== \"qi\") {\n    // 1. 获取总纲等级 (用于成长)\n    const gpMove = item.system.moves.find(m => m.name === \"降龙总纲\");\n    const lvl = Math.max(1, gpMove?.computedLevel || 1);\n\n    // 2. 先检查额外内力余额，不足则本次不获得任何总纲收益\n    const extraCost = 4 * lvl;\n    if (actor.system.resources.mp.value < extraCost) {\n        ui.notifications.warn(\"内力不足以支撑降龙总纲特效，本次不获得暴击修正与劲气！\");\n        return;\n    }\n\n    // 3. 暴击阈值修正 (每级-1，越低越容易爆)\n    // args.flags.critThresholdMod 正数表示阈值降低(更容易暴击)\n    args.flags.critThresholdMod += (1 * lvl);\n\n    // 4. 额外内力消耗 (每级+4)\n    await actor.changeResources({ \"system.resources.mp.value\": { delta: -extraCost } }, { cause: \"moveCost\", source: \"move\", sourceActor: actor, item: thisItem instanceof Item ? thisItem : (args.item || null), move: typeof move !== \"undefined\" ? move : (args.move || null) });\n    actor.showFloatyText(`总纲: -${extraCost} 内力`, {fill: \"#0000FF\"});\n\n    // 5. 获得劲气\n    const jinqiTpl = item.effects.getName(\"劲气\");\n    if (jinqiTpl) {\n        const effData = jinqiTpl.toObject();\n        effData.origin = item.uuid;\n        await game.xjzl.api.effects.addEffect(actor, effData);\n    }\n}"
+                                "script": "// 仅对降龙神掌的非气招生效\nif (item && item.name === \"降龙神掌\" && move.type !== \"qi\") {\n    // 1. 获取总纲等级 (用于成长)\n    const gpMove = item.system.moves.find(m => m.name === \"降龙总纲\");\n    const lvl = Math.max(1, gpMove?.computedLevel || 1);\n\n    // 2. 先检查额外内力余额，不足则本次不获得任何总纲收益\n    const extraCost = 4 * lvl;\n    if (actor.system.resources.mp.value < extraCost) {\n        ui.notifications.warn(\"内力不足以支撑降龙总纲特效，本次不获得暴击修正与劲气！\");\n        return;\n    }\n\n    // 3. 暴击阈值修正 (每级-1，越低越容易爆)\n    // args.flags.critThresholdMod 正数表示阈值降低(更容易暴击)\n    args.flags.critThresholdMod += (1 * lvl);\n\n    // 4. 额外内力消耗 (每级+4)\n    await actor.changeResources({ \"system.resources.mp.value\": { delta: -extraCost } }, { cause: \"moveCost\", source: \"move\", sourceActor: actor, item: thisItem instanceof Item ? thisItem : (args.item || null), move: typeof move !== \"undefined\" ? move : (args.move || null) });\n    actor.showFloatyText(`总纲: -${extraCost} 内力`, {fill: \"#0000FF\"});\n\n    // 5. 获得劲气\n    await game.xjzl.api.effects.addEffect(actor, { id: \"jinqi_stack\", origin: item.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } });\n}"
                             }
                         ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/丐帮.png",
-                "showIcon": 2
-            },
-            {
-                "name": "劲气",
-                "description": "每层提高招式伤害 10 点。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "gaibang_jinqi",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/丐帮.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.skill.mod",
-                            "value": "10",
-                            "type": "add"
-                        }
-                    ]
-                },
                 "showIcon": 2
             },
             {
@@ -1366,7 +1343,7 @@
             "tier": 3,
             "requirements": "《醉雨诀》修炼圆满",
             "description": "<p>一饮尽江河，再饮吞日月，豪放酒客恣意天地，以酒寄情于武道，创出的功法。</p><p>·你的[酒艺]等级+1。</p><p>·你的酒量上限+10。</p><p>每次在战斗中饮酒后，下一次出招命中后，为目标添加两回合“醉雨”。</p><p>醉雨：闪避和内外功防御下降 10 点，受到阳属性伤害时伤害提高 30 点。</p><p>·攻击命中具有“醉雨”状态的角色后，获得一层“酒醉”，持续到战斗脱离。</p><p>酒醉：每层增加 10 点醉意；出招前，每移除一层酒醉，招式暴击骰-1。</p><p><strong>升级：</strong>你的[酒艺]等级+1，酒量上限+10。</p>",
-            "automationNote": "属性加成自动（随武学等级成长，需领悟被动招式）。战斗饮酒及Buff手动。",
+            "automationNote": "属性加成自动（随武学等级成长，需领悟被动招式）。饮酒、施加醉雨和酒醉、增加醉意手动，出招时可选择消耗酒醉降低暴击骰。",
             "moves": [
                 {
                     "name": "豪饮吞天",
@@ -1454,7 +1431,15 @@
                 "flags": {
                     "xjzl-system": {
                         "slug": "jiuzui",
-                        "stackable": true
+                        "stackable": true,
+                        "scripts": [
+                            {
+                                "label": "消耗酒醉降低暴击阈值",
+                                "trigger": "attack",
+                                "active": true,
+                                "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst stacks = thisEffect.getFlag('xjzl-system', 'stacks') || 1;\nif (stacks > 0) {\n    const result = await foundry.applications.api.DialogV2.prompt({\n        window: { title: '消耗酒醉', icon: 'fas fa-wine-bottle' },\n        content: `<div style=\"padding:5px;\"><p>当前拥有 <b>${stacks}</b> 层【酒醉】。</p><p>出招前，每消耗一层暴击骰 -1。</p><hr><div style=\"display:flex; align-items:center; gap:10px;\"><label>消耗层数 (0-${stacks}):</label><input type=\"number\" name=\"consume\" value=\"0\" min=\"0\" max=\"${stacks}\" autofocus style=\"width:60px; text-align:center;\"></div></div>`,\n        ok: {\n            label: '确认',\n            icon: 'fas fa-check',\n            callback: (evt, btn) => {\n                const fd = new FormData(btn.form);\n                return parseInt(fd.get('consume')) || 0;\n            }\n        },\n        rejectClose: false\n    });\n    if (result > 0) {\n        let actual = Math.min(result, stacks);\n        await game.xjzl.api.effects.removeEffect(actor, 'jiuzui', actual);\n        args.flags.critThresholdMod += actual;\n        args.flags.damageResult.breakdown += `\\n+ 酒醉: 暴击阈值 -${actual}`;\n        ui.notifications.info(`消耗 ${actual} 层酒醉，暴击阈值 -${actual}！`);\n    }\n}"
+                            }
+                        ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/丐帮.png",

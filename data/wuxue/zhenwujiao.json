@@ -519,7 +519,7 @@
                             "label": "格挡聚绵",
                             "trigger": "damaged",
                             "active": true,
-                            "script": "if (Macros.checkStance(actor, args)) {\n    const effect = thisItem.effects.getName(\"绵劲\");\n    if (effect) {\n        const effectData = effect.toObject();\n        delete effectData._id;\n        effectData.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, effectData);\n        ui.notifications.info(\"柔和清静：格挡成功，获得绵劲！\");\n    }\n}"
+                            "script": "if (Macros.checkStance(actor, args)) {\n    await game.xjzl.api.effects.addEffect(actor, { id: \"mianjin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } });\n}"
                         }
                     ]
                 },
@@ -595,7 +595,7 @@
                             "label": "绵劲击飞",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.isHit) return;\nconst effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_mianjin\");\nconst stacks = effect ? (effect.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\nif (stacks > 0) {\n    ui.notifications.info(`${args.target.name} 被击飞 ${stacks} 米！`);\n}"
+                            "script": "if (!args.isHit) return;\nconst effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mianjin\");\nconst stacks = effect ? (effect.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\nif (stacks > 0) {\n    ui.notifications.info(`${args.target.name} 被击飞 ${stacks} 米！`);\n}"
                         }
                     ]
                 },
@@ -639,36 +639,13 @@
                             "label": "转化绵劲",
                             "trigger": "attack",
                             "active": true,
-                            "script": "const effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_mianjin\");\nconst stacks = effect ? (effect.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n\nif (stacks > 0) {\n    const blockBonus = stacks * 5;\n    const kanpoBonus = stacks * 1;\n    \n    // 移除绵劲\n    await game.xjzl.api.effects.removeEffect(actor, \"wuxue_mianjin\", stacks);\n    \n    // 添加无坚不摧\n    const buffData = thisItem.effects.getName(\"无坚不摧\").toObject();\n    delete buffData._id;\n    buffData.system.changes = [\n        { key: \"system.combat.block\", type: \"add\", value: blockBonus },\n        { key: \"system.combat.kanpo\", type: \"add\", value: kanpoBonus }\n    ];\n    await game.xjzl.api.effects.addEffect(actor, buffData);\n    ui.notifications.info(`消耗 ${stacks} 层绵劲，获得无坚不摧（格挡+${blockBonus}, 看破+${kanpoBonus}）`);\n}"
+                            "script": "const effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mianjin\");\nconst stacks = effect ? (effect.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n\nif (stacks > 0) {\n    const blockBonus = stacks * 5;\n    const kanpoBonus = stacks * 1;\n    \n    // 移除绵劲\n    await game.xjzl.api.effects.removeEffect(actor, \"mianjin\", stacks);\n    \n    // 添加无坚不摧\n    const buffData = thisItem.effects.getName(\"无坚不摧\").toObject();\n    delete buffData._id;\n    buffData.system.changes = [\n        { key: \"system.combat.block\", type: \"add\", value: blockBonus },\n        { key: \"system.combat.kanpo\", type: \"add\", value: kanpoBonus }\n    ];\n    await game.xjzl.api.effects.addEffect(actor, buffData);\n    ui.notifications.info(`消耗 ${stacks} 层绵劲，获得无坚不摧（格挡+${blockBonus}, 看破+${kanpoBonus}）`);\n}"
                         }
                     ]
                 }
             ]
         },
         "effects": [
-            {
-                "name": "绵劲",
-                "description": "每层使你的柔属性武学招式伤害+5。至多叠加三层，持续到战斗脱离。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "wuxue_mianjin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/svg/ice-aura.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.rou.mod",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
             {
                 "name": "无坚不摧",
                 "description": "每消耗一层“绵劲”，此状态给予 5 点格挡值，1 点看破值。持续三回合。",
@@ -1388,7 +1365,7 @@
                         {
                             "label": "击破-血流不止",
                             "trigger": "hit",
-                            "script": "if (args.isBroken) {\n    const eff = thisItem.effects.getName(\"血流不止\").toObject();\n    delete eff._id;\n    await game.xjzl.api.effects.addEffect(args.target, eff);\n    ui.notifications.info(`${args.target.name} 血流不止！`);\n}",
+                            "script": "if (args.isBroken) {\n    // 明确覆盖已有的限时血流不止，持续至脱战。\n    await game.xjzl.api.effects.addEffect(args.target, { id: \"endless_bleed\", origin: thisItem.uuid, duration: { value: null } });\n}",
                             "active": true
                         }
                     ]
@@ -1481,22 +1458,6 @@
                             "type": "add"
                         }
                     ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "血流不止",
-                "description": "若目标内力归零，死亡检定必定为 1。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "xueliubuzhi",
-                        "stackable": false
-                    }
-                },
-                "img": "icons/svg/blood.svg",
-                "system": {
-                    "changes": []
                 },
                 "showIcon": 2
             }
@@ -3337,37 +3298,13 @@
                             "label": "添加聚气",
                             "trigger": "attack",
                             "active": true,
-                            "script": "const stacks = (move.computedLevel || 1) >= 2 ? 2 : 1;\nconst source = thisItem.effects.getName(\"聚气\");\nif (source) {\n    const effectData = source.toObject();\n    delete effectData._id;\n    for(let i=0; i<stacks; i++) {\n        await game.xjzl.api.effects.addEffect(attacker, effectData);\n    }\n    args.flags.autoApplied = true;\n}"
+                            "script": "const stacks = (move.computedLevel || 1) >= 2 ? 2 : 1;\nargs.flags.autoApplied = !!(await game.xjzl.api.effects.addEffect(attacker, { id: \"juqi\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 99 } } }, stacks));"
                         }
                     ]
                 }
             ]
         },
-        "effects": [
-            {
-                "name": "聚气",
-                "description": "每层回合末回复 5 点内力。",
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "juqi_buff",
-                        "stackable": true,
-                        "maxStacks": 99
-                    }
-                },
-                "img": "icons/svg/light.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "flags.xjzl-system.regenMpTurnEnd",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "transfer": false,
-                "showIcon": 2
-            }
-        ]
+        "effects": []
     },
     {
         "name": "内丹术（天）",

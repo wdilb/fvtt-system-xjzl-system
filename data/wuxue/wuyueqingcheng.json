@@ -38,7 +38,7 @@
                         {
                             "label": "格挡-绵劲",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"绵劲\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = { id: \"mianjin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff);",
                             "active": true
                         }
                     ]
@@ -54,7 +54,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>如贵妃醉酒，仰身一刺，对目标造成 0.3 内息点内功伤害，击破目标架招后，回复自身 5 点内力。</p><p><strong>升级：</strong>招式伤害+5，内力消耗+1。</p>",
-                    "automationNote": "击破回内自动。绵劲加伤自动。",
+                    "automationNote": "击破回内自动。柔属性伤害由系统绵劲结算。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -77,12 +77,6 @@
                             "label": "击破回内",
                             "trigger": "hit",
                             "script": "if (args.isBroken) {\n    await actor.applyHealing({\n        healer: actor,\n        amount: 5,\n        type: \"mp\",\n        item: args.item,\n        move: args.move,\n        source: \"move\"\n    });\n}",
-                            "active": true
-                        },
-                        {
-                            "label": "绵劲加成",
-                            "trigger": "calc",
-                            "script": "const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mianjin\");\nif (buff) {\n    const stacks = buff.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    const bonus = stacks * 5;\n    args.output.damage += bonus;\n    args.output.bonusDesc.push(`绵劲加伤 +${bonus}`);\n}",
                             "active": true
                         }
                     ]
@@ -143,7 +137,7 @@
                     "targetInfo": "直线",
                     "actionCost": "蓄力动作",
                     "description": "<p>凌空而起，飞身一剑（半空中），对一条直线上的第一个敌人造成 0.6 内息点内功伤害。</p><p>·你可以消耗任意层数“绵劲”，每层“绵劲”可额外穿透一个敌人。</p><p><strong>升级：</strong>招式伤害+10，怒气消耗-1，内力消耗+4。</p>",
-                    "automationNote": "绵劲基础加成自动。穿透效果需玩家手动扣除绵劲层数并手动攻击后续目标。",
+                    "automationNote": "绵劲伤害加成由系统自动结算。穿透效果需玩家手动扣除绵劲层数并手动攻击后续目标。",
                     "calculation": {
                         "base": 0,
                         "growth": 10,
@@ -166,36 +160,11 @@
                             5
                         ]
                     },
-                    "scripts": [
-                        {
-                            "label": "绵劲加成",
-                            "trigger": "calc",
-                            "script": "const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mianjin\");\nif (buff) {\n    const stacks = buff.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    const bonus = stacks * 5;\n    args.output.damage += bonus;\n    args.output.bonusDesc.push(`绵劲加伤 +${bonus}`);\n}",
-                            "active": true
-                        }
-                    ]
+                    "scripts": []
                 }
             ]
         },
-        "effects": [
-            {
-                "name": "绵劲",
-                "description": "每层使你的柔属性武学招式伤害+5。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "mianjin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/magic/water/water-hand-blue.webp",
-                "system": {
-                    "changes": []
-                },
-                "showIcon": 2
-            }
-        ]
+        "effects": []
     },
     {
         "name": "嵩山剑法",

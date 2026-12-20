@@ -599,7 +599,7 @@
                         {
                             "label": "噬神录-满层吸血",
                             "trigger": "hit",
-                            "script": "if (!['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nif ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst shiyuan = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"shiyuan\");\nif (shiyuan && shiyuan.getFlag(\"xjzl-system\", \"stacks\") >= 5) {\n    const heal = Math.floor(args.baseDamage * 0.2);\n    if (heal > 0) {\n        await actor.applyHealing({ healer: actor,  amount: heal, type: \"hp\", showScrolling: true });\n        await ChatMessage.create({ content: '<div class=xjzl-chat-card>噬神录：吸取气血</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    }\n}",
+                            "script": "if (!['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nif ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst shiyuan = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"shiyuan_legacy\");\nif (shiyuan && shiyuan.getFlag(\"xjzl-system\", \"stacks\") >= 5) {\n    const heal = Math.floor(args.baseDamage * 0.2);\n    if (heal > 0) {\n        await actor.applyHealing({ healer: actor,  amount: heal, type: \"hp\", showScrolling: true });\n        await ChatMessage.create({ content: '<div class=xjzl-chat-card>噬神录：吸取气血</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    }\n}",
                             "active": true
                         }
                     ]
@@ -634,7 +634,7 @@
                 "description": "濒死时每层回复10%最大气血并移除。",
                 "flags": {
                     "xjzl-system": {
-                        "slug": "shiyuan",
+                        "slug": "shiyuan_legacy",
                         "stackable": true,
                         "maxStacks": 5,
                         "scripts": [
@@ -1799,7 +1799,7 @@
                         {
                             "label": "东皇-命中叠加",
                             "trigger": "hit",
-                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\n// 午时 (11:00 - 13:00)\nif (hour >= 11 && hour < 13) {\n    const source = thisItem.effects.getName(\"劲气\");\n    if (source) {\n        const data = source.toObject();\n        delete data._id;\n        data.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, data);\n    }\n} else {\n    const source = thisItem.effects.getName(\"劲力\");\n    // 修改最大层数为2\n    const effectData = source.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    foundry.utils.setProperty(effectData, \"flags.xjzl-system.maxStacks\", 2);\n    await game.xjzl.api.effects.addEffect(actor, effectData);\n}",
+                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\n// 午时改为劲气，其他时段按运功阶段限制劲力层数。\nconst noon = hour >= 11 && hour < 13;\nawait game.xjzl.api.effects.addEffect(actor, {\n    id: noon ? \"jinqi_stack\" : \"jinli\",\n    origin: thisItem.uuid,\n    flags: { \"xjzl-system\": { maxStacks: noon ? 5 : 2 } }\n});",
                             "active": true
                         }
                     ]
@@ -1825,7 +1825,7 @@
                         {
                             "label": "东皇-命中叠加",
                             "trigger": "hit",
-                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\nif (hour >= 11 && hour < 13) {\n    const source = thisItem.effects.getName(\"劲气\");\n    if (source) {\n        const data = source.toObject();\n        delete data._id;\n        data.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, data);\n    }\n} else {\n    const source = thisItem.effects.getName(\"劲力\");\n    const effectData = source.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    foundry.utils.setProperty(effectData, \"flags.xjzl-system.maxStacks\", 3);\n    await game.xjzl.api.effects.addEffect(actor, effectData);\n}",
+                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\n// 午时改为劲气，其他时段按运功阶段限制劲力层数。\nconst noon = hour >= 11 && hour < 13;\nawait game.xjzl.api.effects.addEffect(actor, {\n    id: noon ? \"jinqi_stack\" : \"jinli\",\n    origin: thisItem.uuid,\n    flags: { \"xjzl-system\": { maxStacks: noon ? 5 : 3 } }\n});",
                             "active": true
                         }
                     ]
@@ -1851,7 +1851,7 @@
                         {
                             "label": "东皇-命中叠加",
                             "trigger": "hit",
-                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\nif (hour >= 11 && hour < 13) {\n    const source = thisItem.effects.getName(\"劲气\");\n    if (source) {\n        const data = source.toObject();\n        delete data._id;\n        data.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, data);\n    }\n} else {\n    const source = thisItem.effects.getName(\"劲力\");\n    const effectData = source.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    foundry.utils.setProperty(effectData, \"flags.xjzl-system.maxStacks\", 5);\n    await game.xjzl.api.effects.addEffect(actor, effectData);\n}",
+                            "script": "if (args.actionType && !['attack', 'basic-attack'].includes(args.actionType) || !args.isHit) return;\nconst hour = game.time.worldTime / 3600 % 24;\n// 午时改为劲气，其他时段按运功阶段限制劲力层数。\nconst noon = hour >= 11 && hour < 13;\nawait game.xjzl.api.effects.addEffect(actor, {\n    id: noon ? \"jinqi_stack\" : \"jinli\",\n    origin: thisItem.uuid,\n    flags: { \"xjzl-system\": { maxStacks: 5 } }\n});",
                             "active": true
                         }
                     ]
@@ -1872,54 +1872,7 @@
             "active": false,
             "isOfficial": false
         },
-        "effects": [
-            {
-                "name": "劲力",
-                "img": "icons/svg/explosion.svg",
-                "description": "东皇神火诀特效：招式伤害提升。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "neigong_jinli",
-                        "stackable": true,
-                        "maxStacks": 5
-                    }
-                },
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.skill.mod",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "劲气",
-                "img": "icons/svg/aura.svg",
-                "description": "东皇神火诀午时特效：招式伤害提升。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "neigong_jinqi",
-                        "stackable": true,
-                        "maxStacks": 5
-                    }
-                },
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.skill.mod",
-                            "value": "10",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            }
-        ]
+        "effects": []
     },
     {
         "name": "【2025年共创】《太阴归藏诀》",
@@ -2455,7 +2408,7 @@
                         {
                             "label": "保留速度(半)",
                             "trigger": "turnStart",
-                            "script": "const savedSpeed = counters.get(\"neigong_savedSpeed\") ?? 0;\nif (savedSpeed > 0) {\n    await ChatMessage.create({ content: '<div class=xjzl-chat-card>' + (`叠翠穿云功生效，保留速度: ${savedSpeed}`) + '</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    const buff = { \n        name: \"速度保留\", \n        duration: { value: 1, units: \"turns\", expiry: \"turnStart\"}, \n        start: { time: game.time.worldTime, combat: combat.id, combatant: combatant.id, initiative: combatant.initiative ?? null, round: args.round, turn: args.turn }, \n        system: { changes: [{ key: \"system.combat.speed\", type: \"add\", value: savedSpeed }] } \n    };\n    await game.xjzl.api.effects.addEffect(actor, buff);\n    await counters.remove(\"neigong_savedSpeed\");\n}",
+                            "script": "const savedSpeed = counters.get(\"neigong_savedSpeed\") ?? 0;\nif (savedSpeed > 0) {\n    await ChatMessage.create({ content: '<div class=xjzl-chat-card>' + (`叠翠穿云功生效，保留速度: ${savedSpeed}`) + '</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    const buff = { \n        name: \"速度保留\",\n        flags: { \"xjzl-system\": { slug: \"diecui_speed\" } },\n        duration: { value: 1, units: \"turns\", expiry: \"turnStart\"}, \n        start: { time: game.time.worldTime, combat: combat.id, combatant: combatant.id, initiative: combatant.initiative ?? null, round: args.round, turn: args.turn }, \n        system: { changes: [{ key: \"system.combat.speed\", type: \"add\", value: savedSpeed }] } \n    };\n    await game.xjzl.api.effects.addEffect(actor, buff);\n    await counters.remove(\"neigong_savedSpeed\");\n}",
                             "active": true
                         },
                         {
@@ -2487,7 +2440,7 @@
                         {
                             "label": "应用保留速度",
                             "trigger": "turnStart",
-                            "script": "const savedSpeed = counters.get(\"neigong_savedSpeed\") ?? 0;\nif (savedSpeed > 0) {\n    await ChatMessage.create({ content: '<div class=xjzl-chat-card>' + (`叠翠穿云功生效，保留速度: ${savedSpeed}`) + '</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    const buff = { \n        name: \"速度保留\", \n        duration: { value: 1, units: \"turns\", expiry: \"turnStart\"}, \n        start: { time: game.time.worldTime, combat: combat.id, combatant: combatant.id, initiative: combatant.initiative ?? null, round: args.round, turn: args.turn }, \n        system: { changes: [{ key: \"system.combat.speed\", type: \"add\", value: savedSpeed }] } \n    };\n    await game.xjzl.api.effects.addEffect(actor, buff);\n    await counters.remove(\"neigong_savedSpeed\");\n}",
+                            "script": "const savedSpeed = counters.get(\"neigong_savedSpeed\") ?? 0;\nif (savedSpeed > 0) {\n    await ChatMessage.create({ content: '<div class=xjzl-chat-card>' + (`叠翠穿云功生效，保留速度: ${savedSpeed}`) + '</div>', speaker: ChatMessage.getSpeaker({actor: actor}) });\n    const buff = { \n        name: \"速度保留\",\n        flags: { \"xjzl-system\": { slug: \"diecui_speed\" } },\n        duration: { value: 1, units: \"turns\", expiry: \"turnStart\"}, \n        start: { time: game.time.worldTime, combat: combat.id, combatant: combatant.id, initiative: combatant.initiative ?? null, round: args.round, turn: args.turn }, \n        system: { changes: [{ key: \"system.combat.speed\", type: \"add\", value: savedSpeed }] } \n    };\n    await game.xjzl.api.effects.addEffect(actor, buff);\n    await counters.remove(\"neigong_savedSpeed\");\n}",
                             "active": true
                         }
                     ]

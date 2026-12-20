@@ -760,6 +760,8 @@ await game.xjzl.api.effects.removeEffect(args.target, "prone", 1);
 
 `addEffect(actor, effectDataOrId, count = 1)` 接受系统状态 ID 或 AE 数据，负责权限委托、本地化、slug 匹配、叠层和刷新，返回 `Promise<ActiveEffect|undefined>`。`removeEffect(actor, effectIdOrSlug, amount = 1)` 按文档 ID 或 slug 移除/减层；成功删除时返回删除结果，减层时通常返回 `undefined`。对可叠层效果，`removeEffect` 的 `amount` 默认只减一层；需要整体移除时传入不小于当前层数的数值。
 
+给系统状态指定来源、时长或叠层上限时，传入带状态 `id` 的对象，只填写需要覆盖的字段。
+
 `addEffect` 返回 `undefined` 不等同于免疫：忍耐完全豁免剧痛、颤手转缴械、心火转走火入魔以及未创建成功也会走此返回路径。汇总结果只能表述为“未直接施加”；具体原因由结算提示说明，特殊转化可能已施加替代状态。
 
 消耗品的 `autoReplace` 按整份同类药效互斥：新 AE 全部被免疫时保留旧药效；只有部分被免疫时仍替换旧药效并施加允许的新效果，避免同时保留两份互斥药效。恢复资源、使用脚本和物品数量扣减仍按使用流程执行。
@@ -854,20 +856,21 @@ const change = status.system.changes[0]; // 命中返回可安全修改的深拷
 
 `getStatus(id)` 为同步查询，命中时返回状态定义的深拷贝，可随意修改而不影响系统配置；它只读定义，不负责创建或更新文档。需要施加时把副本（可按需改写）传给 `addEffect`。
 
-需要随架招解除的效果设置：
+### 随架招结束的效果
 
-```json
-{
-  "flags": {
-    "xjzl-system": {
-      "slug": "wuxue_example_guard",
-      "tiedToStance": true
-    }
-  }
-}
+将 `flags["xjzl-system"].tiedToStance` 设为 `true`，并用 `origin` 指定来源武学。下面的例子施加两层护身，首次施加时上限为三层。
+
+```javascript
+await game.xjzl.api.effects.addEffect(actor, {
+  id: "hushen",
+  origin: thisItem.uuid,
+  flags: { "xjzl-system": { maxStacks: 3, tiedToStance: true } }
+}, 2);
 ```
 
-解除架招使用 `await actor.stopStance()`，以同时清理绑定效果。开启新架招时，系统会在本招 `attack` 脚本执行前清理其他武学遗留的绑定特效（origin 指向当前武学的除外，它们由本次出招脚本创建或由 `addEffect` 按 slug 复用刷新）。
+消耗护身或轻灵时优先扣除架招获得的层数。解除架招时，其他来源的层数保留。
+
+用 `await actor.stopStance()` 解除架招并清理绑定效果。切换到其他武学的架招时也会清理原来的绑定效果。
 
 ### 状态 flags
 

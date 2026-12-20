@@ -36,7 +36,7 @@
                         {
                             "label": "格挡施毒",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"毒\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(args.attacker, eff);",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"毒\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\neff.flags[\"xjzl-system\"].sourceActorUuid = actor.uuid;\nawait game.xjzl.api.effects.addEffect(args.attacker, eff);",
                             "active": true
                         }
                     ]
@@ -73,7 +73,7 @@
                         {
                             "label": "命中施毒与传染提示",
                             "trigger": "hit",
-                            "script": "if (!args.isHit) return;\n// 1. 施加毒\nconst eff = thisItem.effects.getName(\"毒\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(args.target, eff);\n\n// 2. 传染判断\nif (!args.target.system.martial.stanceActive) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mingjiao_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 1) : 1;\n    \n    ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 4px solid #2c3e50;\"><p style=\"color:#2c3e50; font-size:0.9em;\"><i class=\"fas fa-skull-crossbones\"></i> <b>毒液扩散：</b><br>目标未开启架招！<br>请手动选择3米内另一个敌人，为其添加 <b>${stacks}</b> 层 [毒]。</p></div></div>`,\n        speaker: ChatMessage.getSpeaker({actor: actor})\n    });\n}",
+                            "script": "if (!args.isHit) return;\n// 1. 施加毒\nconst eff = thisItem.effects.getName(\"毒\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\neff.flags[\"xjzl-system\"].sourceActorUuid = actor.uuid;\nif (!await game.xjzl.api.effects.addEffect(args.target, eff)) return;\n\n// 2. 传染判断\nif (!args.target.system.martial.stanceActive) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"fuxuezhang_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 1) : 1;\n    \n    ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 4px solid #2c3e50;\"><p style=\"color:#2c3e50; font-size:0.9em;\"><i class=\"fas fa-skull-crossbones\"></i> <b>毒液扩散：</b><br>目标未开启架招！<br>请手动选择3米内另一个敌人，为其添加 <b>${stacks}</b> 层 [毒]。</p></div></div>`,\n        speaker: ChatMessage.getSpeaker({actor: actor})\n    });\n}",
                             "active": true
                         }
                     ]
@@ -110,7 +110,7 @@
                         {
                             "label": "毒攻破甲",
                             "trigger": "hit",
-                            "script": "if (args.isBroken) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mingjiao_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n    \n    if (stacks >= 3) {\n        const pojia = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('pojia'));\n        if (pojia) {\n            pojia.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n            await game.xjzl.api.effects.addEffect(args.target, pojia);\n            ui.notifications.info(`${args.target.name} 毒深入骨，防御尽失！`);\n        }\n    }\n}",
+                            "script": "if (args.isBroken) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"fuxuezhang_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n    \n    if (stacks >= 3) {\n        const pojia = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('pojia'));\n        if (pojia) {\n            pojia.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n            await game.xjzl.api.effects.addEffect(args.target, pojia);\n            ui.notifications.info(`${args.target.name} 毒深入骨，防御尽失！`);\n        }\n    }\n}",
                             "active": true
                         }
                     ]
@@ -153,7 +153,7 @@
                         {
                             "label": "毒素引爆",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"mingjiao_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n    \n    if (stacks > 0) {\n        const extraDmg = stacks * 5;\n        await args.target.applyDamage({\n            amount: extraDmg,\n            type: \"poison\",\n            attacker: actor,\n            item: thisItem,\n            move: args.move,\n            ignoreDefense: true,\n            ignoreBlock: true,\n            ignoreMinDamage: true\n        });\n        \n        const content = `\n            <div class=\"xjzl-chat-card\">\n                <div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 4px solid #2ecc71; background: rgba(46, 204, 113, 0.1);\">\n                    <div style=\"font-weight:bold; color:#27ae60; font-size:1.1em; margin-bottom: 4px;\">\n                        <i class=\"fas fa-biohazard\"></i> 毒素引爆\n                    </div>\n                    <div style=\"font-size:0.9em; color:#555;\">\n                        引爆了目标身上的 <span style=\"font-weight:bold;\">${stacks}</span> 层毒素。<br>\n                        造成额外 <span style=\"font-weight:bold; color:#27ae60;\">${extraDmg}</span> 点毒素伤害。\n                    </div>\n                </div>\n            </div>`;\n        \n        ChatMessage.create({\n            content: content,\n            speaker: ChatMessage.getSpeaker({actor: actor})\n        });\n    }\n}",
+                            "script": "if (args.isHit) {\n    const poison = args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"fuxuezhang_du\");\n    const stacks = poison ? (poison.getFlag(\"xjzl-system\", \"stacks\") || 0) : 0;\n    \n    if (stacks > 0) {\n        const extraDmg = stacks * 5;\n        await args.target.applyDamage({\n            amount: extraDmg,\n            type: \"poison\",\n            attacker: actor,\n            item: thisItem,\n            move: args.move,\n            ignoreDefense: true,\n            ignoreBlock: true,\n            ignoreMinDamage: true\n        });\n        \n        const content = `\n            <div class=\"xjzl-chat-card\">\n                <div class=\"card-content-wrapper\" style=\"padding-left: 8px; border-left: 4px solid #2ecc71; background: rgba(46, 204, 113, 0.1);\">\n                    <div style=\"font-weight:bold; color:#27ae60; font-size:1.1em; margin-bottom: 4px;\">\n                        <i class=\"fas fa-biohazard\"></i> 毒素引爆\n                    </div>\n                    <div style=\"font-size:0.9em; color:#555;\">\n                        引爆了目标身上的 <span style=\"font-weight:bold;\">${stacks}</span> 层毒素。<br>\n                        造成额外 <span style=\"font-weight:bold; color:#27ae60;\">${extraDmg}</span> 点毒素伤害。\n                    </div>\n                </div>\n            </div>`;\n        \n        ChatMessage.create({\n            content: content,\n            speaker: ChatMessage.getSpeaker({actor: actor})\n        });\n    }\n}",
                             "active": true
                         }
                     ]
@@ -167,15 +167,15 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "mingjiao_du",
+                        "slug": "fuxuezhang_du",
                         "stackable": true,
                         "maxStacks": 3,
                         "scripts": [
                             {
-                                "label": "回合末毒发",
+                                "label": "回合末毒伤",
                                 "trigger": "turnEnd",
                                 "active": true,
-                                "script": "const dmg = 5 * thisEffect.stacks;\n// 毒素伤害：无视防御和格挡，但受毒抗影响，允许伤害为0\nawait actor.applyDamage({ source: 'dot',\n    amount: dmg,\n    type: \"poison\",\n    attacker: null,\n    ignoreDefense: true,\n    ignoreBlock: true,\n    ignoreMinDamage: true\n});"
+                                "script": "const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nlet dmg = 5 * stacks;\n\n// 蚀心的+5加深由蚀心AE在防御结算前自行并入，此处不重复判定\n\n// 毒源回溯：施毒时记录的施加者uuid，仅用于统计溯源；解析失败按无来源处理\nlet poisoner = null;\nconst srcUuid = thisEffect.getFlag(\"xjzl-system\", \"sourceActorUuid\");\nif (srcUuid) {\n    poisoner = (await fromUuid(srcUuid)) || null;\n}\n\n// 同样发送卡片提示，防止默默扣血玩家不知道\nChatMessage.create({\n    content: `<div class=\"xjzl-chat-card\">\n        <div style=\"padding:5px; font-size:0.9em; color:green;\">\n            <i class=\"fas fa-skull-crossbones\"></i> 毒发攻心！造成 <b>${dmg}</b> 毒伤\n        </div>\n    </div>`,\n    speaker: ChatMessage.getSpeaker({actor: actor})\n});\n\nawait actor.applyDamage({ attacker: poisoner, source: 'dot', amount: dmg, type: 'poison', isHit: true, ignoreDefense: true });"
                             }
                         ]
                     }
@@ -1103,23 +1103,26 @@
             },
             {
                 "name": "引燃",
-                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。如果你在其他“引燃”的角色身边结束回合，会传染引燃。",
+                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。<br>·如果你在其他“引燃”的角色身边（距离 1 米）结束自己的回合，你也会被添加“引燃”。<br>·你可以花费一个主要动作扑灭身上的火焰。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "wuxue_mingjiao_yinran",
+                        "slug": "yinran",
                         "stackable": false,
                         "scripts": [
                             {
-                                "label": "回合初火焰伤害",
+                                "label": "回合初燃烧",
                                 "trigger": "turnStart",
-                                "script": "await actor.applyDamage({ source: 'dot',\n    amount: 10,\n    type: \"fire\",\n    attacker: null,\n    isHit: true,\n    ignoreBlock: true,\n    ignoreStance: true,\n    ignoreDefense: true\n});\nactor.showFloatyText(\"烈火焚身\", {fill: \"#ff4500\"});",
-                                "active": true
+                                "active": true,
+                                "script": "// 追踪燃烧回合数，每满 5 回合提醒 GM 手动损毁物品（破坏性操作保持人工执行）\nconst ticks = await counters.add('ticks', 1, { name: '引燃已燃烧回合数', scope: 'effect', min: 0, reset: 'manual' });\nif (ticks % 5 === 0) {\n    await ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div style=\"padding:5px;\"><b>引燃</b>：${actor.name} 已燃烧 ${ticks} 回合，请 GM 随机损毁其一件/套/份防具或包裹物品。</div></div>`,\n        speaker: ChatMessage.getSpeaker({ actor: actor })\n    });\n}\n\n// 回合初自燃：固定 10 点火焰伤害。这是状态自身的灼烧，不属于施术者“造成火焰伤害”，不吃凡火/疯火\nawait actor.applyDamage({ amount: 10, type: 'fire', source: 'dot' });\n// 注：1米传染为人工裁定（需逐个检查结束回合时的站位），由玩家/GM手动施加引燃。\n// 传染出的引燃会作为独立 AE 实例自动从 0 开始计回合。"
                             }
                         ]
                     }
                 },
-                "img": "systems/xjzl-system/assets/icons/wuxue/明教.png",
+                "img": "icons/magic/fire/flame-burning-skeleton-orange.webp",
+                "system": {
+                    "changes": []
+                },
                 "showIcon": 2
             }
         ]

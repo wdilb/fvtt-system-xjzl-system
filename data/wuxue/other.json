@@ -675,7 +675,7 @@
                         {
                             "label": "格挡-眼力",
                             "trigger": "damaged",
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = thisItem.effects.getName(\"眼力\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff);",
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst eff = { id: \"yanli\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff);",
                             "active": true
                         }
                     ]
@@ -784,7 +784,7 @@
                         {
                             "label": "获得蓄劲",
                             "trigger": "hit",
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst gain = 1 + (lvl - 1); // 升级额外获得\nconst eff = thisItem.effects.getName(\"蓄劲\").toObject();\ndelete eff._id;\neff.origin = thisItem.uuid;\nawait game.xjzl.api.effects.addEffect(actor, eff, gain);",
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst gain = 1 + (lvl - 1); // 升级额外获得\nconst eff = { id: \"xujin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nawait game.xjzl.api.effects.addEffect(actor, eff, gain);",
                             "active": true
                         }
                     ]
@@ -837,34 +837,6 @@
         },
         "effects": [
             {
-                "name": "眼力",
-                "description": "命中增加。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "yanli",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/svg/eye.svg",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.hit_waigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.hit_neigong",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
                 "name": "青云意",
                 "description": "特殊资源。",
                 "transfer": false,
@@ -877,34 +849,6 @@
                 "img": "icons/magic/air/wind-stream-blue-gray.webp",
                 "system": {
                     "changes": []
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "蓄劲",
-                "description": "暴击阈值降低。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "xujin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "icons/magic/symbols/star-yellow.webp",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "-1",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_neigong",
-                            "value": "-1",
-                            "type": "add"
-                        }
-                    ]
                 },
                 "showIcon": 2
             }
@@ -1751,7 +1695,7 @@
                         {
                             "label": "施加引燃",
                             "trigger": "hit",
-                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    const effectData = thisItem.effects.getName('引燃').toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, effectData);\n    ui.notifications.info(`${args.target.name} 被引燃！`);\n\n    // 施加引燃的瞬间视为“对他人造成火焰伤害”：结算凡火/疯火爆发\n    let burst = 0;\n    let heal = 0;\n    let fanhuoStacks = 0;\n    let fenghuoBonus = null;\n    const fanhuo = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'fanhuo');\n    if (fanhuo) {\n        fanhuoStacks = fanhuo.getFlag('xjzl-system', 'stacks') || 1;\n        burst += 5 * fanhuoStacks;\n    }\n    const fenghuo = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'fenghuo');\n    if (fenghuo) {\n        fenghuoBonus = Number(fenghuo.getFlag('xjzl-system', 'fenghuoBonus')) || 0;\n        burst += 10 + fenghuoBonus;\n        heal = 10 + fenghuoBonus;\n    }\n    if (burst > 0) {\n        const result = await args.target.applyDamage({ amount: burst, type: 'fire', attacker: actor, source: 'extra' });\n        let detail = `<p>引燃落焰，凡火/疯火随之灼烧：</p>`;\n        if (fanhuoStacks > 0) detail += `<p>凡火 ×${fanhuoStacks}：<b>${5 * fanhuoStacks}</b> 点火焰伤害</p>`;\n        if (fenghuoBonus !== null) detail += `<p>疯火：<b>${10 + fenghuoBonus}</b> 点火焰伤害</p>`;\n        detail += `<p style=\"color:#8b0000;\">${args.target.name} 实际受到 <b>${result?.finalDamage ?? burst}</b> 点火焰伤害</p>`;\n        await ChatMessage.create({\n            content: `<div class=\"xjzl-chat-card\"><div class=\"card-header\" style=\"border-bottom:1px solid #ccc; font-weight:bold;\"><i class=\"fas fa-fire\" style=\"color:#e67e22;\"></i> 引燃爆发 - ${args.target.name}</div><div style=\"padding:5px; font-size:0.9em;\">${detail}</div></div>`,\n            speaker: ChatMessage.getSpeaker({ actor: actor })\n        });\n    }\n    if (heal > 0) {\n        await actor.applyHealing({ healer: actor, amount: heal, type: 'hp', showScrolling: true });\n    }\n}",
+                            "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    const effectData = thisItem.effects.getName('引燃').toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    if (!await game.xjzl.api.effects.addEffect(args.target, effectData)) return;\n    ui.notifications.info(`${args.target.name} 被引燃！`);\n\n    // 施加引燃的瞬间视为“对他人造成火焰伤害”：结算凡火/疯火爆发\n    let burst = 0;\n    let heal = 0;\n    let fanhuoStacks = 0;\n    let fenghuoBonus = null;\n    const fanhuo = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'fanhuo');\n    if (fanhuo) {\n        fanhuoStacks = fanhuo.getFlag('xjzl-system', 'stacks') || 1;\n        burst += 5 * fanhuoStacks;\n    }\n    const fenghuo = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'fenghuo');\n    if (fenghuo) {\n        fenghuoBonus = Number(fenghuo.getFlag('xjzl-system', 'fenghuoBonus')) || 0;\n        burst += 10 + fenghuoBonus;\n        heal = 10 + fenghuoBonus;\n    }\n    if (burst > 0) {\n        const result = await args.target.applyDamage({ amount: burst, type: 'fire', attacker: actor, source: 'extra' });\n        let detail = `<p>引燃落焰，凡火/疯火随之灼烧：</p>`;\n        if (fanhuoStacks > 0) detail += `<p>凡火 ×${fanhuoStacks}：<b>${5 * fanhuoStacks}</b> 点火焰伤害</p>`;\n        if (fenghuoBonus !== null) detail += `<p>疯火：<b>${10 + fenghuoBonus}</b> 点火焰伤害</p>`;\n        detail += `<p style=\"color:#8b0000;\">${args.target.name} 实际受到 <b>${result?.finalDamage ?? burst}</b> 点火焰伤害</p>`;\n        await ChatMessage.create({\n            content: `<div class=\"xjzl-chat-card\"><div class=\"card-header\" style=\"border-bottom:1px solid #ccc; font-weight:bold;\"><i class=\"fas fa-fire\" style=\"color:#e67e22;\"></i> 引燃爆发 - ${args.target.name}</div><div style=\"padding:5px; font-size:0.9em;\">${detail}</div></div>`,\n            speaker: ChatMessage.getSpeaker({ actor: actor })\n        });\n    }\n    if (heal > 0) {\n        await actor.applyHealing({ healer: actor, amount: heal, type: 'hp', showScrolling: true });\n    }\n}",
                             "active": true
                         }
                     ]
@@ -1836,7 +1780,7 @@
         "effects": [
             {
                 "name": "引燃",
-                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。如果你在其他“引燃”的角色身边（距离 1 米）结束自己的回合，你也会被添加“引燃”。",
+                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。<br>·如果你在其他“引燃”的角色身边（距离 1 米）结束自己的回合，你也会被添加“引燃”。<br>·你可以花费一个主要动作扑灭身上的火焰。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {

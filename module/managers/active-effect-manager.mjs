@@ -212,7 +212,7 @@ export class ActiveEffectManager {
         return this._addEffect(actor, effectDataOrId, count);
     }
 
-    /** addEffect 的异步实现体；除同步防护入口外与原行为一致。 */
+    /** 在权限与免疫检查后创建、叠层或刷新，护身和轻灵只记录架招实际贡献的层数。 */
     static async _addEffect(actor, effectDataOrId, count = 1) {
         if (!actor || !effectDataOrId) return;
 
@@ -359,6 +359,8 @@ export class ActiveEffectManager {
         // =====================================================
         // 3. 分支 A: 不存在 -> 直接创建
         // =====================================================
+        const incoming = effectData.flags?.["xjzl-system"];
+        const stanceGrant = incoming?.tiedToStance && ["hushen", "qingling"].includes(statusSlug);
         if (!existingEffect) {
             // 多层初始化的预处理
             // 获取该特效定义的最大层数
@@ -366,6 +368,10 @@ export class ActiveEffectManager {
             // 如果有上限且超标，强行钳制
             if (definedMax > 0 && count > definedMax) {
                 count = definedMax;
+            }
+            if (stanceGrant) {
+                incoming.stanceStacks = count;
+                incoming.stanceOrigin = effectData.origin;
             }
             // 如果需要一次性创建多层 (count > 1) 且该特效可堆叠
             const isStackable = foundry.utils.getProperty(effectData, "flags.xjzl-system.stackable");
@@ -528,6 +534,12 @@ export class ActiveEffectManager {
                     newStacks = maxStacks;
                 }
                 if (newStacks !== currentStacks) {
+                    if (stanceGrant) {
+                        const tied = existingEffect.getFlag("xjzl-system", "stanceStacks") || 0;
+                        updateData["flags.xjzl-system.stanceStacks"] = tied + newStacks - currentStacks;
+                        updateData["flags.xjzl-system.stanceOrigin"] = effectData.origin;
+                        updateData["flags.xjzl-system.tiedToStance"] = true;
+                    }
                     // 调用 Document 类的方法，基于 BaseChanges 快照重新计算数值
                     // V14：变更数组的更新键是 system.changes
                     updateData["system.changes"] = existingEffect.calculateChangesForStacks(newStacks);
@@ -596,6 +608,16 @@ export class ActiveEffectManager {
         // -----------------------------------------------------
         // 4.3 其他元数据更新
         // -----------------------------------------------------
+        // 饮酒招式转化的是全部护身或轻灵。普通来源先施加时也要附上监听，
+        // 后续刷新只更新转化来源，避免监听重复或被普通 origin 覆盖。
+        if (["hushen", "qingling"].includes(statusSlug) && incoming?.conversionItemUuid &&
+            Array.isArray(incoming.scripts) && incoming.scripts.length) {
+            updateData["flags.xjzl-system.conversionItemUuid"] = incoming.conversionItemUuid;
+            if (!existingEffect.getFlag("xjzl-system", "conversionItemUuid")) {
+                updateData["flags.xjzl-system.scripts"] = [...existingEffect.scripts, ...incoming.scripts];
+            }
+        }
+
         // 更新来源 (origin)，指向最新的那个物品或使用者
         if (effectData.origin) updateData.origin = effectData.origin;
 
@@ -622,7 +644,7 @@ export class ActiveEffectManager {
         return this._removeEffect(actor, targetId, amount);
     }
 
-    /** removeEffect 的异步实现体；除同步防护入口外与原行为一致。 */
+    /** 按 ID 或 slug 移除效果；部分消耗优先扣除随架招结束的临时层。 */
     static async _removeEffect(actor, targetId, amount = 1) {
         if (!actor || !targetId) return;
         // [权限拦截]
@@ -657,10 +679,19 @@ export class ActiveEffectManager {
         // 核心 Update 不飘字，我们补上
         this._showScrollingText(actor, `- ${effect.name} (${newStacks})`, "delete");
 
-        await effect.update({
+        const updates = {
             "system.changes": newChanges,
             "flags.xjzl-system.stacks": newStacks
-        });
+        };
+        const tied = effect.getFlag("xjzl-system", "stanceStacks");
+        if (tied > 0) {
+            updates["flags.xjzl-system.stanceStacks"] = Math.max(0, tied - amount);
+            if (amount >= tied) {
+                updates["flags.xjzl-system.tiedToStance"] = false;
+                updates["flags.xjzl-system.stanceOrigin"] = null;
+            }
+        }
+        await effect.update(updates);
     }
 
     /**

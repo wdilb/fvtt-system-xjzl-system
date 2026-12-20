@@ -73,7 +73,7 @@
                             "label": "添加刚劲",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (args.isBroken) {\n    const effect = thisItem.effects.getName(\"刚劲\");\n    if (effect) {\n        const effectData = effect.toObject();\n        delete effectData._id;\n        effectData.origin = thisItem.uuid;\n        \n        // 获取招式当前等级\n        const lvl = Math.max(1, args.move.computedLevel || 1);\n        \n        // 直接利用底层管理器的第三个参数传入层数\n        await game.xjzl.api.effects.addEffect(actor, effectData, lvl);\n        \n        actor.showFloatyText(`获得 ${lvl} 层刚劲`, { fill: \"#FFA500\" });\n    }\n}"
+                            "script": "if (args.isBroken) {\n    const lvl = Math.max(1, args.move.computedLevel || 1);\n    await game.xjzl.api.effects.addEffect(actor, { id: \"gangjin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } }, lvl);\n}"
                         }
                     ]
                 },
@@ -103,7 +103,7 @@
                         {
                             "label": "格挡触发磐石",
                             "trigger": "damaged",
-                            "script": "if (Macros.checkStance(actor, args)) {\n    const effect = thisItem.effects.getName(\"磐石\");\n    if (effect) {\n        await game.xjzl.api.effects.addEffect(actor, effect.toObject());\n    }\n}"
+                            "script": "if (Macros.checkStance(actor, args)) {\n    await game.xjzl.api.effects.addEffect(actor, { id: \"panshi\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } });\n}"
                         }
                     ]
                 },
@@ -147,52 +147,6 @@
             ]
         },
         "effects": [
-            {
-                "name": "刚劲",
-                "description": "每层使你的刚属性武学招式伤害+5。",
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "gangjin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/万佛.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.gang.mod",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "transfer": false,
-                "showIcon": 2
-            },
-            {
-                "name": "磐石",
-                "description": "每层增加格挡值 5 点。",
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "panshi",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/万佛.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.block",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "transfer": false,
-                "showIcon": 2
-            },
             {
                 "name": "迦叶微笑",
                 "description": "强化刚劲与磐石效果。",
@@ -664,7 +618,7 @@
                         {
                             "label": "引燃判定",
                             "trigger": "hit",
-                            "script": "if (args.isHit && args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"daomu\")) {\n    const effect = thisItem.effects.getName(\"引燃\");\n    if (effect) {\n        const data = effect.toObject();\n        delete data._id;\n        data.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, data);\n        ui.notifications.info(`${args.target.name} 被引燃！`);\n    }\n}",
+                            "script": "if (args.isHit && args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"daomu\")) {\n    const effect = thisItem.effects.getName(\"引燃\");\n    if (effect) {\n        const data = effect.toObject();\n        delete data._id;\n        data.origin = thisItem.uuid;\n        if (!await game.xjzl.api.effects.addEffect(args.target, data)) return;\n        ui.notifications.info(`${args.target.name} 被引燃！`);\n    }\n}",
                             "active": true
                         }
                     ]
@@ -778,7 +732,7 @@
                         {
                             "label": "引燃增伤",
                             "trigger": "preDamage",
-                            "script": "if (args.target && args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yinran_ranmu\")) {\n    args.config.amount += 20;\n    ui.notifications.info(\"引燃增伤触发！伤害+20\");\n}",
+                            "script": "if (args.target && args.target.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yinran\")) {\n    args.config.amount += 20;\n    ui.notifications.info(\"引燃增伤触发！伤害+20\");\n}",
                             "active": true
                         }
                     ]
@@ -813,15 +767,23 @@
             },
             {
                 "name": "引燃",
-                "description": "被点燃，风林火山伤害增加。",
+                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。<br>·如果你在其他“引燃”的角色身边（距离 1 米）结束自己的回合，你也会被添加“引燃”。<br>·你可以花费一个主要动作扑灭身上的火焰。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "yinran_ranmu",
-                        "stackable": false
+                        "slug": "yinran",
+                        "stackable": false,
+                        "scripts": [
+                            {
+                                "label": "回合初燃烧",
+                                "trigger": "turnStart",
+                                "active": true,
+                                "script": "// 追踪燃烧回合数，每满 5 回合提醒 GM 手动损毁物品（破坏性操作保持人工执行）\nconst ticks = await counters.add('ticks', 1, { name: '引燃已燃烧回合数', scope: 'effect', min: 0, reset: 'manual' });\nif (ticks % 5 === 0) {\n    await ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div style=\"padding:5px;\"><b>引燃</b>：${actor.name} 已燃烧 ${ticks} 回合，请 GM 随机损毁其一件/套/份防具或包裹物品。</div></div>`,\n        speaker: ChatMessage.getSpeaker({ actor: actor })\n    });\n}\n\n// 回合初自燃：固定 10 点火焰伤害。这是状态自身的灼烧，不属于施术者“造成火焰伤害”，不吃凡火/疯火\nawait actor.applyDamage({ amount: 10, type: 'fire', source: 'dot' });\n// 注：1米传染为人工裁定（需逐个检查结束回合时的站位），由玩家/GM手动施加引燃。\n// 传染出的引燃会作为独立 AE 实例自动从 0 开始计回合。"
+                            }
+                        ]
                     }
                 },
-                "img": "icons/svg/fire.svg",
+                "img": "icons/magic/fire/flame-burning-skeleton-orange.webp",
                 "system": {
                     "changes": []
                 },
@@ -1069,7 +1031,7 @@
                     "targetInfo": "自身",
                     "actionCost": "@{max(1, 3 - @up)|主要动作}",
                     "description": "<p>剑如禅法，禅入剑式。手捏指诀，进入“禅心”状态，持续到战斗脱离。</p><p><b>禅心</b>：当你运行佛门内功时，招式伤害+5。</p><p>升级：动作下降一级（主要-次要-简要），内力消耗+1。</p>",
-                    "automationNote": "点击应用获得[禅心]状态。状态加伤默认生效，若当前运行的不是佛门内功，请手动取消该状态。",
+                    "automationNote": "点击应用获得[禅心]状态。仅运行万佛寺内功时自动加伤。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -1100,7 +1062,7 @@
                     "targetInfo": "单体",
                     "actionCost": "主要动作",
                     "description": "<p>跺足弓步，剑指要害，对目标造成 0.3 力量点外功伤害。</p><p>若你处于禅心状态，你可以在击破对方架招的场合将禅心替换为“禅意”，持续到战斗脱离。</p><p><b>禅意</b>：当你运行佛门内功时，招式伤害+15。</p><p>升级：招式伤害+5。内力消耗+1。</p>",
-                    "automationNote": "击破架招后若处于[禅心]，自动升级为[禅意]。状态加伤默认生效，若非佛门内功请手动取消状态。",
+                    "automationNote": "击破架招后若处于[禅心]，自动升级为[禅意]。仅运行万佛寺内功时自动加伤。",
                     "calculation": {
                         "base": 0,
                         "growth": 5,
@@ -1139,7 +1101,7 @@
                     "targetInfo": "自身",
                     "actionCost": "次要动作",
                     "description": "<p>回剑挽花，吐出内气。</p><p>若你处于禅心状态，将禅心替换为“禅意”。</p><p>若你处于禅意状态，将禅变替换为“禅法”。</p><p><b>禅法</b>：当你运行佛门内功时，招式伤害+20。</p><p>升级：怒气消耗-1，内力消耗+2。</p>",
-                    "automationNote": "施展后自动检测并升级[禅心]至[禅意]，或[禅意]至[禅法]。状态加伤默认生效，若非佛门内功请手动取消状态。",
+                    "automationNote": "施展后自动检测并升级[禅心]至[禅意]，或[禅意]至[禅法]。仅运行万佛寺内功时自动加伤。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -1175,9 +1137,10 @@
                         "slug": "chanxin",
                         "scripts": [
                             {
-                                "label": "伤害加成",
+                                "label": "佛门内功加伤",
                                 "trigger": "calc",
-                                "script": "output.damage += 5; output.bonusDesc.push(\"禅心 +5\");"
+                                "active": true,
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 5;\n    args.output.bonusDesc.push(\"禅心 +5\");\n}"
                             }
                         ]
                     }
@@ -1194,9 +1157,10 @@
                         "slug": "chanyi",
                         "scripts": [
                             {
-                                "label": "伤害加成",
+                                "label": "佛门内功加伤",
                                 "trigger": "calc",
-                                "script": "output.damage += 15; output.bonusDesc.push(\"禅意 +15\");"
+                                "active": true,
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 15;\n    args.output.bonusDesc.push(\"禅意 +15\");\n}"
                             }
                         ]
                     }
@@ -1213,9 +1177,10 @@
                         "slug": "chanfa",
                         "scripts": [
                             {
-                                "label": "伤害加成",
+                                "label": "佛门内功加伤",
                                 "trigger": "calc",
-                                "script": "output.damage += 20; output.bonusDesc.push(\"禅法 +20\");"
+                                "active": true,
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 20;\n    args.output.bonusDesc.push(\"禅法 +20\");\n}"
                             }
                         ]
                     }
@@ -1271,7 +1236,7 @@
                         {
                             "label": "必暴击提示",
                             "trigger": "hit",
-                            "script": "if (args.isHit && !args.target.system.martial.stanceActive && actor.effects.some(e => e.name === \"禅心\")) {\n    ui.notifications.info(\"可消耗禅心使此招式暴击（需手动移除禅心并应用暴击伤害）。\");\n}"
+                            "script": "if (args.isHit && !args.target.system.martial.stanceActive && actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"chanxin\")) {\n    ui.notifications.info(\"可消耗禅心使此招式暴击（需手动移除禅心并应用暴击伤害）。\");\n}"
                         }
                     ]
                 },
@@ -1388,7 +1353,15 @@
                 "description": "佛门内功时，招式伤害+5。",
                 "flags": {
                     "xjzl-system": {
-                        "slug": "chanxin"
+                        "slug": "chanxin",
+                        "scripts": [
+                            {
+                                "label": "佛门内功加伤",
+                                "trigger": "calc",
+                                "active": true,
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 5;\n    args.output.bonusDesc.push(\"禅心 +5\");\n}"
+                            }
+                        ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/万佛.png",
@@ -1405,7 +1378,15 @@
                 },
                 "flags": {
                     "xjzl-system": {
-                        "slug": "chanyi"
+                        "slug": "chanyi",
+                        "scripts": [
+                            {
+                                "label": "佛门内功加伤",
+                                "trigger": "calc",
+                                "active": true,
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 15;\n    args.output.bonusDesc.push(\"禅意 +15\");\n}"
+                            }
+                        ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/万佛.png",
@@ -2030,9 +2011,9 @@
                         "stackable": false,
                         "scripts": [
                             {
-                                "label": "佛门加伤",
+                                "label": "佛门内功加伤",
                                 "trigger": "calc",
-                                "script": "// 获取当前运行的内功\nconst activeId = actor.system.martial.active_neigong;\nif (activeId) {\n    const neigong = actor.items.get(activeId);\n    // 判断门派是否为万佛寺 (wanfosi)\n    if (neigong && neigong.system.sect === \"wanfosi\") {\n        args.output.damage += 5;\n        args.output.bonusDesc.push(\"禅心 +5\");\n    }\n}",
+                                "script": "const activeId = actor.system.martial.active_neigong;\nif (activeId && actor.items.get(activeId)?.system.sect === \"wanfosi\") {\n    args.output.damage += 5;\n    args.output.bonusDesc.push(\"禅心 +5\");\n}",
                                 "active": true
                             }
                         ]
@@ -4697,29 +4678,6 @@
                         {
                             "key": "system.arts.fofa.checkMod",
                             "value": "1",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "transfer": false,
-                "showIcon": 2
-            },
-            {
-                "name": "劲力",
-                "img": "icons/svg/combat.svg",
-                "description": "每层提高招式伤害5点。",
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "jinli",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.damages.skill.mod",
-                            "value": "5",
                             "type": "add"
                         }
                     ]

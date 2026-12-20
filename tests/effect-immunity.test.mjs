@@ -33,6 +33,7 @@ class MockActor {
 }
 class MockItem {}
 class MockEffect {
+  static getEffectStart() { return { time: 0 }; }
   constructor(data, { parent } = {}) {
     Object.assign(this, structuredClone(data));
     this.parent = parent;
@@ -348,5 +349,132 @@ durationActor.type = "container";
 await durationActor.onUpdateEffectDurations([], "turnStart", {});
 assert.equal(durationRenders, 1);
 pass("时长通知仅刷新角色卡，不重复计算 AE；物资节点不参与战斗时长显示");
+
+// 使用真实物品脚本，避免只测试手写的状态数据。
+const AsyncScript = Object.getPrototypeOf(async function () {}).constructor;
+function moveScript(file, name, trigger) {
+  const items = JSON.parse(readFileSync(resolve(root, "data/wuxue", file + ".json"), "utf8"));
+  const move = items.flatMap(item => item.system.moves).find(move => move.name === name);
+  return new AsyncScript("actor", "args", "thisItem", "move", move.scripts.find(s => s.trigger === trigger).script);
+}
+
+{
+  const actor = makeActor();
+  const target = makeActor();
+  target.system.martial = {};
+  const hit = { isHit: true, target };
+  const base = structuredClone(CONFIG.statusEffects.gangjin);
+  const grant = moveScript("daofa", "刀舞乱麻", "hit");
+  await grant(actor, hit, { uuid: "Item.a" });
+  await moveScript("daofa", "闭门挥刀", "hit")(actor, hit, { uuid: "Item.b" });
+  assert.equal(actor.effects.length, 1);
+  const [effect] = actor.effects;
+  assert.equal(effect.getFlag("xjzl-system", "stacks"), 2);
+  assert.equal(effect.getFlag("xjzl-system", "maxStacks"), 3);
+  assert.equal(Number(effect.system.changes[0].value), 10);
+  assert.deepEqual(CONFIG.statusEffects.gangjin, base);
+  const output = { damage: 0, bonusDesc: [] };
+  await moveScript("daofa", "云龙九现", "calc")(actor, { output });
+  assert.equal(output.damage, 30);
+  foundry.applications.api.DialogV2 = { confirm: async () => true };
+  actor.effects.get = id => actor.effects.find(e => e.id === id);
+  const spend = moveScript("daofa", "刀疾风逝", "attack");
+  await spend(actor, {});
+  assert.equal(Number(effect.system.changes[0].value), 5);
+  await spend(actor, {});
+  assert.equal(actor.effects.length, 0);
+  actor.hasEffectImmunity = slug => slug === "gangjin";
+  await grant(actor, hit, { uuid: "Item.a" });
+  assert.equal(actor.effects.length, 0);
+}
+pass("追风双刀与胡家刀诀共用刚劲，跨来源叠层、查询、消耗和免疫");
+
+{
+  const target = makeActor();
+  target.system.martial = {};
+  const item = { uuid: "Item.xue", effects: { getName: name => {
+    assert.equal(name, "震伤");
+    return { toObject: () => ({ name, flags: { "xjzl-system": { slug: "zhenshang" } } }) };
+  } } };
+  target.changeResources = () => assert.fail("血流不止不能清空内力");
+  await moveScript("tushou", "神驼夺命", "hit")(makeActor(), { isHit: true, target }, item);
+  assert.ok(hasSlug(target, "zhenshang"));
+  const bleed = target.effects.find(e => e.getFlag("xjzl-system", "slug") === "endless_bleed");
+  assert.equal(bleed.duration.value, 2);
+  assert.deepEqual(bleed.system.changes, []);
+  await moveScript("zhenwujiao", "化为绕指柔", "hit")(makeActor(), { isBroken: true, target }, item);
+  assert.equal(target.effects.length, 2);
+  assert.equal(bleed.duration.value, null);
+}
+pass("血流不止不清空或锁定内力，百炼剑法可续至脱战");
+
+for (const [bookName, move, slug, outputSlug, trigger] of [
+  ["醉仙剑法", "举杯邀月", "hushen", "xianniang", "damaged"],
+  ["醉八仙", "仙姑献酒", "qingling", "zui_ba_xian", "avoided"]
+]) {
+  const source = JSON.parse(readFileSync(resolve(root, "data/wuxue/bixiaoshishen.json"), "utf8"))
+    .find(i => i.name === bookName);
+  const item = { uuid: "Item.drink", effects: { getName: name => {
+    const data = source.effects.find(e => e.name === name);
+    return data && new XJZLActiveEffect(data);
+  } } };
+  const actor = makeActor();
+  actor.effects.get = id => actor.effects.find(e => e.id === id);
+  actor.system.resources.alcohol = { max: 40, value: 0 };
+  actor.update = async () => {};
+  const grant = moveScript("bixiaoshishen", move, "hit");
+  await ActiveEffectManager.addEffect(actor, slug);
+  await grant(actor, {}, item, { computedLevel: 1 });
+  await grant(actor, {}, item, { computedLevel: 1 });
+  await ActiveEffectManager.addEffect(actor, { id: slug, origin: "Item.other" });
+  assert.equal(actor.effects.length, 1);
+  const [buff] = actor.effects;
+  assert.equal(buff.getFlag("xjzl-system", "stacks"), 3);
+  assert.equal(buff.scripts.length, 1);
+  assert.equal(buff.scripts[0].trigger, trigger);
+  const run = new AsyncScript("actor", "args", "thisEffect", "fromUuid", buff.scripts[0].script);
+  await run(actor, { type: "waigong", finalDamage: 10 }, buff, async uuid => uuid === item.uuid ? item : null);
+  assert.ok(!hasSlug(actor, slug));
+  assert.ok(hasSlug(actor, outputSlug));
+  assert.equal(actor.effects[0].getFlag("xjzl-system", "stacks"), 3);
+  const fresh = await ActiveEffectManager.addEffect(actor, slug);
+  assert.equal(fresh.scripts.length, 0);
+  pass(bookName + "与普通状态叠层，重复施加只转化一次，移除后不残留监听");
+}
+
+for (const slug of ["hushen", "qingling"]) {
+  for (const stanceFirst of [true, false]) {
+    const actor = makeActor();
+    actor.effects.get = id => actor.effects.find(e => e.id === id);
+    for (const tiedToStance of [stanceFirst, !stanceFirst]) {
+      await ActiveEffectManager.addEffect(actor, {
+        id: slug, origin: tiedToStance ? "Item.stance" : "Item.regular",
+        flags: { "xjzl-system": { tiedToStance, maxStacks: 3 } }
+      }, 2);
+    }
+    assert.equal(actor.effects.length, 1);
+    const [effect] = actor.effects;
+    await actor.clearStanceTiedEffects("Item.stance");
+    assert.equal(effect.getFlag("xjzl-system", "stacks"), 3);
+    await ActiveEffectManager.removeEffect(actor, slug, 1);
+    await actor.clearStanceTiedEffects();
+    assert.equal(actor.effects.length, 1);
+    assert.equal(effect.getFlag("xjzl-system", "stacks"), stanceFirst ? 1 : 2);
+    assert.equal(effect.getFlag("xjzl-system", "tiedToStance"), false);
+  }
+}
+pass("护身、轻灵在两种施加顺序下按实际增加量记录架招层，解除时保留普通层");
+
+{
+  const actor = makeActor();
+  actor.effects.get = id => actor.effects.find(e => e.id === id);
+  await ActiveEffectManager.addEffect(actor, {
+    id: "qingling", flags: { "xjzl-system": { tiedToStance: true } }
+  }, 4);
+  assert.equal(actor.effects[0].getFlag("xjzl-system", "stacks"), 4);
+  await ActiveEffectManager.addEffect(actor, "qingling");
+  assert.equal(actor.effects[0].getFlag("xjzl-system", "stacks"), 5);
+}
+pass("架招轻灵不设置额外层数上限，后续普通轻灵仍可继续叠层");
 
 console.log(`\n全部 ${passed} 组断言通过。`);

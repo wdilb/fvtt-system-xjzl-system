@@ -1207,7 +1207,7 @@
                             "label": "获得护身与一契提示",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (!args.target) return;\nconst effect = thisItem.effects.getName(\"护身\");\nif (effect) {\n    const effectData = effect.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, effectData);\n}\nChatMessage.create({\n    speaker: ChatMessage.getSpeaker({actor: actor}),\n    content: `<div class=\"xjzl-chat-card\" style=\"padding:4px 8px; border-left:3px solid #2980b9; background:rgba(41,128,185,0.05);\"><div style=\"color:#21618c; font-weight:bold;\"><i class=\"fas fa-link\"></i> 一契提示</div><div style=\"font-size:0.9em; margin-top:3px;\">请手动选择场上一单位作为“一契”目标；目标使用招式时，可主动退出“一契”，再以反应动作使用相同类型招式。</div></div>`\n});"
+                            "script": "if (!args.target) return;\nawait game.xjzl.api.effects.addEffect(args.target, { id: \"hushen\", origin: thisItem.uuid });\nChatMessage.create({\n    speaker: ChatMessage.getSpeaker({actor: actor}),\n    content: `<div class=\"xjzl-chat-card\" style=\"padding:4px 8px; border-left:3px solid #2980b9; background:rgba(41,128,185,0.05);\"><div style=\"color:#21618c; font-weight:bold;\"><i class=\"fas fa-link\"></i> 一契提示</div><div style=\"font-size:0.9em; margin-top:3px;\">请手动选择场上一单位作为“一契”目标；目标使用招式时，可主动退出“一契”，再以反应动作使用相同类型招式。</div></div>`\n});"
                         }
                     ]
                 },
@@ -1375,34 +1375,6 @@
             ]
         },
         "effects": [
-            {
-                "name": "护身",
-                "description": "每层增加内外功防御 5 点，持续到战斗结束。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "hushen",
-                        "stackable": true,
-                        "maxStacks": 0
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/ae/护身.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.def_waigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.def_neigong",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
             {
                 "name": "同醉",
                 "description": "每层命中-2、暴击骰+1，持续到战斗结束。",
@@ -1753,13 +1725,13 @@
                             "label": "获得三层护身",
                             "trigger": "attack",
                             "active": true,
-                            "script": "const effect = thisItem.effects.getName(\"护身\");\nif (!effect) return;\nconst effectData = effect.toObject();\ndelete effectData._id;\neffectData.origin = thisItem.uuid;\nfoundry.utils.setProperty(effectData, \"flags.xjzl-system.tiedToStance\", true);\nfor (let i = 0; i < 3; i++) await game.xjzl.api.effects.addEffect(actor, effectData);"
+                            "script": "await game.xjzl.api.effects.addEffect(actor, {\n    id: \"hushen\", origin: thisItem.uuid,\n    flags: { \"xjzl-system\": { tiedToStance: true } }\n}, 3);"
                         },
                         {
                             "label": "受击减少护身",
                             "trigger": "preDefense",
                             "active": true,
-                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuxue_cunshan_hushen\");\nif (effect) await game.xjzl.api.effects.removeEffect(actor, effect.id, 1);"
+                            "script": "if (!Macros.checkStance(actor, args)) return;\nconst effect = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"hushen\");\nif (effect?.getFlag(\"xjzl-system\", \"stanceStacks\") > 0) {\n    await game.xjzl.api.effects.removeEffect(actor, effect.id, 1);\n}"
                         }
                     ]
                 },
@@ -1887,35 +1859,6 @@
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖1.png",
                 "system": {
                     "changes": []
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "护身",
-                "description": "每层增加内外功防御 5 点；三叠瓦黛中每次受到有效内外功攻击减少一层，持续至架招结束。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "wuxue_cunshan_hushen",
-                        "stackable": true,
-                        "maxStacks": 3,
-                        "tiedToStance": true
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/ae/护身.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.def_waigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.def_neigong",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
                 },
                 "showIcon": 2
             }

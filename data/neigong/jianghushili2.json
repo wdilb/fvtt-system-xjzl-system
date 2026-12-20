@@ -1321,12 +1321,6 @@
                             "trigger": "turnStart",
                             "active": true,
                             "script": "const effect = thisItem.effects.getName('北斗七星');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject(), 1);"
-                        },
-                        {
-                            "label": "星力侵袭",
-                            "trigger": "hit",
-                            "active": true,
-                            "script": "if (!args.isHit || !args.finalDamage || args.finalDamage <= 0) return;\n\nconst effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'beidou');\nif (effect) {\n    const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n    const dmg = stacks * 10;\n    \n    await args.target.applyDamage({ \n        amount: dmg, \n        type: 'liushi', \n        attacker: actor,\n        isHit: true, \n        ignoreDefense: true \n    });\n\n    const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1); padding: 5px 8px; border-radius: 2px;\"><div style=\"font-weight:bold; color:#2980b9;\"><i class=\"fas fa-star\"></i> 北斗七星 · 星力侵袭</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\">星辰之力随招式爆发，目标额外流失 <span style=\"color:#c0392b; font-weight:bold;\">${dmg}</span> 点气血！</div></div></div>`;\n    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: msg });\n}"
                         }
                     ]
                 },
@@ -1347,12 +1341,6 @@
                             "trigger": "turnStart",
                             "active": true,
                             "script": "const effect = thisItem.effects.getName('北斗七星');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject(), 2);"
-                        },
-                        {
-                            "label": "星力侵袭II",
-                            "trigger": "hit",
-                            "active": true,
-                            "script": "if (!args.isHit || !args.finalDamage || args.finalDamage <= 0) return;\n\nconst effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'beidou');\nif (effect) {\n    const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n    const dmg = stacks * 10;\n    \n    await args.target.applyDamage({ \n        amount: dmg, \n        type: 'liushi', \n        attacker: actor,\n        isHit: true, \n        ignoreDefense: true \n    });\n\n    const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1); padding: 5px 8px; border-radius: 2px;\"><div style=\"font-weight:bold; color:#2980b9;\"><i class=\"fas fa-star\"></i> 北斗七星 · 星力侵袭</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\">星辰之力随招式爆发，目标额外流失 <span style=\"color:#c0392b; font-weight:bold;\">${dmg}</span> 点气血！</div></div></div>`;\n    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: msg });\n}"
                         }
                     ]
                 },
@@ -1373,12 +1361,6 @@
                             "trigger": "turnStart",
                             "active": true,
                             "script": "const effect = thisItem.effects.getName('北斗七星');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject(), 3);"
-                        },
-                        {
-                            "label": "星力侵袭III",
-                            "trigger": "hit",
-                            "active": true,
-                            "script": "if (!args.isHit || !args.finalDamage || args.finalDamage <= 0) return;\n\nconst effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'beidou');\nif (effect) {\n    const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n    const dmg = stacks * 10;\n    \n    await args.target.applyDamage({ \n        amount: dmg, \n        type: 'liushi', \n        attacker: actor,\n        isHit: true, \n        ignoreDefense: true \n    });\n\n    const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1); padding: 5px 8px; border-radius: 2px;\"><div style=\"font-weight:bold; color:#2980b9;\"><i class=\"fas fa-star\"></i> 北斗七星 · 星力侵袭</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\">星辰之力随招式爆发，目标额外流失 <span style=\"color:#c0392b; font-weight:bold;\">${dmg}</span> 点气血！</div></div></div>`;\n    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: msg });\n}"
                         }
                     ]
                 }
@@ -1412,9 +1394,17 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "beidou",
+                        "slug": "beidouqixing",
                         "stackable": true,
-                        "maxStacks": 7
+                        "maxStacks": 7,
+                        "scripts": [
+                            {
+                                "label": "附带流失",
+                                "trigger": "hit",
+                                "script": "// 仅实际造成伤害时触发，内功与剑法共用这一处流失。\nif (!args.isHit || !(args.finalDamage > 0)) return;\nconst stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nawait args.target.applyHealing({ healer: actor, amount: -10 * stacks, type: \"hp\", showScrolling: true });",
+                                "active": true
+                            }
+                        ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/neigong/江湖4.png",
@@ -1841,7 +1831,13 @@
                             "label": "获得莲花II",
                             "trigger": "attack",
                             "active": true,
-                            "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst effect = thisItem.effects.getName('莲花真气II');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject());"
+                            "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst effect = thisItem.effects.getName('莲花真气');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject());"
+                        },
+                        {
+                            "label": "运功时莲花真气降低暴击骰",
+                            "trigger": "passive",
+                            "active": true,
+                            "script": "// 额外修正随运功生效，莲花真气本身只提供内功命中。\nconst lotus = actor.appliedEffects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lianhuazhenqi\");\nif (lotus) {\n    const stacks = lotus.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    system.combat.crit_waigong -= 2 * stacks;\n    system.combat.crit_neigong -= 2 * stacks;\n}"
                         }
                     ]
                 },
@@ -1861,7 +1857,13 @@
                             "label": "获得莲花III",
                             "trigger": "attack",
                             "active": true,
-                            "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst effect = thisItem.effects.getName('莲花真气II');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject());"
+                            "script": "if ((args.move.type === 'basic' && args.move.id !== 'opportunity-attack')) return;\nconst effect = thisItem.effects.getName('莲花真气');\nif (effect) await game.xjzl.api.effects.addEffect(actor, effect.toObject());"
+                        },
+                        {
+                            "label": "运功时莲花真气降低暴击骰",
+                            "trigger": "passive",
+                            "active": true,
+                            "script": "// 额外修正随运功生效，莲花真气本身只提供内功命中。\nconst lotus = actor.appliedEffects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"lianhuazhenqi\");\nif (lotus) {\n    const stacks = lotus.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    system.combat.crit_waigong -= 2 * stacks;\n    system.combat.crit_neigong -= 2 * stacks;\n}"
                         }
                     ]
                 }
@@ -1891,7 +1893,7 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "lianhua_zhenqi",
+                        "slug": "lianhuazhenqi",
                         "stackable": true,
                         "maxStacks": 3
                     }
@@ -1902,39 +1904,6 @@
                         {
                             "key": "system.combat.hit_neigong",
                             "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "莲花真气II",
-                "description": "心莲绽放，提升内功命中和暴击率。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "lianhua_zhenqi",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/neigong/江湖4.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.hit_neigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "-2",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_neigong",
-                            "value": "-2",
                             "type": "add"
                         }
                     ]
@@ -2694,7 +2663,7 @@
                             "label": "引燃火伤与传染(20)",
                             "trigger": "hit",
                             "active": true,
-                            "script": "if (args.actionType !== \"attack\" || !args.isHit) return;\nconst hasYinran = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yinran\");\nif (hasYinran) {\n    await args.target.applyDamage({ amount: 20, type: 'fire', attacker: actor, isHit: true });\n    \n    // 圆满特有：传染引燃\n    const effect = thisItem.effects.getName('引燃');\n    if (effect) {\n        const effData = effect.toObject();\n        delete effData._id;\n        effData.origin = thisItem.uuid;\n        await game.xjzl.api.effects.addEffect(args.target, effData);\n        const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #e74c3c; background: rgba(231, 76, 60, 0.1); padding: 5px 8px;\"><div style=\"font-weight:bold; color:#e74c3c;\"><i class=\"fas fa-fire\"></i> 劫火诀 · 烈焰传染</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\"><b>${args.target.name}</b> 陷入 <span style=\"color:#c0392b; font-weight:bold;\">引燃</span>！</div></div></div>`;\n        await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: actor }), content: msg });\n    }\n}"
+                            "script": "if (args.actionType !== \"attack\" || !args.isHit) return;\nconst hasYinran = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"yinran\");\nif (hasYinran) {\n    await args.target.applyDamage({ amount: 20, type: 'fire', attacker: actor, isHit: true });\n    \n    // 圆满特有：传染引燃\n    const effect = thisItem.effects.getName('引燃');\n    if (effect) {\n        const effData = effect.toObject();\n        delete effData._id;\n        effData.origin = thisItem.uuid;\n        if (!await game.xjzl.api.effects.addEffect(args.target, effData)) return;\n        const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #e74c3c; background: rgba(231, 76, 60, 0.1); padding: 5px 8px;\"><div style=\"font-weight:bold; color:#e74c3c;\"><i class=\"fas fa-fire\"></i> 劫火诀 · 烈焰传染</div><div style=\"font-size:0.9em; color:#555; margin-top:3px;\"><b>${args.target.name}</b> 陷入 <span style=\"color:#c0392b; font-weight:bold;\">引燃</span>！</div></div></div>`;\n        await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: actor }), content: msg });\n    }\n}"
                         }
                     ]
                 }
@@ -2714,7 +2683,7 @@
         "effects": [
             {
                 "name": "引燃",
-                "description": "在每回合初受到10点火焰伤害。<br>*(每过五回合毁坏防具/物品等效果请手动结算)*",
+                "description": "你在自己的每回合初受到 10 点火焰伤害。每经过五回合，你身上的防具、包裹物品随机损毁一件/套/份。<br>·如果你在其他“引燃”的角色身边（距离 1 米）结束自己的回合，你也会被添加“引燃”。<br>·你可以花费一个主要动作扑灭身上的火焰。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
@@ -2722,15 +2691,15 @@
                         "stackable": false,
                         "scripts": [
                             {
-                                "label": "回合初自伤",
+                                "label": "回合初燃烧",
                                 "trigger": "turnStart",
                                 "active": true,
-                                "script": "await actor.applyDamage({ attacker: actor,  source: 'dot', amount: 10, type: 'fire', isHit: true, ignoreDefense: true });\nactor.showFloatyText(\"火焰灼烧\", { fill: \"#ff4500\" });\n\n// 随机发送一个提示，提醒可能需要毁物\nawait ChatMessage.create({\n    speaker: ChatMessage.getSpeaker({actor: actor}),\n    content: `<div style=\"font-size:0.85em; color:#d35400;\"><i>[系统提示] ${actor.name} 正受烈火焚身，请留意引燃回合数，每满5回合须随机损毁一件物品。</i></div>`\n});"
+                                "script": "// 追踪燃烧回合数，每满 5 回合提醒 GM 手动损毁物品（破坏性操作保持人工执行）\nconst ticks = await counters.add('ticks', 1, { name: '引燃已燃烧回合数', scope: 'effect', min: 0, reset: 'manual' });\nif (ticks % 5 === 0) {\n    await ChatMessage.create({\n        content: `<div class=\"xjzl-chat-card\"><div style=\"padding:5px;\"><b>引燃</b>：${actor.name} 已燃烧 ${ticks} 回合，请 GM 随机损毁其一件/套/份防具或包裹物品。</div></div>`,\n        speaker: ChatMessage.getSpeaker({ actor: actor })\n    });\n}\n\n// 回合初自燃：固定 10 点火焰伤害。这是状态自身的灼烧，不属于施术者“造成火焰伤害”，不吃凡火/疯火\nawait actor.applyDamage({ amount: 10, type: 'fire', source: 'dot' });\n// 注：1米传染为人工裁定（需逐个检查结束回合时的站位），由玩家/GM手动施加引燃。\n// 传染出的引燃会作为独立 AE 实例自动从 0 开始计回合。"
                             }
                         ]
                     }
                 },
-                "img": "systems/xjzl-system/assets/icons/neigong/江湖2.png",
+                "img": "icons/magic/fire/flame-burning-skeleton-orange.webp",
                 "system": {
                     "changes": []
                 },

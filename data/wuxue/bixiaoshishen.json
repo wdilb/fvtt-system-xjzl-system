@@ -1919,7 +1919,7 @@
                             "label": "饮酒护身",
                             "trigger": "hit",
                             "active": true,
-                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst alcBonus = 10 * lvl;\nconst currentAlc = actor.system.resources.alcohol.value || 0;\nawait actor.update({\"system.resources.alcohol.value\": currentAlc + alcBonus});\n\nconst maxAlc = actor.system.resources.alcohol.max || 0;\nlet stacks = 0;\nif (maxAlc > 100) stacks = 3;\nelse if (maxAlc > 50) stacks = 2;\nelse if (maxAlc > 30) stacks = 1;\n\nif (stacks > 0) {\n    const eff = thisItem.effects.getName(\"护身\").toObject();\n    delete eff._id;\n    eff.origin = thisItem.uuid;\n    eff.flags[\"xjzl-system\"].maxStacks = 3;\n    await game.xjzl.api.effects.addEffect(actor, eff, stacks);\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"margin-left: 4px;\"><div style=\"padding: 4px; border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1);\"><b><i class=\"fas fa-shield-alt\"></i> 举杯邀月</b><br>增加 <b>${alcBonus}</b> 点醉意！<br>凭借酒量获得 <b>${stacks}</b> 层 [护身]！<br><span style=\"color:#666; font-size:0.9em;\">(请手动扣除背包中的美酒)</span></div></div>` });\n} else {\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"margin-left: 4px;\"><div style=\"padding: 4px; border-left: 3px solid #95a5a6; background: rgba(149, 165, 166, 0.1);\"><b><i class=\"fas fa-wine-bottle\"></i> 举杯邀月</b><br>增加 <b>${alcBonus}</b> 点醉意！<br><span style=\"color:#e74c3c; font-size:0.9em;\">酒量不足 30，未能凝聚护身。</span><br><span style=\"color:#666; font-size:0.9em;\">(请手动扣除背包中的美酒)</span></div></div>` });\n}"
+                            "script": "const lvl = Math.max(1, move.computedLevel || 1);\nconst alcBonus = 10 * lvl;\nconst currentAlc = actor.system.resources.alcohol.value || 0;\nawait actor.update({\"system.resources.alcohol.value\": currentAlc + alcBonus});\n\nconst maxAlc = actor.system.resources.alcohol.max || 0;\nlet stacks = 0;\nif (maxAlc > 100) stacks = 3;\nelse if (maxAlc > 50) stacks = 2;\nelse if (maxAlc > 30) stacks = 1;\n\nif (stacks > 0) {\n    const listener = thisItem.effects.getName(\"护身转仙酿\");\n    const applied = await game.xjzl.api.effects.addEffect(actor, {\n        id: \"hushen\", origin: thisItem.uuid,\n        flags: { \"xjzl-system\": { maxStacks: 3, conversionItemUuid: thisItem.uuid, scripts: listener.scripts } }\n    }, stacks);\n    if (!applied) return;\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"margin-left: 4px;\"><div style=\"padding: 4px; border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1);\"><b><i class=\"fas fa-shield-alt\"></i> 举杯邀月</b><br>增加 <b>${alcBonus}</b> 点醉意！<br>凭借酒量获得 <b>${stacks}</b> 层 [护身]！<br><span style=\"color:#666; font-size:0.9em;\">(请手动扣除背包中的美酒)</span></div></div>` });\n} else {\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"margin-left: 4px;\"><div style=\"padding: 4px; border-left: 3px solid #95a5a6; background: rgba(149, 165, 166, 0.1);\"><b><i class=\"fas fa-wine-bottle\"></i> 举杯邀月</b><br>增加 <b>${alcBonus}</b> 点醉意！<br><span style=\"color:#e74c3c; font-size:0.9em;\">酒量不足 30，未能凝聚护身。</span><br><span style=\"color:#666; font-size:0.9em;\">(请手动扣除背包中的美酒)</span></div></div>` });\n}"
                         }
                     ]
                 },
@@ -1995,40 +1995,28 @@
                 "showIcon": 2
             },
             {
-                "name": "护身",
-                "description": "增加防御。受击后移除并转为仙酿。",
+                "name": "护身转仙酿",
+                "description": "供举杯邀月附加到系统护身的转化脚本，不单独施加。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "hushen_zui",
-                        "stackable": true,
-                        "maxStacks": 3,
+                        "slug": "hushen_conversion",
+                        "stackable": false,
                         "scripts": [
                             {
-                                "label": "受伤转化仙酿",
+                                "label": "护身转仙酿",
                                 "trigger": "damaged",
                                 "active": true,
-                                "script": "if ([\"waigong\", \"neigong\"].includes(args.type)) {\n    const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    await game.xjzl.api.effects.removeEffect(actor, \"hushen_zui\", 99);\n    // AE 脚本的 thisItem 是特效自身，需通过 origin 找回来源武学条目\n    const srcItem = thisItem.origin ? await fromUuid(thisItem.origin) : null;\n    const xianniangEff = srcItem?.effects?.getName(\"仙酿\")?.toObject();\n    if (xianniangEff) {\n        delete xianniangEff._id;\n        xianniangEff.origin = srcItem.uuid;\n        await game.xjzl.api.effects.addEffect(actor, xianniangEff, stacks);\n    } else {\n        ui.notifications.warn(\"护身破碎：未找到仙酿模板，请手动添加等量 [仙酿]。\");\n    }\n    ChatMessage.create({ speaker: ChatMessage.getSpeaker({actor: actor}), content: `<div class=\"xjzl-chat-card\" style=\"margin-left: 4px;\"><div style=\"padding: 4px; border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1);\"><b><i class=\"fas fa-wine-bottle\"></i> 护身破碎</b><br>护身真气消散，转化为 ${stacks} 层 [仙酿]！</div></div>` });\n}"
+                                "script": "if (![\"waigong\", \"neigong\"].includes(args.type) || !(args.finalDamage > 0)) return;\nconst stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nconst sourceUuid = thisEffect.getFlag(\"xjzl-system\", \"conversionItemUuid\");\nif (!sourceUuid) return;\nconst source = await fromUuid(sourceUuid);\nconst result = source?.effects.getName(\"仙酿\")?.toObject();\nawait game.xjzl.api.effects.removeEffect(actor, thisEffect.id, stacks);\nif (!result) {\n    ui.notifications.warn(`未找到仙酿模板，请手动添加 ${stacks} 层仙酿。`);\n    return;\n}\ndelete result._id;\nresult.origin = source.uuid;\nif (await game.xjzl.api.effects.addEffect(actor, result, stacks)) {\n    ui.notifications.info(`已将 ${stacks} 层护身转化为仙酿。`);\n}"
                             }
                         ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖2.png",
                 "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.def_waigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.def_neigong",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
+                    "changes": []
                 },
-                "showIcon": 2
+                "showIcon": 0
             },
             {
                 "name": "酒仙",
@@ -2317,7 +2305,7 @@
                     "targetInfo": "自身",
                     "actionCost": "全回合动作",
                     "description": "<p>现场弯腰饮酒，一醉方休，消耗自身行囊任意一壶美酒获得效果，且额外增加 10 醉意。根据你的酒量，获得“轻灵”，至多三层：</p><p>酒量大于 30，获得一层，持续到脱战。</p><p>酒量大于 50，获得两层，持续到脱战。</p><p>酒量大于 100，获得三层，持续到脱战。</p><p><strong>轻灵：</strong>每层使你的闪避+5。</p><p>·自身成功闪避后，移除所有“轻灵”，每移除一层轻灵，获得一层“醉八仙”状态。</p><p><strong>升级：</strong>再增加 10 点醉意，内力消耗+2。</p>",
-                    "automationNote": "消耗美酒手动。增加醉意、计算轻灵层数自动。闪避移除轻灵并转醉八仙手动提示。醉倒相关自动化由特效[醉倒发力]提供，请通过状态管理工具手动赋予角色。",
+                    "automationNote": "消耗美酒手动。增加醉意、计算轻灵层数自动。闪避后全部轻灵自动转为醉八仙。醉倒相关自动化由特效[醉倒发力]提供，请通过状态管理工具手动赋予角色。",
                     "calculation": {
                         "base": 0,
                         "growth": 0
@@ -2333,7 +2321,7 @@
                         {
                             "label": "饮酒获益",
                             "trigger": "hit",
-                            "script": "// 1. 增加醉意\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst alcBonus = 10 + (lvl - 1) * 10;\nconst currentAlc = actor.system.resources.alcohol.value;\nawait actor.update({\"system.resources.alcohol.value\": currentAlc + alcBonus});\n\n// 2. 计算轻灵层数\nconst maxAlc = actor.system.resources.alcohol.max;\nlet stacks = 0;\nif (maxAlc > 100) stacks = 3;\nelse if (maxAlc > 50) stacks = 2;\nelse if (maxAlc > 30) stacks = 1;\n\nif (stacks > 0) {\n    const eff = thisItem.effects.getName(\"轻灵\").toObject();\n    eff.flags[\"xjzl-system\"].maxStacks = 3;\n    for(let i=0; i<stacks; i++) {\n        await game.xjzl.api.effects.addEffect(actor, eff);\n    }\n    ui.notifications.info(`酒量 ${maxAlc}，获得 ${stacks} 层 [轻灵]`);\n} else {\n    ui.notifications.warn(\"酒量不足 30，未获得轻灵。 (记得手动消耗美酒物品)\");\n}",
+                            "script": "// 1. 增加醉意\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst alcBonus = 10 + (lvl - 1) * 10;\nconst currentAlc = actor.system.resources.alcohol.value;\nawait actor.update({\"system.resources.alcohol.value\": currentAlc + alcBonus});\n\n// 2. 计算轻灵层数\nconst maxAlc = actor.system.resources.alcohol.max;\nlet stacks = 0;\nif (maxAlc > 100) stacks = 3;\nelse if (maxAlc > 50) stacks = 2;\nelse if (maxAlc > 30) stacks = 1;\n\nif (stacks > 0) {\n    const listener = thisItem.effects.getName(\"轻灵转醉八仙\");\n    const applied = await game.xjzl.api.effects.addEffect(actor, {\n        id: \"qingling\", origin: thisItem.uuid,\n        flags: { \"xjzl-system\": { maxStacks: 3, conversionItemUuid: thisItem.uuid, scripts: listener.scripts } }\n    }, stacks);\n    if (!applied) return;\n    ui.notifications.info(`酒量 ${maxAlc}，获得 ${stacks} 层 [轻灵]`);\n} else {\n    ui.notifications.warn(\"酒量不足 30，未获得轻灵。 (记得手动消耗美酒物品)\");\n}",
                             "active": true
                         }
                     ]
@@ -2446,35 +2434,28 @@
                 "showIcon": 2
             },
             {
-                "name": "轻灵",
-                "description": "增加闪避，闪避后转醉八仙。",
+                "name": "轻灵转醉八仙",
+                "description": "供仙姑献酒附加到系统轻灵的转化脚本，不单独施加。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "qingling_zui",
-                        "stackable": true,
-                        "maxStacks": 3,
+                        "slug": "qingling_conversion",
+                        "stackable": false,
                         "scripts": [
                             {
-                                "label": "转化提示",
+                                "label": "轻灵转醉八仙",
                                 "trigger": "avoided",
                                 "active": true,
-                                "script": "const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nawait game.xjzl.api.effects.removeEffect(actor, \"qingling_zui\", 99);\nui.notifications.info(`闪避成功！轻灵已移除。请手动添加 ${stacks} 层 [醉八仙]。`, {permanent: false});"
+                                "script": "const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\nconst sourceUuid = thisEffect.getFlag(\"xjzl-system\", \"conversionItemUuid\");\nif (!sourceUuid) return;\nconst source = await fromUuid(sourceUuid);\nconst result = source?.effects.getName(\"醉八仙\")?.toObject();\nawait game.xjzl.api.effects.removeEffect(actor, thisEffect.id, stacks);\nif (!result) {\n    ui.notifications.warn(`未找到醉八仙模板，请手动添加 ${stacks} 层醉八仙。`);\n    return;\n}\ndelete result._id;\nresult.origin = source.uuid;\nif (await game.xjzl.api.effects.addEffect(actor, result, stacks)) {\n    ui.notifications.info(`已将 ${stacks} 层轻灵转化为醉八仙。`);\n}"
                             }
                         ]
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
                 "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.dodge",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
+                    "changes": []
                 },
-                "showIcon": 2
+                "showIcon": 0
             },
             {
                 "name": "醉卧",

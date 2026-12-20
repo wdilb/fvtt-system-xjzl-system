@@ -544,7 +544,7 @@
                         {
                             "label": "施加蓄劲",
                             "trigger": "hit",
-                            "script": "const hasCaitou = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"caitou\");\nconst stacksToAdd = hasCaitou ? 2 : 1;\n\nconst eff = thisItem.effects.getName(\"蓄劲\").toObject();\nif (hasCaitou) {\n    ui.notifications.info(\"彩头生效：额外添加一层蓄劲！请手动移除彩头。\");\n}\n\n// 层数作为 count 传入，changes 数值才会按层数乘算\nawait game.xjzl.api.effects.addEffect(args.target, eff, stacksToAdd);",
+                            "script": "const hasCaitou = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"caitou\");\nconst stacksToAdd = hasCaitou ? 2 : 1;\n\nconst eff = { id: \"xujin\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\nif (await game.xjzl.api.effects.addEffect(args.target, eff, stacksToAdd) && hasCaitou) {\n    ui.notifications.info(\"彩头生效：额外添加一层蓄劲！请手动移除彩头。\");\n}",
                             "active": true
                         }
                     ],
@@ -621,7 +621,7 @@
                         {
                             "label": "施加养血",
                             "trigger": "hit",
-                            "script": "// 默认给目标施加养血\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst stacks = 1 + (lvl - 1);\nconst eff = thisItem.effects.getName(\"养血\").toObject();\n\n// 层数作为 count 传入，changes 数值才会按层数乘算\nawait game.xjzl.api.effects.addEffect(args.target, eff, stacks);\n\n// 提示彩头流血\nconst hasCaitou = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"caitou\");\nif (hasCaitou) {\n    ui.notifications.info(\"彩头生效：请手动给敌方目标施加 [流血] (消耗彩头)。\");\n}",
+                            "script": "// 默认给目标施加养血\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst stacks = 1 + (lvl - 1);\nconst eff = { id: \"yangxue\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\n\n// 层数作为 count 传入，changes 数值才会按层数乘算\nawait game.xjzl.api.effects.addEffect(args.target, eff, stacks);\n\n// 提示彩头流血\nconst hasCaitou = actor.effects.some(e => e.getFlag(\"xjzl-system\", \"slug\") === \"caitou\");\nif (hasCaitou) {\n    ui.notifications.info(\"彩头生效：请手动给敌方目标施加 [流血] (消耗彩头)。\");\n}",
                             "active": true
                         }
                     ],
@@ -643,57 +643,6 @@
                 "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
                 "system": {
                     "changes": []
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "蓄劲",
-                "description": "暴击骰-1。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "xujin",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "-1",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_neigong",
-                            "value": "-1",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "养血",
-                "description": "回合末回复气血。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "yangxue",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "flags.xjzl-system.regenHpTurnEnd",
-                            "value": "10",
-                            "type": "add"
-                        }
-                    ]
                 },
                 "showIcon": 2
             }
@@ -1079,7 +1028,7 @@
                         {
                             "label": "托起与护身",
                             "trigger": "hit",
-                            "script": "await game.xjzl.api.effects.removeEffect(args.target, \"prone\", 100);\n\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst stacks = 1 + (lvl - 1);\nconst eff = thisItem.effects.getName(\"护身\").toObject();\n\n// 层数作为 count 传入，changes 数值才会按层数乘算\nawait game.xjzl.api.effects.addEffect(args.target, eff, stacks);",
+                            "script": "await game.xjzl.api.effects.removeEffect(args.target, \"prone\", 100);\n\nconst lvl = Math.max(1, move.computedLevel || 1);\nconst stacks = 1 + (lvl - 1);\nconst eff = { id: \"hushen\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\n\n// 层数作为 count 传入，changes 数值才会按层数乘算\nawait game.xjzl.api.effects.addEffect(args.target, eff, stacks);",
                             "active": true
                         }
                     ],
@@ -1199,34 +1148,6 @@
         },
         "effects": [
             {
-                "name": "护身",
-                "description": "增加双防。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "hushen",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/江湖2.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.def_waigong",
-                            "value": "5",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.def_neigong",
-                            "value": "5",
-                            "type": "add"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
                 "name": "香醪",
                 "description": "消耗醉意代替内力，出招优势，暴击骰降低。",
                 "transfer": false,
@@ -1333,7 +1254,7 @@
                         {
                             "label": "暴击施加犹豫",
                             "trigger": "hit",
-                            "script": "if (args.isCrit) {\n    const eff = thisItem.effects.getName(\"犹豫\").toObject();\n    await game.xjzl.api.effects.addEffect(args.target, eff);\n}",
+                            "script": "if (args.isCrit) {\n    const eff = { id: \"youyu\", origin: thisItem.uuid, flags: { \"xjzl-system\": { maxStacks: 3 } } };\n    await game.xjzl.api.effects.addEffect(args.target, eff);\n}",
                             "active": true
                         }
                     ]
@@ -1446,34 +1367,6 @@
                             "key": "flags.xjzl-system.unstable",
                             "type": "override",
                             "value": "true"
-                        }
-                    ]
-                },
-                "showIcon": 2
-            },
-            {
-                "name": "犹豫",
-                "description": "暴击骰增加。",
-                "transfer": false,
-                "flags": {
-                    "xjzl-system": {
-                        "slug": "youyu",
-                        "stackable": true,
-                        "maxStacks": 3
-                    }
-                },
-                "img": "systems/xjzl-system/assets/icons/wuxue/江湖3.png",
-                "system": {
-                    "changes": [
-                        {
-                            "key": "system.combat.crit_waigong",
-                            "value": "1",
-                            "type": "add"
-                        },
-                        {
-                            "key": "system.combat.crit_neigong",
-                            "value": "1",
-                            "type": "add"
                         }
                     ]
                 },
