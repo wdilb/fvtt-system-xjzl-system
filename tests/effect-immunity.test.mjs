@@ -352,10 +352,10 @@ pass("时长通知仅刷新角色卡，不重复计算 AE；物资节点不参�
 
 // 使用真实物品脚本，避免只测试手写的状态数据。
 const AsyncScript = Object.getPrototypeOf(async function () {}).constructor;
-function moveScript(file, name, trigger) {
+function moveScript(file, name, trigger, ...bindings) {
   const items = JSON.parse(readFileSync(resolve(root, "data/wuxue", file + ".json"), "utf8"));
   const move = items.flatMap(item => item.system.moves).find(move => move.name === name);
-  return new AsyncScript("actor", "args", "thisItem", "move", move.scripts.find(s => s.trigger === trigger).script);
+  return new AsyncScript("actor", "args", "thisItem", "move", ...bindings, move.scripts.find(s => s.trigger === trigger).script);
 }
 
 {
@@ -442,28 +442,34 @@ for (const [bookName, move, slug, outputSlug, trigger] of [
   pass(bookName + "与普通状态叠层，重复施加只转化一次，移除后不残留监听");
 }
 
-for (const slug of ["hushen", "qingling"]) {
+for (const [file, move, slug, granted] of [
+  ["gongchuagn2026", "三叠瓦黛", "hushen", 3],
+  ["gunfa", "愚公落泪", "qingling", 1]
+]) {
+  const grant = moveScript(file, move, "attack");
+  const defend = slug === "hushen" ? moveScript(file, move, "preDefense", "Macros") : null;
   for (const stanceFirst of [true, false]) {
     const actor = makeActor();
     actor.effects.get = id => actor.effects.find(e => e.id === id);
-    for (const tiedToStance of [stanceFirst, !stanceFirst]) {
-      await ActiveEffectManager.addEffect(actor, {
-        id: slug, origin: tiedToStance ? "Item.stance" : "Item.regular",
-        flags: { "xjzl-system": { tiedToStance, maxStacks: 3 } }
-      }, 2);
-    }
+    if (!stanceFirst) await ActiveEffectManager.addEffect(actor, slug);
+    await grant(actor, {}, { uuid: "Item.stance" });
+    await actor.clearStanceTiedEffects("Item.stance");
+    if (stanceFirst) await ActiveEffectManager.addEffect(actor, slug);
     assert.equal(actor.effects.length, 1);
     const [effect] = actor.effects;
-    await actor.clearStanceTiedEffects("Item.stance");
-    assert.equal(effect.getFlag("xjzl-system", "stacks"), 3);
-    await ActiveEffectManager.removeEffect(actor, slug, 1);
-    await actor.clearStanceTiedEffects();
-    assert.equal(actor.effects.length, 1);
-    assert.equal(effect.getFlag("xjzl-system", "stacks"), stanceFirst ? 1 : 2);
-    assert.equal(effect.getFlag("xjzl-system", "tiedToStance"), false);
+    assert.equal(effect.getFlag("xjzl-system", "stacks"), granted + 1);
+    assert.equal(!!effect.getFlag("xjzl-system", "tiedToStance"), stanceFirst);
+    if (defend) {
+      await defend(actor, {}, { uuid: "Item.stance" }, null, { checkStance: () => true });
+    } else {
+      await ActiveEffectManager.removeEffect(actor, slug, 1);
+    }
+    assert.equal(effect.getFlag("xjzl-system", "stacks"), granted + (defend && !stanceFirst ? 1 : 0));
+    await actor.clearStanceTiedEffects("Item.otherStance");
+    assert.equal(actor.effects.length, stanceFirst ? 0 : 1);
   }
 }
-pass("护身、轻灵在两种施加顺序下按实际增加量记录架招层，解除时保留普通层");
+pass("护身、轻灵沿用同 slug 刷新，切换架招时整条移除绑定效果");
 
 {
   const actor = makeActor();

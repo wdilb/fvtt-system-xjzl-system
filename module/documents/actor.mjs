@@ -5444,19 +5444,9 @@ export class XJZLActor extends Actor {
   async clearStanceTiedEffects(excludeOrigin = null) {
     if (this.type === "container") return; //容器直接返回
 
-    const effectIds = [];
-    for (const effect of this.effects) {
-      if (!effect.getFlag("xjzl-system", "tiedToStance")) continue;
-      // 普通来源也能叠加护身或轻灵并刷新 origin，架招归属由实际获层时记录。
-      const origin = effect.getFlag("xjzl-system", "stanceOrigin") ?? effect.origin;
-      if (excludeOrigin && origin === excludeOrigin) continue;
-      const tied = effect.getFlag("xjzl-system", "stanceStacks");
-      if (tied > 0 && tied < effect.getFlag("xjzl-system", "stacks")) {
-        await ActiveEffectManager.removeEffect(this, effect.id, tied);
-      } else {
-        effectIds.push(effect.id);
-      }
-    }
+    const effectIds = this.effects
+      .filter(e => e.getFlag("xjzl-system", "tiedToStance") && (!excludeOrigin || e.origin !== excludeOrigin))
+      .map(e => e.id);
 
     if (effectIds.length > 0) {
       await this.deleteEmbeddedDocuments("ActiveEffect", effectIds);

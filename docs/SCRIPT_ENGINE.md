@@ -858,19 +858,9 @@ const change = status.system.changes[0]; // 命中返回可安全修改的深拷
 
 ### 随架招结束的效果
 
-将 `flags["xjzl-system"].tiedToStance` 设为 `true`，并用 `origin` 指定来源武学。下面的例子施加两层护身，首次施加时上限为三层。
+需要效果随架招结束时，将 `flags["xjzl-system"].tiedToStance` 设为 `true`，并用 `origin` 指定来源武学。
 
-```javascript
-await game.xjzl.api.effects.addEffect(actor, {
-  id: "hushen",
-  origin: thisItem.uuid,
-  flags: { "xjzl-system": { maxStacks: 3, tiedToStance: true } }
-}, 2);
-```
-
-消耗护身或轻灵时优先扣除架招获得的层数。解除架招时，其他来源的层数保留。
-
-用 `await actor.stopStance()` 解除架招并清理绑定效果。切换到其他武学的架招时也会清理原来的绑定效果。
+用 `await actor.stopStance()` 解除架招，系统会整条移除带有架招绑定的效果。切换武学架招时，系统会清理来源不同的绑定效果。
 
 ### 状态 flags
 
