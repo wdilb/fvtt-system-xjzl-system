@@ -17,11 +17,15 @@ globalThis.game = {
   users: { activeGM: { id: "gm" }, get: () => null },
   messages: { get: id => messageMap.get(id), get contents() { return [...messageMap.values()]; } },
   actors: { get: id => actors.get(id), tokens: {} },
-  i18n: { localize: key => key }
+  i18n: {
+    localize: key => key,
+    format: (key, data) => `${key}:${data.target}:${data.effect}`
+  }
 };
 globalThis.fromUuid = async uuid => byUuid.get(uuid) || null;
 globalThis.fromUuidSync = uuid => byUuid.get(uuid) || null;
 globalThis.ui = { notifications: { warn() {}, error() {}, info() {} } };
+globalThis.CONFIG = { XJZL: { damageTypes: { poison: "毒素" } }, statusEffects: { pain: { id: "pain", name: "剧痛" } } };
 
 const stubs = new Map([
   [resolve(root, "module/data/common.mjs"), { SCRIPT_TRIGGERS: {} }],
@@ -55,6 +59,37 @@ async function importModule(path) {
   return module.namespace;
 }
 const { ChatCardManager } = await importModule("module/managers/chat-manager.mjs");
+
+test("状态结算卡区分已施加、免疫与未施加，结果不带隐藏来源", () => {
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "applied", name: "目盲" }),
+    "XJZL.UI.EffectOutcomeApplied:对抗者:目盲");
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "immune", name: "目盲" }),
+    "XJZL.UI.EffectOutcomeImmune:对抗者:目盲");
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "unapplied", name: "目盲" }),
+    "XJZL.UI.EffectOutcomeUnapplied:对抗者:目盲");
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "resisted", name: "剧痛" }),
+    "XJZL.UI.EffectOutcomeResisted:对抗者:剧痛");
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "transformed", name: "缴械" }),
+    "XJZL.UI.EffectOutcomeTransformed:对抗者:缴械");
+  assert.equal(ChatCardManager._formatEffectOutcome("对抗者", { status: "unknown", name: "目盲" }),
+    "XJZL.UI.EffectOutcomeUnknown:对抗者:目盲");
+});
+
+test("状态结算直接使用管理器结果，伤害卡区分免疫与防御抵消", async () => {
+  const effectManager = stubs.get(resolve(root, "module/managers/active-effect-manager.mjs")).ActiveEffectManager;
+  effectManager._addEffectWithOutcome = async () => ({ status: "transformed", name: "缴械" });
+  const outcome = await ChatCardManager._applyEffectHelper({ isOwner: true }, "pain", { uuid: "ChatMessage.test" });
+  assert.deepEqual(outcome, [{ status: "transformed", name: "缴械" }]);
+
+  const immune = await ChatCardManager._applyResourceHelper({
+    applyDamage: async () => ({ hpLost: 0, mpLost: 0, hutiLost: 0, immune: true })
+  }, { value: 10, type: "poison" }, -1);
+  assert.match(immune, /免疫/);
+  const defended = await ChatCardManager._applyResourceHelper({
+    applyDamage: async () => ({ hpLost: 0, mpLost: 0, hutiLost: 0, immune: false })
+  }, { value: 10, type: "poison" }, -1);
+  assert.match(defended, /防御或抗性抵消/);
+});
 
 function actor(uuid, name, isOwner) {
   const value = { uuid, name, isOwner, hasPlayerOwner: true, ownership: { default: 0, "player-a": 3 }, system: {} };

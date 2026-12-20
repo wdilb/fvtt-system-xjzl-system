@@ -5,6 +5,13 @@ const RELATIONS = new Set(["self", "ally", "enemy"]);
 export const DAMAGE_IMMUNITY_TYPES = Object.freeze(["waigong", "neigong", "bleed", "poison", "mental", "fire", "liushi"]);
 const RULE_KINDS = new Set(["exact", "range", "damage", "manual"]);
 
+/** 判断当前用户是否能查看免疫来源文档或其所属文档。 */
+export function canViewImmunitySource(source, viewer = globalThis.game?.user) {
+  const observer = globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS?.OBSERVER ?? 2;
+  return !!viewer?.isGM || !!source?.testUserPermission?.(viewer, observer)
+    || !!source?.parent?.testUserPermission?.(viewer, observer);
+}
+
 function stringList(value, allowed = null) {
   if (!Array.isArray(value) || value.length === 0) return null;
   const validItems = value.filter(item => typeof item === "string" && item.trim()).map(item => item.trim());
@@ -34,8 +41,11 @@ function addStatusFilters(rule, input) {
 /** 将一个 AE 免疫条目校验为严格且不可放大权限的规范结构。 */
 export function normalizeImmunityRule(input) {
   if (!input || typeof input !== "object" || !RULE_KINDS.has(input.kind)) return null;
-  if (input.enabled === false) return { kind: input.kind, enabled: false };
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") return null;
+  if (input.enabled === false) {
+    const normalized = normalizeImmunityRule({ ...input, enabled: true });
+    return normalized ? { ...normalized, enabled: false } : null;
+  }
   const rule = { kind: input.kind, enabled: true };
 
   if (input.kind === "exact") {
@@ -63,7 +73,10 @@ export function normalizeImmunityRule(input) {
     }
     if (!addStatusFilters(rule, input)) return null;
   } else if (input.kind === "damage") {
-    const types = input.types === undefined ? [] : stringList(input.types, new Set(["all", ...DAMAGE_IMMUNITY_TYPES]));
+    // 表单保存会把单独勾选的内力流失编码为 types:[]，规范化须保持可重复读取。
+    const emptyTypesForMpLoss = Array.isArray(input.types) && input.types.length === 0 && input.mpLoss === true;
+    const types = input.types === undefined || emptyTypesForMpLoss
+      ? [] : stringList(input.types, new Set(["all", ...DAMAGE_IMMUNITY_TYPES]));
     if (input.types !== undefined && !types) return null;
     if (input.mpLoss !== undefined && typeof input.mpLoss !== "boolean") return null;
     if (!types?.length && input.mpLoss !== true) return null;

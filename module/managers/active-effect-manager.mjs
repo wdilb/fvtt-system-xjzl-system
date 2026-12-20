@@ -213,12 +213,27 @@ export class ActiveEffectManager {
         return this._addEffect(actor, effectDataOrId, count);
     }
 
+    /** 为结算卡返回本地施加结果，同时保留 addEffect 的既有返回契约。 */
+    static _addEffectWithOutcome(actor, effectDataOrId, count = 1) {
+        assertNoSyncScriptWrite("effects.addEffect", { document: actor?.name ?? "未知角色" });
+        return this._addEffect(actor, effectDataOrId, count, true);
+    }
+
     /** 在权限与免疫检查后创建、叠层或刷新效果。 */
-    static async _addEffect(actor, effectDataOrId, count = 1) {
-        if (!actor || !effectDataOrId) return;
+    static async _addEffect(actor, effectDataOrId, count = 1, withOutcome = false) {
+        const result = (status, effect, name) => withOutcome
+            ? { status, effect, name: name ?? effect?.name ?? effect?.id ?? "状态" }
+            : effect;
+        if (!actor || !effectDataOrId) return result("unapplied");
 
         // [权限拦截]
-        if (!actor.isOwner) return await xjzlSocket.executeAsGM("addEffect", actor.uuid, effectDataOrId, count);
+        if (!actor.isOwner) {
+            const delegated = await xjzlSocket.executeAsGM("addEffect", actor.uuid, effectDataOrId, count);
+            const sourceName = typeof effectDataOrId === "object"
+                ? effectDataOrId.name ?? effectDataOrId.id ?? "状态"
+                : CONFIG.statusEffects[effectDataOrId]?.name ?? effectDataOrId;
+            return withOutcome ? result("unknown", undefined, game.i18n.localize(sourceName)) : delegated;
+        }
 
         let effectData;
         // =====================================================
@@ -232,7 +247,7 @@ export class ActiveEffectManager {
 
             if (!statusData) {
                 console.warn(`XJZL ActiveEffectManager | 未找到系统状态 ID: ${effectDataOrId}`);
-                return;
+                return result("unapplied");
             }
             // 2. 克隆数据，防止修改 CONFIG
             effectData = foundry.utils.deepClone(statusData);
@@ -268,10 +283,10 @@ export class ActiveEffectManager {
             }
         }
         else {
-            return; // 无效输入
+            return result("unapplied"); // 无效输入
         }
 
-        if (!effectData) return;
+        if (!effectData) return result("unapplied");
         // game.i18n.localize 的特性是：如果找到了 key 就翻译，找不到就返回原字符串。
         // 所以即使外部已经翻译过了（传进来的是中文），再 localize 一次通常也只是返回中文本身，没有副作用。
         if (effectData.name) {
@@ -315,7 +330,7 @@ export class ActiveEffectManager {
         if (immunityResult.immune) {
             const statusName = game.i18n.localize(CONFIG.statusEffects[statusSlug]?.name ?? effectData.name ?? statusSlug ?? "状态");
             this._showScrollingText(actor, `免疫 ${statusName}`, "neutral");
-            return;
+            return result("immune", undefined, statusName);
         }
 
         // =====================================================
@@ -356,7 +371,7 @@ export class ActiveEffectManager {
                 if (reduced === 0) {
                     // 可选：飘字提示豁免
                     this._showScrollingText(actor, "忍耐豁免", "neutral");
-                    return;
+                    return result("resisted", undefined, effectData.name ?? "剧痛");
                 }
             }
         }
@@ -426,9 +441,9 @@ export class ActiveEffectManager {
 
             // 手动调用我们的 Socket 飘字 (绿色 +)
             // 确保无论是第 1 层还是第 N 层，视觉效果统一且所有人可见
-            if (!createdDocs?.[0]) return;
+            if (!createdDocs?.[0]) return result("unapplied", undefined, effectData.name);
             this._showScrollingText(actor, `+ ${displayLabel}`, "create");
-            return createdDocs[0];
+            return result("applied", createdDocs[0]);
         }
 
         // =====================================================
@@ -472,6 +487,7 @@ export class ActiveEffectManager {
             const isChanshou = existingEffect.getFlag("xjzl-system", "slug") === "chanshou";
 
             if (isChanshou && (currentStacks + count) >= 5) {
+                let conversionOutcome;
                 // 1. 删除 颤手 (静默)
                 await existingEffect.delete({ scrollingStatusText: false });
 
@@ -483,7 +499,7 @@ export class ActiveEffectManager {
                 if (jiaoxieData) {
                     // 强制缴械持续 1 回合（V14：rounds 单位 + turnStart 到期事件）
                     jiaoxieData.duration = { value: 1, units: "rounds", expiry: "turnStart", expired: false };
-                    await this.addEffect(actor, jiaoxieData);
+                    conversionOutcome = await this._addEffect(actor, jiaoxieData, 1, withOutcome);
                 }
 
                 // 3. 卸下所有已装备的武器
@@ -510,7 +526,10 @@ export class ActiveEffectManager {
                 }
 
                 // 终止后续逻辑
-                return;
+                if (withOutcome && conversionOutcome?.status && conversionOutcome.status !== "applied") {
+                    return result(conversionOutcome.status, undefined, conversionOutcome.name ?? jiaoxieData?.name);
+                }
+                return result("transformed", undefined, game.i18n.localize(CONFIG.statusEffects.jiaoxie?.name ?? "缴械"));
             }
             // =======================================================
 
@@ -530,14 +549,17 @@ export class ActiveEffectManager {
 
                 if (rageData) {
                     rageData.duration = { value: 1, units: "rounds", expiry: "turnStart", expired: false };
-                    await this.addEffect(actor, rageData);
+                    const conversion = await this._addEffect(actor, rageData, 1, withOutcome);
+                    if (withOutcome && conversion?.status !== "applied") {
+                        return result(conversion?.status ?? "unapplied", undefined, conversion?.name ?? rageData.name);
+                    }
                 }
 
                 // 3. 飘字提示
                 this._showScrollingText(actor, "心火焚身 -> 走火入魔!", "delete");
 
                 // 终止后续叠层逻辑
-                return;
+                return result("transformed", undefined, game.i18n.localize(CONFIG.statusEffects.rage?.name ?? "走火入魔"));
             }
             // =======================================================
 
@@ -652,10 +674,11 @@ export class ActiveEffectManager {
         // =====================================================
         // 只有当 updateData 不为空时才执行数据库操作 (节省性能)
         if (!foundry.utils.isEmpty(updateData)) {
-            return existingEffect.update(updateData);
+            const updated = await existingEffect.update(updateData);
+            return result("applied", updated ?? existingEffect);
         }
 
-        return existingEffect;
+        return result("applied", existingEffect);
     }
 
     /**

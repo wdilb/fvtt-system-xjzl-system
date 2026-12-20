@@ -6,7 +6,7 @@ import * as MacrosModule from "../utils/macros.mjs";
 import { xjzlSocket } from "../socket.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
 import { XJZLActiveEffect } from "./active-effect.mjs";
-import { getEffectDurationKind, getEffectSourceRelation, matchesRangeImmunity, normalizeImmunityRule } from "../utils/effect-immunity.mjs";
+import { canViewImmunitySource, getEffectDurationKind, getEffectSourceRelation, matchesRangeImmunity, normalizeImmunityRule } from "../utils/effect-immunity.mjs";
 import { CounterManager, createScriptCounters } from "../managers/counter-manager.mjs";
 import { ScriptInteractionManager } from "../managers/script-interaction-manager.mjs";
 import { isScriptAbortError, INTERACTION_DECISION, resolveInteractionDecision, XJZLScriptInteractionForbiddenError } from "../utils/script-interaction-policy.mjs";
@@ -1258,8 +1258,9 @@ export class XJZLActor extends Actor {
       this._effectImmunities.get(slug).add(sourceLabel);
       const sourceUuid = context?.uuid ?? null;
       if (!this._immunityRules.some(entry => entry.sourceUuid === sourceUuid
+        && (sourceUuid != null || entry.sourceLabel === sourceLabel)
         && entry.rule.kind === "exact" && entry.rule.slugs.length === 1 && entry.rule.slugs[0] === slug)) {
-        this._immunityRules.push({ rule: { kind: "exact", enabled: true, slugs: [slug] }, source: context, sourceUuid, sourceLabel });
+        this._immunityRules.push({ rule: { kind: "exact", enabled: true, slugs: [slug] }, source: context, sourceUuid, sourceInstanceUuid: context?.uuid ?? null, sourceLabel });
       }
     }
   }
@@ -1305,6 +1306,10 @@ export class XJZLActor extends Actor {
 
   /** 同步判定 AE 是否被当前来源免疫；仅使用实例字段，不猜名称或来源关系。 */
   checkEffectImmunity(effect, context = {}) {
+    // 物品被动直接作用于持有者。Actor 上的独立实例不能仅凭 transfer 判为被动。
+    if (effect?.parent?.documentName === "Item" && effect.transfer) {
+      return { immune: false, matches: [], status: null };
+    }
     const info = XJZLActiveEffect.getStatusInfo(effect, this);
     // 未分类技术标记不因稳定 slug 被误当状态；规则 AE 显式填写 statusCategory。
     const effectSlug = info?.slug ?? XJZLActiveEffect.getSystemStatusSlug(effect);
@@ -1347,14 +1352,17 @@ export class XJZLActor extends Actor {
 
   /** 返回带来源身份的只读免疫摘要；展示层可按权限筛选来源。 */
   getImmunitySummary({ viewer = game.user } = {}) {
-    return (this._immunityRules ?? []).map(({ rule, source, sourceUuid, sourceLabel }) => {
-      const observer = globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS?.OBSERVER ?? 2;
-      const canSeeSource = !!viewer?.isGM || !!source?.testUserPermission?.(viewer, observer)
-        || !!source?.parent?.testUserPermission?.(viewer, observer);
+    return (this._immunityRules ?? []).map(({ rule, source, sourceUuid, sourceInstanceUuid, sourceLabel }) => {
+      const canSeeSource = canViewImmunitySource(source, viewer);
+      const sourceEffect = source?.documentName === "ActiveEffect"
+        ? source
+        : (sourceInstanceUuid ? globalThis.fromUuidSync?.(sourceInstanceUuid) : null);
       return {
         rule: foundry.utils.deepClone(rule),
         sourceLabel: canSeeSource ? sourceLabel : null,
-        sourceUuid: canSeeSource ? sourceUuid : null
+        sourceUuid: canSeeSource ? sourceUuid : null,
+        sourceDurationLabel: canSeeSource && sourceEffect?.documentName === "ActiveEffect"
+          ? ActiveEffectManager.getDurationLabel(sourceEffect) : null
       };
     });
   }

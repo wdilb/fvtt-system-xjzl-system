@@ -762,13 +762,13 @@ await game.xjzl.api.effects.removeEffect(args.target, "prone", 1);
 
 给系统状态指定来源、时长或叠层上限时，传入带状态 `id` 的对象，只填写需要覆盖的字段。
 
-`addEffect` 返回 `undefined` 不等同于免疫：忍耐完全豁免剧痛、颤手转缴械、心火转走火入魔以及未创建成功也会走此返回路径。汇总结果只能表述为“未直接施加”；具体原因由结算提示说明，特殊转化可能已施加替代状态。
+`addEffect` 返回 `undefined` 不等同于免疫：忍耐完全豁免剧痛、颤手转缴械、心火转走火入魔以及未创建成功也会走此返回路径。脚本仅凭返回值只能判断“未直接施加”。请求卡使用内部结算结果区分免疫、豁免与转化，委托结果不明时不推断原因。
 
 消耗品的 `autoReplace` 按整份同类药效互斥：新 AE 全部被免疫时保留旧药效；只有部分被免疫时仍替换旧药效并施加允许的新效果，避免同时保留两份互斥药效。恢复资源、使用脚本和物品数量扣减仍按使用流程执行。
 
 ### 免疫规则
 
-在来源 AE 的 `flags["xjzl-system"].immunityRules` 中声明免疫。旧字段 `immunities` 仍可填写系统状态 slug 数组。来源本身可以是装备被动，无需标记为规则状态。
+AE 配置页将免疫规则保存到 `flags["xjzl-system"].immunityRules`。旧字段 `immunities` 仍可填写系统状态 slug 数组。
 
 系统状态沿用系统定义。自定义规则状态在同一命名空间填写稳定的 `slug` 和 `statusCategory: "custom"`，独立药效用 `"special"`。武学、内功生成合集时，普通自定义状态的 `tier` 默认取物品品级，模板可显式覆盖。技术标记不填分类，不参与净化。所有武器势共用 `wuqishi`，用 `weaponType` 和必要的 `weaponSubtype` 限定套路。
 
@@ -788,10 +788,10 @@ await game.xjzl.api.effects.removeEffect(args.target, "prone", 1);
 }
 ```
 
-每次派生计算从已应用 AE 重建规则。`enabled: false` 暂停单条规则。各规则独立生效，同一数组内任选其一，不同筛选条件须同时满足。
+物品被动可赋予免疫，自身不参与状态净化。每次派生计算从已应用 AE 重建规则。`enabled: false` 暂停单条规则。各规则独立生效，同一数组内任选其一，不同筛选条件须同时满足。
 
 - `exact` 按 `slugs` 指名，可免疫特殊状态。各状态独立判定，免疫禁足不免疫定身。
-- `range` 必填 `categories`，可选 `basic`、`powerful`、`custom`，始终排除特殊状态。仅选基础状态时可用 `subtype` 限定 `duration` 或 `stack`。可选 `tiers` 中的 1、2、3 分别表示人、地、天，未分级状态不满足品级限制。
+- `range` 必填 `categories`，可选 `basic`、`powerful`、`custom`，始终排除特殊状态。配置页默认选中这三类，保存时须选择品级或明确勾选“不限品级”。仅选基础状态时可用 `subtype` 限定 `duration` 或 `stack`。可选 `tiers` 中的 1、2、3 分别表示人、地、天，未分级状态不满足品级限制。
 - 两种规则均可用 `durations` 筛选目标期限（`finite`、`combatEnd`、`permanent`），用 `relations` 筛选施加者（`self`、`ally`、`enemy`）。仅文字写明脱战且无到期标记时无法识别为 `combatEnd`。关系不明或混合来源无法区分时，不按敌我整组净化。
 
 `damage.types` 支持 `waigong`、`neigong`、`bleed`、`poison`、`mental`、`fire`、`liushi`，`all` 展开为这些类型；`mpLoss:true` 只拦截内力流失，不拦截正常内力支付。`manual` 只供显示和显式查询，绝不自动拦截。
@@ -813,7 +813,7 @@ actor.registerImmunityRules([{ kind: "range", categories: ["basic"], "tiers": [1
 | `actor.checkEffectImmunity(effect, context?)` | 返回 `{ immune, matches, status }`，完整 AE 的同步纯查询 |
 | `actor.hasDamageImmunity(type)` / `hasMpLossImmunity()` | 查询伤害类型或内力流失免疫 |
 | `actor.hasManualImmunity(key)` | 查询手动条目，不自动拦截 |
-| `actor.getImmunitySummary({ viewer? })` | 只读规则摘要；无来源查看权限时隐藏来源名称和 UUID |
+| `actor.getImmunitySummary({ viewer? })` | 只读规则摘要。无来源查看权限时隐藏来源名称、UUID 和持续时间 |
 | `actor.cleanseImmuneEffects()` | 权威端串行移除现存匹配 AE 全部层数，返回 `{ id, slug, name }[]` |
 
 `addEffect` 在叠层、刷新、忍耐豁免和特殊转化前检查完整规则；直接创建 Actor AE 时也有兜底检查，Item 内嵌模板不受拦截。消耗品只有全部新药效都被免疫时才保留旧药效；部分被免疫仍替换旧药效并施加其余药效。免疫来源变更后系统排队清除现存匹配 Actor AE 的全部层数；来源失效不会恢复旧效果。手动规则不进入清理或自动拦截。

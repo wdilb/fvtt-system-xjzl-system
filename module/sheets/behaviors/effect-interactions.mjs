@@ -5,6 +5,7 @@
  * 设置持续时间、删除。原本内联在 XJZLCharacterSheet 中，此处抽出为
  * 普通函数，两张 Sheet 以委托方式调用，避免重复实现。
  */
+import { canViewImmunitySource, DAMAGE_IMMUNITY_TYPES } from "../../utils/effect-immunity.mjs";
 import { ActiveEffectManager } from "../../managers/active-effect-manager.mjs";
 import { XJZLActiveEffect } from "../../documents/active-effect.mjs";
 
@@ -66,10 +67,130 @@ export function prepareEffects(sheet, context) {
 
     context.temporaryEffects = temporaryEffects;
     context.passiveEffects = passiveEffects;
-    context.effectImmunities = (sheet.actor.effectImmunities ?? []).map(immunity => ({
-        ...immunity,
-        sourcesLabel: immunity.sources.join("、")
+    prepareImmunitySummary(sheet.actor, context);
+}
+
+/** 角色卡和详情窗口共用同一份按当前用户权限过滤的免疫摘要。 */
+function prepareImmunitySummary(actor, context) {
+    const immunityRows = new Map();
+    const list = values => values.join("、");
+    for (const { rule, sourceLabel, sourceUuid, sourceDurationLabel } of actor.getImmunitySummary?.() ?? []) {
+        const localize = key => game.i18n.localize(`XJZL.Effect.${key}`);
+        const names = rule.kind === "exact"
+            ? rule.slugs.map(slug => game.i18n.localize(CONFIG.statusEffects?.[slug]?.name ?? rule.labels?.[slug] ?? slug))
+            : rule.kind === "range"
+                ? [`${rule.categories.length === 3 ? localize("NonSpecial") : list(rule.categories.map(category => localize({ basic: "CategoryBasic", powerful: "CategoryPowerful", custom: "CategoryCustom" }[category])))}${rule.tiers?.length ? `（${list(rule.tiers.map(tier => localize(["", "TierHuman", "TierEarth", "TierHeaven"][tier]))) }）` : ""}`]
+                : rule.kind === "damage"
+                    ? [...(rule.types ?? []).map(type => game.i18n.localize(CONFIG.XJZL.damageTypes?.[type] ?? type)), ...(rule.mpLoss ? [localize("MpLoss")] : [])]
+                    : [rule.name];
+        const filters = [
+            rule.kind === "range" && rule.subtype ? game.i18n.format("XJZL.Effect.StatusSubtypeDetail", { subtype: localize(rule.subtype === "duration" ? "SubtypeDuration" : "SubtypeStack") }) : "",
+            rule.durations?.length ? game.i18n.format("XJZL.Effect.StatusDurationDetail", { values: list(rule.durations.map(value => localize({ finite: "DurationFinite", combatEnd: "DurationCombatEnd", permanent: "DurationPermanent" }[value]))) }) : "",
+            rule.relations?.length ? game.i18n.format("XJZL.Effect.StatusRelationDetail", { values: list(rule.relations.map(value => localize({ self: "RelationSelf", ally: "RelationAlly", enemy: "RelationEnemy" }[value]))) }) : "",
+            rule.consumableType ? game.i18n.format("XJZL.Effect.ConsumableTypeDetail", { type: game.i18n.localize(CONFIG.XJZL.consumableTypes?.[rule.consumableType] ?? rule.consumableType) }) : "",
+            rule.qualities?.length ? game.i18n.format("XJZL.Effect.QualityDetail", { values: list(rule.qualities.map(value => game.i18n.localize(CONFIG.XJZL.qualities?.[value] ?? String(value)))) }) : "",
+            rule.note ?? ""
+        ].filter(Boolean);
+        // 栏内压缩长清单，悬停仍能查到每项范围、条件和可见来源。
+        let summary = list(names);
+        if (rule.kind === "damage" && DAMAGE_IMMUNITY_TYPES.every(type => rule.types?.includes(type))) {
+            summary = localize(rule.mpLoss ? "AllDamageAndMp" : "AllDamageShort");
+        } else if (rule.kind === "range" && rule.categories.length === 3 && rule.tiers?.length) {
+            summary = game.i18n.format("XJZL.Effect.TierStates", {
+                tiers: list(rule.tiers.map(tier => localize(["", "TierHuman", "TierEarth", "TierHeaven"][tier])))
+            });
+        } else if (names.length > 2) {
+            summary = game.i18n.format("XJZL.Effect.ImmunityCount", { first: names[0], count: names.length });
+        }
+        const key = JSON.stringify(rule);
+        const existing = immunityRows.get(key);
+        const sourceLabels = new Set(existing?.sourceLabels ?? []);
+        const sourceEntries = new Map(existing?.sourceEntries ?? []);
+        if (sourceLabel) {
+            const label = `${sourceLabel}${sourceDurationLabel ? ` · ${sourceDurationLabel}` : ""}`;
+            sourceLabels.add(label);
+            if (sourceUuid) sourceEntries.set(sourceUuid, label);
+        }
+        immunityRows.set(key, {
+            kind: rule.kind === "manual" ? "manual" : "automatic",
+            category: rule.kind,
+            allDamage: rule.kind === "damage" && DAMAGE_IMMUNITY_TYPES.every(type => rule.types?.includes(type)),
+            name: summary,
+            conditional: !!(rule.durations || rule.relations || rule.subtype || rule.qualities),
+            baseDetails: [localize(rule.kind === "manual" ? "RuleManual" : "ImmunityAutomaticLabel"), list(names), ...filters],
+            sourceLabels,
+            sourceEntries
+        });
+    }
+    context.effectImmunities = [...immunityRows.values()].map(({ kind, name, category, allDamage, conditional, baseDetails, sourceLabels, sourceEntries }) => ({
+        category, allDamage,
+        kind, conditional,
+        targets: baseDetails[1], conditions: baseDetails.slice(2), sources: [...sourceLabels],
+        sourceEntries: [...sourceEntries],
+        name,
+        details: [...baseDetails, ...(sourceLabels.size ? [game.i18n.format("XJZL.Effect.ImmunitySourceDetail", { sources: list([...sourceLabels]) })] : [])].join("；")
     }));
+    context.automaticImmunities = context.effectImmunities.filter(immunity => immunity.kind === "automatic");
+    context.manualImmunities = context.effectImmunities.filter(immunity => immunity.kind === "manual");
+}
+
+/** 从人物或生物状态栏打开只读免疫详情，每次打开重新获取可见来源。 */
+export function openImmunityDetails() {
+    const summary = {};
+    prepareImmunitySummary(this.actor, summary);
+    const esc = text => foundry.utils.escapeHTML(String(text));
+    const label = key => game.i18n.localize("XJZL.UI." + key);
+    const group = (rows, key) => {
+        if (!rows.length) return "";
+        const cards = rows.map(row => {
+            const conditions = row.conditions.map(esc).join(" · ");
+            const linkLabels = new Set(row.sourceEntries.map(([, sourceLabel]) => sourceLabel));
+            const sources = [
+                ...row.sourceEntries.map(([uuid, sourceLabel]) => `<button type="button" class="immunity-source" data-source-uuid="${esc(uuid)}">${esc(sourceLabel)}</button>`),
+                ...row.sources.filter(sourceLabel => !linkLabels.has(sourceLabel)).map(esc)
+            ].join("、");
+            // 完整清单只在摘要省略了具体项目时展开，品级规则直接说明例外。
+            const extra = row.name === row.targets ? ""
+                : row.category === "range" ? label("ImmunityExceptSpecial")
+                : row.allDamage ? ""
+                : row.targets;
+            return `<article>
+                <div class="immunity-description"><strong>${esc(row.name)}</strong>
+                ${extra ? "<p>" + esc(extra) + "</p>" : ""}
+                ${conditions ? "<p>" + conditions + "</p>" : ""}
+                </div>
+                ${sources ? '<div class="immunity-origin">' + label("ImmunityOrigin") + " · " + sources + "</div>" : ""}
+            </article>`;
+        }).join("");
+        return `<section><header>${label(key)} <b>${rows.length}</b></header>${cards}</section>`;
+    };
+    return foundry.applications.api.DialogV2.wait({
+        classes: ["xjzl-immunity-dialog"],
+        position: { width: 400 },
+        window: { title: label("ImmunityDetails") },
+        content: `<div class="xjzl-immunity-record">
+            <div class="immunity-owner">${esc(this.actor.name)}</div>
+            ${group(summary.automaticImmunities, "ImmunityAutomatic")}
+            ${group(summary.manualImmunities, "ImmunityManual")}
+            ${summary.effectImmunities.length ? "" : label("NoActiveImmunities")}
+        </div>`,
+        buttons: [{ action: "close", label: label("CloseImmunities"), default: true }],
+        render: (_event, dialog) => {
+            if (dialog.element.dataset.immunitySourceListener) return;
+            dialog.element.dataset.immunitySourceListener = "true";
+            dialog.element.addEventListener("click", async event => {
+                const button = event.target.closest(".immunity-source");
+                if (!button) return;
+                event.preventDefault();
+                const source = await fromUuid(button.dataset.sourceUuid);
+                if (!source || !canViewImmunitySource(source)) {
+                    ui.notifications.warn(label("ImmunitySourceUnavailable"));
+                    return;
+                }
+                source.sheet?.render(true);
+            });
+        }
+    });
 }
 
 /**

@@ -69,6 +69,11 @@ globalThis.foundry = {
   data: { fields: {} },
   applications: {
     api: { ApplicationV2: class {}, HandlebarsApplicationMixin: base => base },
+    sheets: { ActiveEffectConfig: class {
+      constructor(options = {}) { Object.assign(this, options); }
+      async _preparePartContext(partId, context) { return context; }
+      _processFormData() { return {}; }
+    } },
     handlebars: { renderTemplate: async (path, data) => { cards.push(data); return "card"; } }
   },
   utils: {
@@ -151,7 +156,8 @@ const { ActiveEffectManager } = await importModule("module/managers/active-effec
 const { XJZLActor } = await importModule("module/documents/actor.mjs");
 const { XJZLItem } = await importModule("module/documents/item.mjs");
 const { EffectSelectionDialog } = await importModule("module/applications/effect-selection-dialog.mjs");
-const { prepareEffects } = await importModule("module/sheets/behaviors/effect-interactions.mjs");
+const { prepareEffects, openImmunityDetails } = await importModule("module/sheets/behaviors/effect-interactions.mjs");
+const { XJZLActiveEffectConfig } = await importModule("module/sheets/active-effect-config.mjs");
 game.xjzl.api.effects = ActiveEffectManager;
 
 function makeActor() {
@@ -320,9 +326,25 @@ actor.registerEffectImmunities(["blind"], { name: "来源一" });
 actor.registerEffectImmunities(["blind"], { name: "来源二" });
 const context = {};
 prepareEffects({ actor }, context);
-assert.equal(context.effectImmunities[0].sourcesLabel, "来源一、来源二");
+assert.equal(context.effectImmunities[0].name, "目盲");
+assert.equal(context.effectImmunities[0].kind, "automatic");
+assert.equal(context.effectImmunities[0].details.includes("来源一"), false);
 assert.deepEqual(actor.getEffectImmunitySources("blind"), ["来源一", "来源二"]);
-pass("免疫来源按中文分隔符展示，原始来源数组保留");
+{
+  // GM 可见来源时才会执行来源拼接，普通玩家的隐藏来源路径无法覆盖此分支。
+  const visible = {};
+  const user = game.user;
+  try {
+    game.user = { ...user, isGM: true };
+    prepareEffects({ actor }, visible);
+  } finally {
+    game.user = user;
+  }
+  assert.equal(visible.automaticImmunities.length, 1);
+  assert.match(visible.automaticImmunities[0].details, /来源：来源一、来源二/);
+  pass("仅提供免疫时，角色卡可合并并显示有权查看的来源");
+}
+pass("免疫摘要显示自动规则并遵守来源权限，原始来源数组保留");
 
 const originalGetStatusSlug = XJZLActiveEffect.getSystemStatusSlug;
 let lookups = 0;
@@ -449,9 +471,85 @@ pass("武器势统一身份并按招式 weaponType 计入每层命中，其他�
 assert.deepEqual(normalizeImmunityRule({ kind: "exact", slugs: ["pain", "pain"], durations: ["finite"] }), {
   kind: "exact", enabled: true, slugs: ["pain"], durations: ["finite"]
 });
+assert.deepEqual(normalizeImmunityRule({ kind: "manual", key: "launch", name: "击飞", enabled: false }), {
+  kind: "manual", enabled: false, key: "launch", name: "击飞"
+});
 assert.equal(normalizeImmunityRule({ kind: "range", categories: ["special"] }), null);
 assert.equal(normalizeImmunityRule({ kind: "damage", types: [] }), null);
-assert.equal(normalizeImmunityRule({ kind: "damage", mpLoss: true }).mpLoss, true);
+const savedMpLossRule = normalizeImmunityRule({ kind: "damage", mpLoss: true });
+assert.deepEqual(savedMpLossRule, { kind: "damage", enabled: true, types: [], mpLoss: true });
+assert.deepEqual(normalizeImmunityRule(savedMpLossRule), savedMpLossRule);
+{
+  const status = new XJZLActiveEffect({
+    name: "自制状态", flags: { "xjzl-system": { slug: "world-custom", statusCategory: "custom" } }
+  });
+  const hiddenStatus = new XJZLActiveEffect({
+    name: "隐藏状态", flags: { "xjzl-system": { slug: "hidden-custom", statusCategory: "custom" } }
+  });
+  game.items = [
+    { name: "测试物品", visible: true, effects: [status] },
+    { name: "不可见物品", visible: false, effects: [hiddenStatus] }
+  ];
+  const config = new XJZLActiveEffectConfig({ document: {
+    id: "picker", name: "指定免疫",
+    flags: { "xjzl-system": { immunityRules: [{ kind: "exact", slugs: ["blind"] }] } }
+  } });
+  const context = await config._preparePartContext("xjzl", {});
+  assert.deepEqual(context.xjzl.immunityRules[0].availableItemStatusOptions, [
+    { value: "world-custom", name: "自制状态", label: "测试物品 · 自制状态" }
+  ]);
+  assert.equal(XJZLActiveEffectConfig.DEFAULT_OPTIONS.actions.addImmunitySlug, XJZLActiveEffectConfig.prototype._onAddImmunitySlug);
+  config._pendingImmunityRule = { kind: "range", enabled: true, categories: [] };
+  const draft = await config._preparePartContext("xjzl", {});
+  for (const row of draft.xjzl.immunityRules) {
+    assert.deepEqual(row.categoryOptions.filter(choice => choice.selected).map(choice => choice.value),
+      ["basic", "powerful", "custom"]);
+    assert.equal(row.allTiers, false);
+  }
+  game.items = [];
+  pass("指定免疫提供世界物品状态选择和手动 slug 入口");
+}
+{
+  const config = new XJZLActiveEffectConfig({ document: {
+    id: "legacy", name: "旧规则",
+    flags: { "xjzl-system": { immunityRules: [
+      { kind: "range", tiers: [1, 2] },
+      { kind: "range", categories: ["basic", "special"], tiers: [1, 2] },
+      { kind: "range", categories: { basic: true }, tiers: [1, 2] }
+    ] } }
+  } });
+  const context = await config._preparePartContext("xjzl", {});
+  assert.ok(context.xjzl.immunityRules.every(rule => rule.isInvalid));
+  assert.ok(context.xjzl.immunityRules.every(rule => rule.categoryOptions === undefined));
+  const rows = [0, 1, 2].map(index => ({
+    dataset: { index: String(index), invalid: "true", draft: "false" },
+    remove() { rows.splice(rows.indexOf(this), 1); }
+  }));
+  config.form = { querySelectorAll: () => rows };
+  config.submit = async () => { throw new Error("删除时不应提交"); };
+  while (rows.length) {
+    const row = rows[0];
+    await config._onDeleteImmunityRule(null, { dataset: { index: row.dataset.index }, closest: () => row });
+  }
+  const saved = config._processFormData(null, config.form, {});
+  assert.deepEqual(saved.flags["xjzl-system"].immunityRules, []);
+  pass("畸形无效规则只读显示；多条可连续删除并统一保存");
+}
+{
+  const actor = makeActor();
+  actor.system.resources = { hp: { value: 10, max: 10 }, mp: { value: 12, max: 20 }, rage: { value: 0, max: 10 } };
+  actor.effects.push(new XJZLActiveEffect({
+    name: "内力流失免疫", statuses: new Set(), flags: { "xjzl-system": { immunityRules: [savedMpLossRule] } }
+  }, { parent: actor }));
+  actor.prepareDerivedData();
+  actor.xjzlStatuses = { regenMpTurnStart: -4 };
+  actor.changeResources = async updates => {
+    for (const [path, value] of Object.entries(updates)) setProperty(actor, path, value);
+  };
+  await actor.processRegen("TurnStart");
+  assert.equal(actor.system.resources.mp.value, 12);
+  pass("内力流失单项规则经 AE 加载后可拦截负恢复");
+}
 {
   const target = makeActor();
   target.prepareDerivedData();
@@ -466,6 +564,106 @@ assert.equal(normalizeImmunityRule({ kind: "damage", mpLoss: true }).mpLoss, tru
   }
   pass("仅按标识查询不推断实例期限，完整状态仍按期限匹配");
 }
+{
+  const api = foundry.applications.api;
+  const dialog = api.DialogV2;
+  const escape = foundry.utils.escapeHTML;
+  try {
+    api.DialogV2 = { wait: options => options };
+    foundry.utils.escapeHTML = text => text.replaceAll("<", "&lt;");
+    const actor = { name: "测试角色", getImmunitySummary: () => [
+      { rule: { kind: "exact", slugs: ["blind"] }, sourceLabel: "护目", sourceUuid: "Item.visible", sourceDurationLabel: "2回合" },
+      { rule: { kind: "manual", name: "击飞", note: "<手动>" }, sourceLabel: null }
+    ] };
+    const options = openImmunityDetails.call({ actor });
+    for (const text of ["测试角色", "目盲", "data-source-uuid=\"Item.visible\"", "护目 · 2回合", "手动判定", "击飞", "&lt;手动"]) assert.ok(options.content.includes(text), text);
+    assert.ok(!options.content.includes("<手动>"));
+    let clickHandler;
+    const element = {
+      dataset: {},
+      addEventListener: (_type, handler) => { clickHandler = handler; }
+    };
+    options.render(null, { element });
+    const opened = {
+      visible: true,
+      testUserPermission: (_user, level) => level === 2,
+      sheet: { render: force => { opened.rendered = force; } }
+    };
+    registry.set("Item.visible", opened);
+    await clickHandler({ target: { closest: () => ({ dataset: { sourceUuid: "Item.visible" } }) }, preventDefault() {} });
+    assert.equal(opened.rendered, true);
+    const unavailable = {
+      visible: false,
+      testUserPermission: () => false,
+      sheet: { render() { throw new Error("不可见来源不应打开"); } }
+    };
+    registry.set("Item.hidden", unavailable);
+    await clickHandler({ target: { closest: () => ({ dataset: { sourceUuid: "Item.hidden" } }) }, preventDefault() {} });
+    assert.equal(notifications.at(-1), "来源文档已删除或当前账号无权查看。");
+    registry.delete("Item.visible");
+    registry.delete("Item.hidden");
+    const viewer = game.user;
+    try {
+      game.user = { isGM: true };
+      const before = notifications.length;
+      await clickHandler({ target: { closest: () => ({ dataset: { sourceUuid: "Item.visible" } }) }, preventDefault() {} });
+      assert.equal(notifications.length, before + 1);
+      assert.equal(notifications.at(-1), "来源文档已删除或当前账号无权查看。");
+    } finally {
+      game.user = viewer;
+    }
+  } finally {
+    api.DialogV2 = dialog;
+    foundry.utils.escapeHTML = escape;
+  }
+  pass("免疫窗口分组展示状态、可见来源和转义后的手动说明");
+}
+{
+  const api = foundry.applications.api;
+  const dialog = api.DialogV2;
+  const escape = foundry.utils.escapeHTML;
+  const previousUser = game.user;
+  let source;
+  try {
+    api.DialogV2 = { wait: options => options };
+    foundry.utils.escapeHTML = text => text.replaceAll("<", "&lt;");
+    const viewer = { id: "player", isGM: false, permission: 2 };
+    game.user = viewer;
+    let opened = 0;
+    source = {
+      documentName: "Item", uuid: "Item.permission-change", name: "护目",
+      testUserPermission: (user, level) => user.permission >= level,
+      sheet: { render: () => { opened++; } }
+    };
+    const actor = Object.assign(Object.create(XJZLActor.prototype), {
+      name: "测试角色",
+      _immunityRules: [{
+        rule: { kind: "exact", enabled: true, slugs: ["blind"] },
+        source, sourceUuid: source.uuid, sourceLabel: source.name
+      }]
+    });
+    registry.set(source.uuid, source);
+    const options = openImmunityDetails.call({ actor });
+    assert.equal(actor.getImmunitySummary()[0].sourceUuid, source.uuid);
+    let clickHandler;
+    const element = { dataset: {}, addEventListener: (_type, handler) => { clickHandler = handler; } };
+    options.render(null, { element });
+    viewer.permission = 1;
+    assert.equal(actor.getImmunitySummary()[0].sourceUuid, null);
+    await clickHandler({
+      target: { closest: () => ({ dataset: { sourceUuid: source.uuid } }) },
+      preventDefault() {}
+    });
+    assert.equal(opened, 0);
+    assert.equal(notifications.at(-1), "来源文档已删除或当前账号无权查看。");
+  } finally {
+    if (source) registry.delete(source.uuid);
+    game.user = previousUser;
+    api.DialogV2 = dialog;
+    foundry.utils.escapeHTML = escape;
+  }
+  pass("免疫详情弹窗打开后来源权限降为 LIMITED 时旧链接仍会被拦截");
+}
 const ruleActor = makeActor();
 const ruleSource = new XJZLActiveEffect({
   name: "免疫来源", statuses: new Set(), flags: { "xjzl-system": { immunityRules: [
@@ -478,6 +676,27 @@ const ruleSource = new XJZLActiveEffect({
 }, { parent: ruleActor });
 ruleActor.effects.push(ruleSource);
 ruleActor.prepareDerivedData();
+{
+  const summary = {};
+  prepareEffects({ actor: {
+    appliedEffects: [],
+    getImmunitySummary: () => [
+      { rule: normalizeImmunityRule({ kind: "damage", types: ["all"], mpLoss: true }) },
+      { rule: normalizeImmunityRule({ kind: "range", categories: ["basic", "powerful", "custom"], tiers: [1, 2] }) }
+    ]
+  } }, summary);
+  assert.equal(summary.effectImmunities[0].name, "全部伤害及内力流失");
+  assert.match(summary.effectImmunities[0].details, /毒素伤害/);
+  assert.equal(summary.effectImmunities[1].name, "人级、地级状态");
+  assert.match(summary.effectImmunities[1].details, /非特殊状态/);
+  pass("免疫栏压缩长名称，详情保留伤害类型和特殊状态边界");
+}
+{
+  const special = { transfer: true, flags: { "xjzl-system": { slug: "med-buff-yinjian", statusCategory: "special" } } };
+  assert.equal(ruleActor.checkEffectImmunity({ ...special, parent: { documentName: "Item" } }).immune, false);
+  assert.equal(ruleActor.checkEffectImmunity({ ...special, parent: { documentName: "Actor" } }).immune, true);
+  pass("指名免疫只拦截实际状态，物品被动即使保留特殊分类也不受影响");
+}
 assert.equal(ruleActor.checkEffectImmunity({ id: "yangxue", statuses: ["yangxue"] }).immune, true);
 assert.equal(ruleActor.checkEffectImmunity({ id: "blind", statuses: ["blind"] }).immune, false);
 assert.equal(ruleActor.checkEffectImmunity({ id: "unconscious", statuses: ["unconscious"] }).immune, false);
@@ -511,6 +730,48 @@ assert.equal(ruleActor.effects.includes(existingPain), false);
 assert.deepEqual(await ruleActor.cleanseImmuneEffects(), []);
 assert.equal(ruleActor.checkEffectImmunity({ statuses: ["blind"] }).immune, true);
 pass("规则免疫严格校验、范围排除特殊状态，支持伤害、内力流失及只读手动查询");
+
+{
+  const immune = await ActiveEffectManager._addEffectWithOutcome(ruleActor, pain);
+  assert.equal(immune.status, "immune");
+  const resilient = makeActor();
+  resilient.system.skills.rennai = { total: 1 };
+  const resisted = await ActiveEffectManager._addEffectWithOutcome(resilient, pain);
+  assert.equal(resisted.status, "resisted");
+  const transformed = makeActor();
+  transformed.effects.push(new XJZLActiveEffect({
+    name: "颤手", flags: { "xjzl-system": { slug: "chanshou", stackable: true, stacks: 4 } }, system: { changes: [] }
+  }, { parent: transformed }));
+  const result = await ActiveEffectManager._addEffectWithOutcome(transformed, {
+    name: "颤手", flags: { "xjzl-system": { slug: "chanshou", stackable: true } }, system: { changes: [] }
+  });
+  assert.equal(result.status, "transformed");
+  assert.equal(result.name, game.i18n.localize(CONFIG.statusEffects.jiaoxie.name));
+  pass("状态施加结果直接区分免疫、忍耐豁免和状态转化");
+}
+for (const useOutcome of [false, true]) {
+  const actor = makeActor();
+  actor.registerEffectImmunities(["jiaoxie"]);
+  const weapon = { id: "weapon", type: "weapon", system: { equipped: true } };
+  actor.items = [weapon];
+  actor.updateEmbeddedDocuments = async (_type, updates) => {
+    for (const update of updates) {
+      const item = actor.items.find(entry => entry.id === update._id);
+      if (item) item.system.equipped = update["system.equipped"];
+    }
+  };
+  actor.effects.push(new XJZLActiveEffect({
+    name: "颤手", flags: { "xjzl-system": { slug: "chanshou", stackable: true, stacks: 4 } }, system: { changes: [] }
+  }, { parent: actor }));
+  const incoming = { name: "颤手", flags: { "xjzl-system": { slug: "chanshou", stackable: true } }, system: { changes: [] } };
+  const outcome = useOutcome
+    ? await ActiveEffectManager._addEffectWithOutcome(actor, incoming)
+    : await ActiveEffectManager.addEffect(actor, incoming);
+  assert.equal(weapon.system.equipped, false);
+  assert.equal(hasSlug(actor, "chanshou"), false);
+  if (useOutcome) assert.equal(outcome.status, "immune");
+}
+pass("缴械被免疫时，普通与结算结果入口仍都会按颤手规则卸下武器");
 
 {
   const target = makeActor();

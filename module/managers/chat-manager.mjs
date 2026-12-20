@@ -3717,7 +3717,7 @@ export class ChatCardManager {
                             // 不能被"零输入"提示遮盖；仅在确认无任何损失时才给出零输入/被抵消说明
                             const lossText = losses.length > 0
                                 ? losses.join(", ")
-                                : (amount === 0 ? "零输入" : "被抗性抵消");
+                                : (damageResult.immune ? "免疫" : (amount === 0 ? "零输入" : "被防御或抗性抵消"));
 
                             html += `<div style="font-size:0.8em; margin-top:5px; padding:2px; background:rgba(255,0,0,0.1); color:#8b0000; border-radius:4px;">
                                 <i class="fas fa-bolt"></i> 受到 <b>${amount}</b> 点${typeLabel}伤害<br>
@@ -4101,14 +4101,14 @@ export class ChatCardManager {
 
         // 给发起者加状态 (Self Effect)
         if (config.selfEffect) {
-            const result = await ChatCardManager._applyEffectHelper(attacker, config.selfEffect, message);
-            if (result) logs.push(`发起者获得: [${result}]`);
+            const results = await ChatCardManager._applyEffectHelper(attacker, config.selfEffect, message);
+            logs.push(...results.map(result => ChatCardManager._formatEffectOutcome("发起者", result)));
         }
 
         // 给对抗者加状态 (Target Effect)
         if (config.targetEffect) {
-            const result = await ChatCardManager._applyEffectHelper(defender, config.targetEffect, message);
-            if (result) logs.push(`对抗者获得: [${result}]`);
+            const results = await ChatCardManager._applyEffectHelper(defender, config.targetEffect, message);
+            logs.push(...results.map(result => ChatCardManager._formatEffectOutcome("对抗者", result)));
         }
 
         // === B. 处理资源 (Case 3 & 4) ===
@@ -4136,14 +4136,13 @@ export class ChatCardManager {
 
     // --- 辅助：安全应用 AE ---
     static async _applyEffectHelper(actor, effectRef, message) {
-        // JSDoc 声明支持数组（如 ["prone", "fushen"]），逐个应用后拼接结果名
+        // JSDoc 声明支持数组（如 ["prone", "fushen"]），保留每项实际结算结果供卡片说明。
         if (Array.isArray(effectRef)) {
-            const names = [];
+            const results = [];
             for (const ref of effectRef) {
-                const name = await ChatCardManager._applyEffectHelper(actor, ref, message);
-                if (name) names.push(name);
+                results.push(...await ChatCardManager._applyEffectHelper(actor, ref, message));
             }
-            return names.join("、");
+            return results;
         }
 
         let effectData = {};
@@ -4182,12 +4181,22 @@ export class ChatCardManager {
         // 5. 调用你的管理器；请求卡可在对象中携带一次性叠层数。
         const count = Number(effectData.count);
         delete effectData.count;
-        const created = await ActiveEffectManager.addEffect(
+        const outcome = await ActiveEffectManager._addEffectWithOutcome(
             actor,
             effectData,
             Number.isInteger(count) && count > 0 ? count : 1
         );
-        return created ? created.name : null;
+        return [{ status: outcome.status, name: outcome.name ?? effectData.name ?? effectData.id ?? "状态" }];
+    }
+
+    /** 把实际状态施加结果写入当前结算日志，不把未知失败归类为免疫。 */
+    static _formatEffectOutcome(targetLabel, result) {
+        const key = result.status === "applied" ? "XJZL.UI.EffectOutcomeApplied"
+            : result.status === "immune" ? "XJZL.UI.EffectOutcomeImmune"
+                : result.status === "resisted" ? "XJZL.UI.EffectOutcomeResisted"
+                    : result.status === "transformed" ? "XJZL.UI.EffectOutcomeTransformed"
+                        : result.status === "unknown" ? "XJZL.UI.EffectOutcomeUnknown" : "XJZL.UI.EffectOutcomeUnapplied";
+        return game.i18n.format(key, { target: targetLabel, effect: result.name });
     }
 
     /**
@@ -4291,9 +4300,11 @@ export class ChatCardManager {
             if (damageResult.mpLost > 0) losses.push(`${damageResult.mpLost} 内力`);
             if (damageResult.hutiLost > 0) losses.push(`${damageResult.hutiLost} 护体`);
 
-            // 如果数值全为0，说明被抗性完全抵消
+            if (damageResult.immune) return `承受 ${val} ${typeLabel}伤害 (免疫)`;
+
+            // 如果数值全为0，说明被防御或抗性完全抵消
             if (losses.length === 0) {
-                return `承受 ${val} ${typeLabel}伤害 (被抵消)`;
+                return `承受 ${val} ${typeLabel}伤害 (被防御或抗性抵消)`;
             }
             return `承受 ${val} ${typeLabel}伤害 (实扣: ${losses.join(", ")})`;
 

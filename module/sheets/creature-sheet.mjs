@@ -2,7 +2,7 @@
  * 野兽/怪物 专用角色卡
  */
 import { localizeConfig } from "../utils/utils.mjs";
-import { prepareEffects, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
+import { prepareEffects, openImmunityDetails, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
 import { CreatureCheckEditor } from "../applications/creature-check-editor.mjs";
 import { prepareCounterBadge, openCounterManagerForActor } from "./behaviors/counter-interactions.mjs";
@@ -37,6 +37,7 @@ export class XJZLCreatureSheet extends HandlebarsApplicationMixin(ActorSheetV2) 
             // 统一特性配置面板；内部沿用 attack 面板键以保留窗口展开状态
             toggleAbilityPanel: XJZLCreatureSheet.prototype._onToggleAbilityPanel,
             // 特效交互（与人物卡一致）
+            openImmunityDetails,
             deleteEffect: XJZLCreatureSheet.prototype._onDeleteEffect,
             // 设为常用
             togglePinnedAbility: XJZLCreatureSheet.prototype._onTogglePinnedAbility,

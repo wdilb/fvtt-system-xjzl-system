@@ -51,6 +51,151 @@
             </div>
         </fieldset>
 
+        <fieldset class="xjzl-effect-status-fields" {{#if xjzl.isItemPassive}}hidden{{/if}}>
+            <legend>{{localize "XJZL.Effect.StatusRules"}} <i class="fas fa-circle-question" tabindex="0" data-tooltip="XJZL.Effect.StatusDataHint"></i></legend>
+
+            {{#if xjzl.isSystemStatus}}
+
+            <div class="form-group"><label>{{localize "XJZL.Effect.StatusCategory"}}</label><div class="form-fields"><input type="text" value="{{xjzl.statusCategoryLabel}}" disabled></div></div>
+            {{#if xjzl.statusSubtype}}<div class="form-group"><label>{{localize "XJZL.Effect.StatusSubtype"}}</label><div class="form-fields"><input type="text" value="{{xjzl.statusSubtypeLabel}}" disabled></div></div>{{/if}}
+            <div class="form-group"><label>{{localize "XJZL.Effect.Tier"}}</label><div class="form-fields"><input type="text" value="{{xjzl.tierLabel}}" disabled></div></div>
+            {{else}}
+            <div class="form-group">
+                <label>{{localize "XJZL.Effect.StatusCategory"}}</label>
+                <div class="form-fields">
+                    <select name="flags.xjzl-system.statusCategory">
+                        <option value="" {{#unless xjzl.statusCategory}}selected{{/unless}}>{{localize "XJZL.Effect.NotAStatus"}}</option>
+                        {{#if (eq xjzl.statusCategory "basic")}}<option value="basic" {{#if (eq xjzl.statusCategory "basic")}}selected{{/if}}>{{localize "XJZL.Effect.CategoryBasic"}}</option>{{/if}}
+                        {{#if (eq xjzl.statusCategory "powerful")}}<option value="powerful" {{#if (eq xjzl.statusCategory "powerful")}}selected{{/if}}>{{localize "XJZL.Effect.CategoryPowerful"}}</option>{{/if}}
+                        <option value="special" {{#if (eq xjzl.statusCategory "special")}}selected{{/if}}>{{localize "XJZL.Effect.SpecialOption"}}</option>
+                        <option value="custom" {{#if (eq xjzl.statusCategory "custom")}}selected{{/if}}>{{localize "XJZL.Effect.OrdinaryOption"}}</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group" data-status-subtype-fields {{#unless (eq xjzl.statusCategory "basic")}}hidden{{/unless}}><label>{{localize "XJZL.Effect.StatusSubtype"}}</label><div class="form-fields"><select name="flags.xjzl-system.statusSubtype">
+                <option value="" {{#unless xjzl.statusSubtype}}selected{{/unless}}>{{localize "XJZL.Effect.ChooseSubtype"}}</option>
+                <option value="duration" {{#if (eq xjzl.statusSubtype "duration")}}selected{{/if}}>{{localize "XJZL.Effect.SubtypeDuration"}}</option>
+                <option value="stack" {{#if (eq xjzl.statusSubtype "stack")}}selected{{/if}}>{{localize "XJZL.Effect.SubtypeStack"}}</option>
+            </select></div></div>
+            <div class="form-group" data-status-tier {{#unless xjzl.statusCategory}}hidden{{/unless}}><label data-tooltip="XJZL.Effect.TierInheritanceHint">{{localize "XJZL.Effect.Tier"}}</label><div class="form-fields"><select name="flags.xjzl-system.tier">
+                <option value="" {{#unless xjzl.tier}}selected{{/unless}}>{{localize "XJZL.Effect.TierUnspecified"}}</option>
+                <option value="1" {{#if (eq xjzl.tier 1)}}selected{{/if}}>{{localize "XJZL.Effect.TierHuman"}}</option>
+                <option value="2" {{#if (eq xjzl.tier 2)}}selected{{/if}}>{{localize "XJZL.Effect.TierEarth"}}</option>
+                <option value="3" {{#if (eq xjzl.tier 3)}}selected{{/if}}>{{localize "XJZL.Effect.TierHeaven"}}</option>
+            </select></div></div>
+            {{/if}}
+        </fieldset>
+
+        <fieldset class="xjzl-effect-immunity-fields">
+            <legend>{{localize "XJZL.Effect.ImmunityRules"}} <i class="fas fa-circle-question" tabindex="0" data-tooltip="XJZL.Effect.ImmunityRulesHint"></i></legend>
+
+            {{#each xjzl.immunityRules as |rule|}}
+            {{#if rule.isInvalid}}
+            <article class="xjzl-immunity-rule xjzl-immunity-rule-invalid" data-index="{{rule.index}}" data-draft="false" data-invalid="true">
+                <p class="notes">{{localize "XJZL.Effect.InvalidImmunityRule"}}</p>
+                <button type="button" data-action="deleteImmunityRule" data-index="{{rule.index}}" aria-label="{{localize 'XJZL.Effect.DeleteRule'}}"><i class="fas fa-trash"></i> {{localize "XJZL.Effect.DeleteRule"}}</button>
+            </article>
+            {{else}}
+            <article class="xjzl-immunity-rule" data-kind="{{rule.kind}}" data-index="{{rule.index}}" data-draft="{{rule.isDraft}}" data-invalid="{{rule.isInvalid}}">
+
+                <header class="xjzl-immunity-rule-heading">
+                    <select data-immunity-field="kind" {{#if (eq rule.kind "exact")}}data-tooltip="XJZL.Effect.ExactHelp"{{/if}} aria-label="{{localize 'XJZL.Effect.RuleKind'}}">
+                        <option value="exact" {{#if (eq rule.kind "exact")}}selected{{/if}}>{{localize "XJZL.Effect.RuleExact"}}</option>
+                        <option value="range" {{#if (eq rule.kind "range")}}selected{{/if}}>{{localize "XJZL.Effect.RuleRange"}}</option>
+                        <option value="damage" {{#if (eq rule.kind "damage")}}selected{{/if}}>{{localize "XJZL.Effect.RuleDamage"}}</option>
+                        <option value="manual" {{#if (eq rule.kind "manual")}}selected{{/if}}>{{localize "XJZL.Effect.RuleManual"}}</option>
+                    </select>
+                    <label class="checkbox"><input type="checkbox" data-immunity-field="enabled" {{checked rule.enabled}}>{{localize "XJZL.Effect.RuleEnabled"}}</label>
+                    <button type="button" data-action="deleteImmunityRule" data-index="{{rule.index}}" aria-label="{{localize 'XJZL.Effect.DeleteRule'}}"><i class="fas fa-trash"></i></button>
+                </header>
+
+                {{#if rule.isInvalid}}<p class="notes">{{localize "XJZL.Effect.InvalidImmunityRule"}}</p>{{/if}}
+
+                <section data-rule-kind-panel="exact" {{#unless (eq rule.kind "exact")}}hidden{{/unless}}>
+
+                    <input type="search" data-immunity-status-search placeholder="{{localize 'XJZL.Effect.SearchStatuses'}}">
+                    <fieldset class="xjzl-status-picker-list"><legend>{{localize "XJZL.Effect.SelectedSystemStatuses"}} <i class="fas fa-circle-question" tabindex="0" data-tooltip="XJZL.Effect.ExactHelp"></i></legend>
+                        {{#each rule.systemStatusOptions as |choice|}}<label data-immunity-search-option class="checkbox"><input type="checkbox" data-immunity-values="systemSlugs" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}
+                    </fieldset>
+                    <div class="xjzl-immunity-custom-status-tools">
+                        <label>{{localize "XJZL.Effect.ChooseItemStatus"}}
+                            <select data-immunity-item-status>
+                                <option value="">{{localize "XJZL.Effect.ChooseItemStatusPlaceholder"}}</option>
+                                {{#each rule.availableItemStatusOptions as |choice|}}<option value="{{choice.value}}" data-label="{{choice.name}}">{{choice.label}}</option>{{/each}}
+                            </select>
+                        </label>
+                        <div class="form-fields">
+                            <input type="text" data-immunity-custom-slug placeholder="{{localize 'XJZL.Effect.CustomStatusSlug'}}">
+                            <input type="text" data-immunity-custom-label placeholder="{{localize 'XJZL.Effect.CustomStatusName'}}">
+                            <button type="button" data-action="addImmunitySlug">{{localize "XJZL.Effect.AddCustomStatusSlug"}}</button>
+                        </div>
+                    </div>
+                    <div class="xjzl-immunity-drop-zone" data-immunity-drop-zone>
+                        <i class="fas fa-arrow-down" aria-hidden="true"></i> {{localize "XJZL.Effect.DropStatusHere"}}
+                        <div data-custom-statuses>
+                            {{#each rule.itemStatusOptions as |choice|}}
+                            <label class="checkbox"><input type="checkbox" data-immunity-values="itemSlugs" value="{{choice.value}}" data-label="{{choice.label}}" checked>{{choice.label}}</label>
+                            {{/each}}
+                        </div>
+                    </div>
+                    <details class="xjzl-immunity-advanced" {{#if rule.hasFilters}}open{{/if}}>
+                        <summary>{{localize "XJZL.Effect.MoreFilters"}}</summary>
+                        <div class="xjzl-immunity-filter-grid">
+                            <fieldset><legend>{{localize "XJZL.Effect.DurationFilter"}}</legend>{{#each rule.durationOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="durations" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<span class="notes">{{localize "XJZL.Effect.UnlimitedWhenEmpty"}}</span></fieldset>
+                            <fieldset><legend>{{localize "XJZL.Effect.RelationFilter"}}</legend>{{#each rule.relationOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="relations" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<span class="notes">{{localize "XJZL.Effect.UnlimitedWhenEmpty"}}</span></fieldset>
+                        </div>
+                    </details>
+                </section>
+
+                <section data-rule-kind-panel="range" {{#unless (eq rule.kind "range")}}hidden{{/unless}}>
+
+                    <fieldset><legend>{{localize "XJZL.Effect.TierFilter"}}</legend>{{#each rule.tierChoices as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="tiers" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<label class="checkbox"><input type="checkbox" data-immunity-field="allTiers" {{checked rule.allTiers}}>{{localize "XJZL.Effect.AllTiers"}}</label></fieldset>
+                    <details class="xjzl-immunity-advanced" {{#if rule.limitedCategories}}open{{/if}}>
+                        <summary>{{localize "XJZL.Effect.LimitCategories"}}</summary>
+                        <fieldset><legend>{{localize "XJZL.Effect.RangeCategories"}}</legend>{{#each rule.categoryOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="categories" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}</fieldset>
+                        <label data-range-subtype {{#unless rule.subtypeEnabled}}hidden{{/unless}}>{{localize "XJZL.Effect.StatusSubtype"}}<select data-immunity-field="subtype" {{#unless rule.subtypeEnabled}}disabled{{/unless}}>
+                            <option value="">{{localize "XJZL.Effect.Unlimited"}}</option>
+                            <option value="duration" {{#if (eq rule.subtype "duration")}}selected{{/if}}>{{localize "XJZL.Effect.SubtypeDuration"}}</option>
+                            <option value="stack" {{#if (eq rule.subtype "stack")}}selected{{/if}}>{{localize "XJZL.Effect.SubtypeStack"}}</option>
+                        </select></label>
+                    </details>
+                    <details class="xjzl-immunity-advanced" {{#if rule.hasFilters}}open{{/if}}>
+                        <summary>{{localize "XJZL.Effect.MoreFilters"}}</summary>
+                        <div class="xjzl-immunity-filter-grid">
+                            <fieldset><legend>{{localize "XJZL.Effect.DurationFilter"}}</legend>{{#each rule.durationOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="durations" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<span class="notes">{{localize "XJZL.Effect.UnlimitedWhenEmpty"}}</span></fieldset>
+                            <fieldset><legend>{{localize "XJZL.Effect.RelationFilter"}}</legend>{{#each rule.relationOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="relations" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<span class="notes">{{localize "XJZL.Effect.UnlimitedWhenEmpty"}}</span></fieldset>
+                        </div>
+                    </details>
+                    <div class="xjzl-immunity-preview" data-immunity-preview>{{localize "XJZL.Effect.RangeExcludesSpecial"}}</div>
+                </section>
+
+                <section data-rule-kind-panel="damage" {{#unless (eq rule.kind "damage")}}hidden{{/unless}}>
+
+                    <label class="checkbox"><input type="checkbox" data-immunity-field="allDamage" {{checked rule.allDamage}}>{{localize "XJZL.Effect.AllDamage"}}</label>
+                    <div class="xjzl-immunity-options">{{#each rule.damageOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="damageTypes" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}</div>
+                    <label class="checkbox"><input type="checkbox" data-immunity-field="mpLoss" {{#if rule.mpLoss}}checked{{/if}}>{{localize "XJZL.Effect.MpLoss"}}</label>
+                </section>
+
+                <section data-rule-kind-panel="manual" {{#unless (eq rule.kind "manual")}}hidden{{/unless}}>
+                    <p class="notes">{{localize "XJZL.Effect.ManualRuleHint"}}</p>
+                    <label>{{localize "XJZL.Effect.ManualKey"}}<input type="text" data-immunity-field="key" value="{{rule.key}}"></label>
+                    <label>{{localize "XJZL.Effect.ManualName"}}<input type="text" data-immunity-field="name" value="{{rule.name}}"></label>
+                    <label>{{localize "XJZL.Effect.ManualNote"}}<textarea data-immunity-field="note" rows="2">{{rule.note}}</textarea></label>
+                    <label>{{localize "XJZL.Effect.ConsumableType"}}<select data-immunity-field="consumableType"><option value="">{{localize "XJZL.Effect.Unlimited"}}</option>{{#each rule.consumableTypeOptions as |choice|}}<option value="{{choice.value}}" {{#if choice.selected}}selected{{/if}}>{{choice.label}}</option>{{/each}}</select></label>
+                    <fieldset><legend>{{localize "XJZL.Effect.QualityFilter"}}</legend>{{#each rule.qualityOptions as |choice|}}<label class="checkbox"><input type="checkbox" data-immunity-values="qualities" value="{{choice.value}}" {{checked choice.selected}}>{{choice.label}}</label>{{/each}}<span class="notes">{{localize "XJZL.Effect.UnlimitedWhenEmpty"}}</span></fieldset>
+                </section>
+            </article>
+            {{/if}}
+            {{/each}}
+            <div class="xjzl-immunity-add-row">
+                <select data-immunity-new-kind data-tooltip="XJZL.Effect.ExactHelp" aria-label="{{localize 'XJZL.Effect.RuleKind'}}">
+                    <option value="exact">{{localize "XJZL.Effect.RuleExact"}}</option><option value="range">{{localize "XJZL.Effect.RuleRange"}}</option>
+                    <option value="damage">{{localize "XJZL.Effect.RuleDamage"}}</option><option value="manual">{{localize "XJZL.Effect.RuleManual"}}</option>
+                </select>
+                <button type="button" data-action="addImmunityRule"><i class="fas fa-plus"></i> {{localize "XJZL.Effect.AddRule"}}</button>
+            </div>
+        </fieldset>
+
         <div class="header-action"
             style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; border-bottom: 1px solid #7a7971; padding-bottom: 5px;">
             <h3 class="form-header" style="border: none; margin: 0;"><i class="fas fa-scroll"></i> {{localize

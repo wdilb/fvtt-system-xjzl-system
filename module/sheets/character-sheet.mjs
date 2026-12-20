@@ -9,7 +9,7 @@ import { ChatCardManager } from "../managers/chat-manager.mjs";
 import { XJZLAuditLog } from "../applications/audit-log.mjs";
 import { XJZLModifierPicker } from "../applications/modifier-picker.mjs";
 import { XJZLManageXPDialog } from "../applications/manage-xp.mjs";
-import { prepareEffects, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
+import { prepareEffects, openImmunityDetails, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
 import { xjzlSocket } from "../socket.mjs";
 import { XJZLCharacterPreviewApp } from "../applications/character-preview.mjs";
@@ -78,6 +78,7 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
 
             // --- 其他 ---
             //删除状态
+            openImmunityDetails,
             deleteEffect: XJZLCharacterSheet.prototype._onDeleteEffect,
             openStatusPicker: XJZLCharacterSheet.prototype._onOpenStatusPicker,
 
