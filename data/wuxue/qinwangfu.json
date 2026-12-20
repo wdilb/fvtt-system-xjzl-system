@@ -289,13 +289,13 @@
                         {
                             "label": "免动作棍势检查",
                             "trigger": "preAttack",
-                            "script": "if (!args.isFreeAction) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gunshi\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks >= 3) {\n    args.scriptFlags.consumeGunshiStacks = 3;\n} else {\n    ui.notifications.info(\"[棍势]不足 3 层，本次不消耗动作施展未自动扣除[棍势]。\");\n}",
+                            "script": "if (!args.isFreeAction) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuqishi\" && e.getFlag(\"xjzl-system\", \"weaponType\") === \"staff\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks >= 3) {\n    args.scriptFlags.consumeGunshiStacks = 3;\n} else {\n    ui.notifications.info(\"[棍势]不足 3 层，本次不消耗动作施展未自动扣除[棍势]。\");\n}",
                             "active": true
                         },
                         {
                             "label": "扣除棍势",
                             "trigger": "attack",
-                            "script": "const spend = args.flags?.consumeGunshiStacks || 0;\nif (!spend) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"gunshi\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks < spend) return;\nawait game.xjzl.api.effects.removeEffect(actor, \"gunshi\", spend);\nui.notifications.info(\"已消耗 3 层[棍势]释放[挑纵手]。\");",
+                            "script": "const spend = args.flags?.consumeGunshiStacks || 0;\nif (!spend) return;\nconst gunshi = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuqishi\" && e.getFlag(\"xjzl-system\", \"weaponType\") === \"staff\");\nconst stacks = gunshi ? (gunshi.getFlag(\"xjzl-system\", \"stacks\") || 1) : 0;\nif (stacks < spend) return;\nawait game.xjzl.api.effects.removeEffect(actor, \"wuqishi\", spend);\nui.notifications.info(\"已消耗 3 层[棍势]释放[挑纵手]。\");",
                             "active": true
                         }
                     ]
@@ -419,17 +419,10 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "gunshi",
+                        "slug": "wuqishi",
+                        "weaponType": "staff",
                         "stackable": true,
-                        "maxStacks": 3,
-                        "scripts": [
-                            {
-                                "label": "棍法命中加成",
-                                "trigger": "attack",
-                                "active": true,
-                                "script": "if (args.item?.name === '五郎八卦棍') {\n    const stacks = thisEffect.getFlag('xjzl-system', 'stacks') || 1;\n    args.flags.bonusHit += stacks * 10;\n}"
-                            }
-                        ]
+                        "maxStacks": 3
                     }
                 },
                 "img": "icons/skills/melee/strike-polearm-light-orange.webp",

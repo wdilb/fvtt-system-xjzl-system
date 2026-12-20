@@ -1,6 +1,7 @@
 /* module/utils/seeding/seed-neigong.mjs */
 
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.neigong";
 
@@ -87,6 +88,7 @@ export async function seedNeigong() {
     if (neigongData.length === 0) {
         return ui.notifications.error("未找到任何有效内功数据，请检查 data/neigong/ 目录。");
     }
+    validateSeedEffectStatusData(neigongData);
 
     // 2. 获取并清理合集包
     const pack = game.packs.get(PACK_NAME);
@@ -149,7 +151,7 @@ export async function seedNeigong() {
         for (const d of neigongData) {
             // 内功通常不需要 Active Effects 来处理被动属性（因为 DataModel 会自动计算 system.current.stats）
             // 但如果有特殊效果（如持续性 Buff 模板），依然可以保留
-            const effects = d.effects ? d.effects.map(e => ({
+            const effects = d.effects ? d.effects.map(e => applySeedEffectTier({
                 name: e.name,
                 img: e.img || d.img,
                 transfer: e.transfer ?? false, // 内功特效通常不直接 transfer，而是通过脚本调用
@@ -165,7 +167,7 @@ export async function seedNeigong() {
                 tint: e.tint || null,
                 // 补上 origin，虽然通常是空的，但保持结构完整
                 origin: e.origin || null
-            })) : [];
+            }, d.system.tier, e.id)) : [];
 
             items.push({
                 name: d.name,

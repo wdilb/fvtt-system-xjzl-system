@@ -54,7 +54,11 @@ class MockEffect {
     });
   }
   async update(updates) { this.updateSource(updates); return this; }
-  async delete() { this.parent.effects = this.parent.effects.filter(effect => effect !== this); }
+  async delete() {
+    // 模拟 Foundry 原地移除文档，保留集合上的 get 方法。
+    const index = this.parent.effects.indexOf(this);
+    if (index >= 0) this.parent.effects.splice(index, 1);
+  }
 }
 
 globalThis.Actor = MockActor;
@@ -141,6 +145,8 @@ async function importModule(path) {
 const { XJZL } = await importModule("module/config.mjs");
 globalThis.CONFIG = { XJZL, statusEffects: Object.fromEntries(XJZL.statusEffects.map(effect => [effect.id, effect])) };
 const { XJZLActiveEffect } = await importModule("module/documents/active-effect.mjs");
+const { applySeedEffectTier, validateSeedEffectStatusData } = await importModule("module/utils/seeding/seed-effect-status.mjs");
+const { normalizeImmunityRule } = await importModule("module/utils/effect-immunity.mjs");
 const { ActiveEffectManager } = await importModule("module/managers/active-effect-manager.mjs");
 const { XJZLActor } = await importModule("module/documents/actor.mjs");
 const { XJZLItem } = await importModule("module/documents/item.mjs");
@@ -330,13 +336,199 @@ try {
   assert.equal(lookups, 0);
   const direct = new XJZLActiveEffect(blind, { parent: actor });
   assert.equal(await direct._preCreate(blind, {}), false);
-  assert.equal(lookups, 1);
+  assert.equal(lookups, 2);
   assert.equal(await direct._preCreate(blind, { cancel: true }), false);
-  assert.equal(lookups, 1);
+  assert.equal(lookups, 2);
 } finally {
   XJZLActiveEffect.getSystemStatusSlug = originalGetStatusSlug;
 }
 pass("Item 模板跳过免疫解析，Actor 原生创建仍拦截且保留父类取消");
+
+assert.deepEqual(XJZLActiveEffect.getStatusInfo({ id: "yangxue", name: "养血" }), {
+  slug: "yangxue", category: "basic", subtype: "stack", tier: 1,
+  duration: "permanent", relation: null, sourceActorUuid: null, sourceUuid: null, name: "养血"
+});
+assert.equal(XJZLActiveEffect.getStatusInfo({
+  name: "自定义状态", flags: { "xjzl-system": { slug: "custom_state", statusCategory: "custom", tier: 2 } }
+}).tier, 2);
+assert.equal(XJZLActiveEffect.getStatusInfo({
+  name: "技术监听", flags: { "xjzl-system": { slug: "listener" } }
+}), null);
+const poisonData = JSON.parse(readFileSync(resolve(root, "data/consumables/poison.json"), "utf8"));
+const wineData = JSON.parse(readFileSync(resolve(root, "data/consumables/wine.json"), "utf8"));
+for (const file of ["food", "medicine", "poison", "tea", "wine"]) {
+  const items = JSON.parse(readFileSync(resolve(root, `data/consumables/${file}.json`), "utf8"));
+  for (const item of items) for (const effect of item.effects ?? []) {
+    assert.equal(effect.flags?.["xjzl-system"]?.statusCategory, "special", `${file} / ${item.name} / ${effect.name}`);
+  }
+}
+const sanduEffect = poisonData.find(item => item.name === "三毒三花粉").effects.find(effect => effect.name === "三毒三花粉");
+const ganheEffect = wineData.find(item => item.name === "干和烧").effects.find(effect => effect.name === "干和烧");
+assert.equal(sanduEffect.flags["xjzl-system"].statusCategory, "special");
+assert.equal(ganheEffect.flags["xjzl-system"].statusCategory, "special");
+const consumableImmuneActor = makeActor();
+consumableImmuneActor.prepareDerivedData();
+consumableImmuneActor.registerImmunityRules([{kind: "exact", slugs: [
+  sanduEffect.flags["xjzl-system"].slug, ganheEffect.flags["xjzl-system"].slug
+]}]);
+assert.equal(consumableImmuneActor.checkEffectImmunity(sanduEffect).immune, true);
+assert.equal(consumableImmuneActor.checkEffectImmunity(ganheEffect).immune, true);
+const explicitTier = { name: "覆盖品级", flags: { "xjzl-system": { slug: "custom_state", statusCategory: "custom", tier: 1 } } };
+const unmodifiedSource = { name: "继承品级", flags: { "xjzl-system": { slug: "custom_state", statusCategory: "custom" } } };
+const inheritedTier = applySeedEffectTier(unmodifiedSource, 2);
+assert.equal(inheritedTier.flags["xjzl-system"].tier, 2);
+assert.equal(unmodifiedSource.flags["xjzl-system"].tier, undefined);
+const specialSource = { flags: { "xjzl-system": { slug: "drug", statusCategory: "special" } } };
+assert.equal(applySeedEffectTier(specialSource, 2).flags["xjzl-system"].tier, undefined);
+assert.throws(() => applySeedEffectTier({ flags: { "xjzl-system": { slug: "invalid", statusCategory: "custom", tier: 4 } } }, 2), /品级/);
+assert.throws(() => applySeedEffectTier({ flags: { "xjzl-system": {
+  slug: "invalid-rule", immunityRules: [{ kind: "range", categories: ["special"] }]
+} } }, 2), /免疫规则/);
+const idOnlySystemEffect = {id: "blind", name: "目盲", flags: {"xjzl-system": {tier: 4}}};
+assert.doesNotThrow(() => validateSeedEffectStatusData([{effects: [idOnlySystemEffect]}]));
+const generatedIdOnlySystemEffect = applySeedEffectTier({name: "目盲", flags: idOnlySystemEffect.flags, statuses: []}, null, idOnlySystemEffect.id);
+assert.deepEqual(generatedIdOnlySystemEffect.statuses, ["blind"]);
+assert.equal(XJZLActiveEffect.getStatusInfo(generatedIdOnlySystemEffect).slug, "blind");
+assert.equal(generatedIdOnlySystemEffect.id, undefined);
+assert.equal(explicitTier.flags["xjzl-system"].tier, 1);
+assert.equal(applySeedEffectTier({
+  name: "系统状态", id: "yangxue", flags: { "xjzl-system": { slug: "yangxue", statusCategory: "basic", tier: 3 } }
+}, 2).flags["xjzl-system"].tier, 3);
+pass("系统与自定义状态分类、品级查询稳定，播种品级遵循显式覆盖且不改源模板");
+
+assert.equal(CONFIG.statusEffects.wuqishi.system.changes.length, 0);
+const weaponStyleActor = makeActor();
+weaponStyleActor.effects = [
+  { getFlag: (scope, key) => ({ slug: "wuqishi", weaponType: "blade", stacks: 2 }[key]) },
+  { getFlag: (scope, key) => ({ slug: "wuqishi", weaponType: "sword", stacks: 3 }[key]) }
+];
+assert.equal(weaponStyleActor.getWeaponStyleHitBonus("blade"), 20);
+assert.equal(weaponStyleActor.getWeaponStyleHitBonus("sword"), 30);
+assert.equal(weaponStyleActor.getWeaponStyleHitBonus("staff"), 0);
+for (const file of ["daofa", "mingjiao", "beiyuan"]) {
+  const items = JSON.parse(readFileSync(resolve(root, `data/wuxue/${file}.json`), "utf8"));
+  const effect = items.flatMap(item => item.effects ?? []).find(entry => entry.name === "刀势");
+  assert.equal(effect.flags["xjzl-system"].slug, "wuqishi");
+  assert.equal(effect.flags["xjzl-system"].weaponType, "blade");
+  assert.deepEqual(effect.system.changes, []);
+}
+const switchedStyleActor = makeActor();
+const selectedStyleActor = makeActor();
+selectedStyleActor.itemTypes = {weapon: [{system: {equipped: true, type: "sword", subtype: "单剑"}}]};
+await ActiveEffectManager.addEffect(selectedStyleActor, {
+  name: "武器势", system: { changes: [] },
+  flags: { "xjzl-system": { slug: "wuqishi", stackable: true, maxStacks: 3 } }
+});
+assert.equal(selectedStyleActor.effects[0].getFlag("xjzl-system", "weaponType"), "sword");
+assert.equal(selectedStyleActor.effects[0].getFlag("xjzl-system", "weaponSubtype"), "单剑");
+assert.equal(selectedStyleActor.getWeaponStyleHitBonus("sword", "单剑"), 10);
+assert.equal(selectedStyleActor.resolveWeaponStyleSubtype("sword", ""), "单剑");
+assert.equal(selectedStyleActor.getWeaponStyleHitBonus("sword", ""), 10);
+assert.equal(selectedStyleActor.getWeaponStyleHitBonus("blade", ""), 0);
+const oldWeaponStyle = new XJZLActiveEffect({
+  name: "武器势", flags: { "xjzl-system": { slug: "wuqishi", weaponType: "blade", stackable: true, stacks: 2 } }
+}, { parent: switchedStyleActor });
+switchedStyleActor.effects.push(oldWeaponStyle);
+await ActiveEffectManager.addEffect(switchedStyleActor, {
+  name: "武器势", system: { changes: [] },
+  flags: { "xjzl-system": { slug: "wuqishi", weaponType: "sword", stackable: true, maxStacks: 0 } }
+});
+assert.equal(switchedStyleActor.effects.includes(oldWeaponStyle), false);
+assert.equal(switchedStyleActor.effects.length, 1);
+assert.equal(switchedStyleActor.effects[0].getFlag("xjzl-system", "weaponType"), "sword");
+const basicSwitchedStyleActor = makeActor();
+const staleBasicStyle = new XJZLActiveEffect({
+  name: "刀势", flags: { "xjzl-system": { slug: "wuqishi", weaponType: "blade", stackable: true, stacks: 1 } }
+}, { parent: basicSwitchedStyleActor });
+basicSwitchedStyleActor.effects.push(staleBasicStyle);
+basicSwitchedStyleActor.effects.get = id => basicSwitchedStyleActor.effects.find(effect => effect.id === id);
+await basicSwitchedStyleActor.clearMismatchedWeaponStyle("sword", "单剑");
+assert.equal(basicSwitchedStyleActor.effects.includes(staleBasicStyle), false);
+pass("武器势统一身份并按招式 weaponType 计入每层命中，其他套路不获加值");
+
+assert.deepEqual(normalizeImmunityRule({ kind: "exact", slugs: ["pain", "pain"], durations: ["finite"] }), {
+  kind: "exact", enabled: true, slugs: ["pain"], durations: ["finite"]
+});
+assert.equal(normalizeImmunityRule({ kind: "range", categories: ["special"] }), null);
+assert.equal(normalizeImmunityRule({ kind: "damage", types: [] }), null);
+assert.equal(normalizeImmunityRule({ kind: "damage", mpLoss: true }).mpLoss, true);
+{
+  const target = makeActor();
+  target.prepareDerivedData();
+  target.registerImmunityRules([
+    { kind: "exact", slugs: ["blind"], durations: ["permanent"] },
+    { kind: "range", categories: ["basic"], durations: ["permanent"] }
+  ]);
+  for (const id of ["blind", "yangxue"]) {
+    assert.equal(target.hasEffectImmunity(id), false);
+    assert.equal(target.checkEffectImmunity({ id, duration: { value: null, expiry: null } }).immune, true);
+    assert.equal(target.checkEffectImmunity({ id, duration: { value: 1, units: "rounds" } }).immune, false);
+  }
+  pass("仅按标识查询不推断实例期限，完整状态仍按期限匹配");
+}
+const ruleActor = makeActor();
+const ruleSource = new XJZLActiveEffect({
+  name: "免疫来源", statuses: new Set(), flags: { "xjzl-system": { immunityRules: [
+    { kind: "range", categories: ["basic"], tiers: [1, 2] },
+    { kind: "exact", slugs: ["pain", "med-buff-yinjian"] },
+    { kind: "damage", types: ["all"], mpLoss: true },
+    { kind: "manual", key: "launch", name: "击飞" },
+    { kind: "manual", key: "ignored", name: "不生效", enabled: false }
+  ] } }
+}, { parent: ruleActor });
+ruleActor.effects.push(ruleSource);
+ruleActor.prepareDerivedData();
+assert.equal(ruleActor.checkEffectImmunity({ id: "yangxue", statuses: ["yangxue"] }).immune, true);
+assert.equal(ruleActor.checkEffectImmunity({ id: "blind", statuses: ["blind"] }).immune, false);
+assert.equal(ruleActor.checkEffectImmunity({ id: "unconscious", statuses: ["unconscious"] }).immune, false);
+assert.equal(ruleActor.checkEffectImmunity({ name: "剧痛", flags: { "xjzl-system": { slug: "pain", statusCategory: "special" } } }).immune, true);
+assert.equal(ruleActor.checkEffectImmunity({
+  name: "引剑丹-剑势", flags: { "xjzl-system": { slug: "med-buff-yinjian", statusCategory: "special" } }
+}).immune, true);
+assert.equal(ruleActor.hasDamageImmunity("fire"), true);
+assert.equal(ruleActor.hasMpLossImmunity(), true);
+assert.equal(ruleActor.hasManualImmunity("launch"), true);
+assert.equal(ruleActor.hasManualImmunity("ignored"), false);
+assert.equal(ruleActor.getImmunitySummary().length, 4);
+const damageScriptTriggers = [];
+ruleActor._runDamageScripts = async trigger => { damageScriptTriggers.push(trigger); };
+const immuneDamage = await ruleActor.applyDamage({ amount: 30, type: "mental", isHit: true });
+assert.equal(immuneDamage.finalDamage, 0);
+assert.equal(immuneDamage.immune, true);
+assert.deepEqual(damageScriptTriggers, ["preDefense"]);
+const existingPain = new XJZLActiveEffect({
+  name: "剧痛", statuses: new Set(["pain"]), flags: { "xjzl-system": { slug: "pain", stackable: true, stacks: 3 } }
+}, { parent: ruleActor });
+ruleActor.effects.push(existingPain);
+ruleActor.effects.get = id => ruleActor.effects.find(effect => effect.id === id);
+// 模拟 passive 在派生阶段额外注册，净化不能只保留 AE flags 声明的规则。
+ruleActor.registerImmunityRules([{ kind: "exact", slugs: ["marker", "blind"] }]);
+assert.equal(ruleActor.checkEffectImmunity({ flags: { "xjzl-system": { slug: "marker" } } }).immune, false);
+assert.equal(ruleActor.checkEffectImmunity({ flags: { "xjzl-system": { slug: "marker", statusCategory: "custom" } } }).immune, true);
+const cleansed = await ruleActor.cleanseImmuneEffects();
+assert.deepEqual(cleansed.map(effect => effect.id), [existingPain.id]);
+assert.equal(ruleActor.effects.includes(existingPain), false);
+assert.deepEqual(await ruleActor.cleanseImmuneEffects(), []);
+assert.equal(ruleActor.checkEffectImmunity({ statuses: ["blind"] }).immune, true);
+pass("规则免疫严格校验、范围排除特殊状态，支持伤害、内力流失及只读手动查询");
+
+{
+  const target = makeActor();
+  target.prepareDerivedData();
+  const addStack = relation => ActiveEffectManager.addEffect(target, {
+    name: "混合来源", system: { changes: [] },
+    flags: { "xjzl-system": { slug: "mixed", statusCategory: "custom", tier: 1,
+      sourceRelation: relation, stackable: true } }
+  });
+  await addStack("enemy");
+  await addStack("ally");
+  target.registerImmunityRules([{ kind: "range", categories: ["custom"], relations: ["enemy"] }]);
+  assert.equal(target.effects.length, 1);
+  assert.equal(target.checkEffectImmunity(target.effects[0]).immune, false);
+  await addStack("enemy");
+  assert.equal(target.effects[0].getFlag("xjzl-system", "stacks"), 2);
+  pass("混合来源已有层不按敌方整体净化，新敌方层仍被拦截");
+}
 
 const durationActor = makeActor();
 let durationRenders = 0;
@@ -357,6 +549,28 @@ function moveScript(file, name, trigger, ...bindings) {
   const move = items.flatMap(item => item.system.moves).find(move => move.name === name);
   return new AsyncScript("actor", "args", "thisItem", "move", ...bindings, move.scripts.find(s => s.trigger === trigger).script);
 }
+
+{
+  const books = JSON.parse(readFileSync(resolve(root, "data/neigong/emeipai.json"), "utf8"));
+  const script = books.find(book => book.name === "《五符经》").system.config.stage3.scripts
+    .find(entry => entry.label === "五符经-反噬").script;
+  const run = new AsyncScript("actor", "args", "thisItem", "move", script);
+  let writes = 0;
+  const attacker = {
+    system: { resources: { mp: { value: 20 } } },
+    applyDamage: async () => {},
+    hasMpLossImmunity: () => true,
+    changeResources: async updates => { writes++; attacker.system.resources.mp.value = updates["system.resources.mp.value"]; }
+  };
+  const actor = { system: { resources: { huti: 0 } }, showFloatyText() {} };
+  await run(actor, { attacker, hutiLost: 1 }, {}, undefined);
+  assert.equal(attacker.system.resources.mp.value, 20);
+  attacker.hasMpLossImmunity = () => false;
+  await run(actor, { attacker, hutiLost: 1 }, {}, undefined);
+  assert.equal(attacker.system.resources.mp.value, 10);
+  assert.equal(writes, 2);
+}
+pass("五符经反噬只免疫内力流失，不影响无免疫时的扣减");
 
 {
   const actor = makeActor();
@@ -383,7 +597,9 @@ function moveScript(file, name, trigger, ...bindings) {
   assert.equal(Number(effect.system.changes[0].value), 5);
   await spend(actor, {});
   assert.equal(actor.effects.length, 0);
-  actor.hasEffectImmunity = slug => slug === "gangjin";
+  actor.checkEffectImmunity = effect => ({
+    immune: XJZLActiveEffect.getSystemStatusSlug(effect) === "gangjin"
+  });
   await grant(actor, hit, { uuid: "Item.a" });
   assert.equal(actor.effects.length, 0);
 }

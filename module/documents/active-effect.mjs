@@ -5,6 +5,7 @@
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 import { getEffectDurationMode, getEffectTurnCount } from "../utils/effect-duration.mjs";
+import { captureEffectSourceContext, getEffectDurationKind, getEffectSourceRelation } from "../utils/effect-immunity.mjs";
 export class XJZLActiveEffect extends ActiveEffect {
 
   /**
@@ -438,6 +439,44 @@ export class XJZLActiveEffect extends ActiveEffect {
   }
 
   /**
+   * 读取状态的规则身份与分类；技术 AE 返回 null，系统定义优先于实例覆盖值。
+   * 非系统 AE 只有显式填写合法分类时才视为规则状态，名称不参与识别。
+   * @param {object} effectData - AE 文档或原始创建数据。
+   * @returns {{slug:string,category:string,subtype:string|null,tier:number|null,name:string}|null} 规范化状态资料。
+   */
+  static getStatusInfo(effectData, targetActor = effectData?.parent ?? null) {
+    const systemSlug = this.getSystemStatusSlug(effectData);
+    const systemDefinition = systemSlug ? CONFIG.statusEffects?.[systemSlug] : null;
+    const flags = foundry.utils.getProperty(effectData, "flags.xjzl-system") ?? {};
+    const statusCategory = systemDefinition
+      ? foundry.utils.getProperty(systemDefinition, "flags.xjzl-system.statusCategory")
+      : flags.statusCategory;
+    if (!["basic", "powerful", "special", "custom"].includes(statusCategory)) return null;
+
+    const rawTier = systemDefinition
+      ? foundry.utils.getProperty(systemDefinition, "flags.xjzl-system.tier")
+      : flags.tier;
+    const tier = [1, 2, 3].includes(rawTier) ? rawTier : null;
+    const slug = systemSlug ?? flags.slug;
+    if (typeof slug !== "string" || !slug.trim()) return null;
+    const subtype = statusCategory === "basic" && ["duration", "stack"].includes(
+      systemDefinition
+        ? foundry.utils.getProperty(systemDefinition, "flags.xjzl-system.statusSubtype")
+        : flags.statusSubtype
+    ) ? (systemDefinition
+      ? foundry.utils.getProperty(systemDefinition, "flags.xjzl-system.statusSubtype")
+      : flags.statusSubtype) : null;
+    return {
+      slug, category: statusCategory, subtype, tier,
+      duration: getEffectDurationKind(effectData),
+      relation: getEffectSourceRelation(effectData, targetActor),
+      sourceActorUuid: foundry.utils.getProperty(effectData, "flags.xjzl-system.sourceActorUuid") ?? null,
+      sourceUuid: effectData.origin ?? effectData._source?.origin ?? null,
+      name: effectData.name ?? systemDefinition?.name ?? slug
+    };
+  }
+
+  /**
    * ---------------------------------------------------------------
    * Life Cycle: 数据生命周期钩子
    * ---------------------------------------------------------------
@@ -460,9 +499,11 @@ export class XJZLActiveEffect extends ActiveEffect {
     // 防止 toggleStatusEffect 或外部 createEmbeddedDocuments 绕过统一入口。
     const actor = this.parent;
     if (!options?.xjzlImmunityChecked && actor instanceof Actor) {
+      captureEffectSourceContext(data, actor);
       const statusSlug = XJZLActiveEffect.getSystemStatusSlug(data);
-      if (statusSlug && actor.hasEffectImmunity?.(statusSlug)) {
-        const statusName = game.i18n.localize(CONFIG.statusEffects[statusSlug]?.name ?? statusSlug);
+      const immunityResult = actor.checkEffectImmunity?.(data) ?? { immune: false };
+      if (immunityResult.immune) {
+        const statusName = game.i18n.localize(CONFIG.statusEffects[statusSlug]?.name ?? data.name ?? statusSlug ?? "状态");
         actor.showFloatyText?.(`免疫 ${statusName}`, { fill: "#ffffff" });
         return false;
       }
@@ -471,6 +512,9 @@ export class XJZLActiveEffect extends ActiveEffect {
     // 1. 初始化 Flags 容器
     const flags = data.flags?.["xjzl-system"] || {};
     const updates = {};
+    // 原生创建钩子中修改 data 不会自动写回待创建文档。
+    if (flags.sourceActorUuid) updates["flags.xjzl-system.sourceActorUuid"] = flags.sourceActorUuid;
+    if (flags.sourceRelation) updates["flags.xjzl-system.sourceRelation"] = flags.sourceRelation;
 
     if (this._source?.start && this._source.duration.units === "rounds") {
       const baseline = this.#captureTurnCounter();

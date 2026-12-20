@@ -1,6 +1,7 @@
 /* module/utils/seeding/seed-armor.mjs */
 
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.armor";
 
@@ -60,6 +61,7 @@ export async function seedArmor() {
     if (armorData.length === 0) {
         return ui.notifications.error("未找到任何有效防具数据，请检查 data/armor/ 目录。");
     }
+    validateSeedEffectStatusData(armorData);
 
     // 2. 获取合集包
     const pack = game.packs.get(PACK_NAME);
@@ -103,7 +105,9 @@ export async function seedArmor() {
 
             // --- 5.1 处理 Active Effects ---
             // 防具属性加成由 AE 提供；被动效果由 XJZLActiveEffect 按装备状态抑制。
-            const effects = d.effects ? d.effects.map(e => ({
+            const effects = d.effects ? d.effects.map(source => {
+              const e = applySeedEffectTier(source, null);
+              return {
                 name: e.name,
                 img: e.img || d.img,
                 // 防具通常是被动传输，除非是主动使用的技能
@@ -121,7 +125,8 @@ export async function seedArmor() {
                 tint: e.tint || null,
                 // 补上 origin，虽然通常是空的，但保持结构完整
                 origin: e.origin || null
-            })) : [];
+              };
+            }) : [];
 
             // --- 5.2 处理 Item 自身的 Scripts ---
             // 对应 XJZLArmorData.scripts (makeScriptEffectSchema 数组)

@@ -1102,12 +1102,7 @@ XJZL.statusEffects = [
     img: "systems/xjzl-system/assets/icons/ae/武器势.png",
     showIcon: 2, // V14 默认 CONDITIONAL 只显示临时特效图标，通用状态须常显
     flags: { "xjzl-system": { slug: "wuqishi", stackable: true, maxStacks: 0 } },
-    system: {
-      changes: [
-      { key: "system.combat.hit_waigong", type: "add", value: "10" },
-      { key: "system.combat.hit_neigong", type: "add", value: "10" }
-    ]
-    }
+    system: { changes: [] }
   },
   {
     id: "fali",
@@ -1723,6 +1718,38 @@ try {
     }
   }
 ];
+
+// 规则表只声明本期已审计的系统状态；其他系统状态仍保持未分类，避免由“系统状态”身份推断免疫范围。
+const SYSTEM_STATUS_RULES = {
+  sielie: ["basic", "duration", 1], pojia: ["basic", "duration", 1],
+  bunu: ["basic", "duration", 2], jinxu: ["basic", "duration", 2], jinshi: ["basic", "duration", 2],
+  jinfan: ["basic", "duration", 2], jinqi: ["basic", "duration", 2], jinjue: ["basic", "duration", 2],
+  jinliao: ["basic", "duration", 2], qizhi: ["basic", "duration", 2], poyi: ["basic", "duration", 2],
+  tuoli: ["basic", "duration", 2], lianji: ["basic", "duration", 2], cuoluan: ["basic", "duration", 2],
+  jiaoxie: ["basic", "duration", 3],
+  yangxue: ["basic", "stack", 1], juqi: ["basic", "stack", 1], qixu: ["basic", "stack", 1],
+  chengfeng: ["basic", "stack", 1], gangjin: ["basic", "stack", 1], mianjin: ["basic", "stack", 1],
+  panshi: ["basic", "stack", 1], hushen: ["basic", "stack", 1], xujin: ["basic", "stack", 1],
+  youyu: ["basic", "stack", 1], yanzhan: ["basic", "stack", 1], yudun: ["basic", "stack", 1],
+  shizhun: ["basic", "stack", 1], yanli: ["basic", "stack", 1], qingling: ["basic", "stack", 1],
+  benzhuo: ["basic", "stack", 1], jinli: ["basic", "stack", 2], wuqishi: ["basic", "stack", 2],
+  fali: ["basic", "stack", 2], chanshou: ["basic", "stack", 2], yishang: ["basic", "stack", 3],
+  jinqi_stack: ["basic", "stack", 3],
+  unstable: ["powerful", null, 1], blind: ["powerful", null, 1], deaf: ["powerful", null, 1],
+  root: ["powerful", null, 1], cuogu: ["powerful", null, 1], fushen: ["powerful", null, 1],
+  chizhi: ["powerful", null, 2], fengzhao: ["powerful", null, 2], stun: ["powerful", null, 3],
+  dianxue: ["powerful", null, 3], xuanyun: ["powerful", null, 3], rage: ["powerful", null, 3],
+  zibi: ["powerful", null, 3], unconscious: ["special", null, 2], prone: ["special", null, null],
+  fatigue: ["special", null, null], hunger: ["special", null, null], bleed_stack: ["special", null, null],
+  pain: ["special", null, null], bloodloss: ["special", null, null]
+};
+for (const effect of XJZL.statusEffects) {
+  const [statusCategory, statusSubtype, tier] = SYSTEM_STATUS_RULES[effect.id] ?? [];
+  if (!statusCategory) continue;
+  Object.assign(effect.flags["xjzl-system"], { statusCategory });
+  if ([1, 2, 3].includes(tier)) effect.flags["xjzl-system"].tier = tier;
+  if (statusSubtype) effect.flags["xjzl-system"].statusSubtype = statusSubtype;
+}
 
 // 战局功能的枚举配置是 Sheet、运行面板与聊天卡的共同单一事实源。
 XJZL.encounter = {

@@ -164,3 +164,42 @@ test("五类合集生成器在内存中保留状态身份、监听和脚本", as
   for (const item of generated) expected.delete(item.name);
   assert.deepEqual([...expected], []);
 });
+
+test("无效免疫规则或品级在解锁或删除旧合集前被拒绝", async t => {
+  const oldItems = ["old-a", "old-b"];
+  let unlocks = 0;
+  let deletes = 0;
+  const pack = {
+    folders: [{id: "old-folder"}],
+    configure: async ({locked}) => { if (!locked) unlocks++; },
+    getIndex: async () => ({size: oldItems.length, map: () => [...oldItems]})
+  };
+  const globals = {
+    game: {packs: {get: () => pack}},
+    ui: {notifications: {info() {}, error() {}}},
+    Item: {deleteDocuments: async () => { deletes++; }},
+    Folder: {deleteDocuments: async () => { deletes++; }}
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    globalThis[key] = value;
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  let invalidEffect = {
+    name: "坏免疫", flags: {"xjzl-system": {slug: "invalid", immunityRules: [{kind: "range", categories: ["special"]}]}}
+  };
+  t.mock.method(globalThis, "fetch", async url => ({
+    ok: url.endsWith("medicine.json"),
+    json: async () => [{name: "坏配置", type: "consumable", system: {type: "medicine"}, effects: [invalidEffect]}]
+  }));
+  const {seedConsumables} = await import("../module/utils/seeding/seed-consumables.mjs");
+  await assert.rejects(seedConsumables(), /无效免疫规则/);
+  invalidEffect = {name: "坏品级", flags: {"xjzl-system": {slug: "invalid-tier", statusCategory: "special", tier: 4}}};
+  await assert.rejects(seedConsumables(), /品级无效/);
+  assert.equal(unlocks, 0);
+  assert.equal(deletes, 0);
+  assert.deepEqual(oldItems, ["old-a", "old-b"]);
+});

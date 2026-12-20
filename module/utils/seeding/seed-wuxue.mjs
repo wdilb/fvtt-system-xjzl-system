@@ -1,6 +1,7 @@
 /* module/utils/seeding/seed-wuxue.mjs */
 
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.wuxue";
 
@@ -247,6 +248,7 @@ export async function seedWuxue() {
     if (wuxueData.length === 0) {
         return ui.notifications.error("未找到任何有效武学数据，请检查 data/wuxue/ 目录。");
     }
+    validateSeedEffectStatusData(wuxueData);
 
     // 2. 清理合集包
     const pack = game.packs.get(PACK_NAME);
@@ -356,7 +358,7 @@ export async function seedWuxue() {
                     // 补上 origin，虽然通常是空的，但保持结构完整
                     origin: e.origin || null
                 };
-                return effectData;
+                return applySeedEffectTier(effectData, finalTier, e.id);
             });
 
 

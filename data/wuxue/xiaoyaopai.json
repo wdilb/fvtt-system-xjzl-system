@@ -679,13 +679,13 @@
                         {
                             "label": "剑势增伤",
                             "trigger": "calc",
-                            "script": "const effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'jianshi');\nif (effect) {\n    const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n    const bonus = stacks * 20;\n    args.output.damage += bonus;\n    args.output.bonusDesc.push(`剑势消耗(+${bonus})`);\n}",
+                            "script": "const effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'wuqishi' && e.getFlag('xjzl-system', 'weaponType') === 'sword');\nif (effect) {\n    const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n    const bonus = stacks * 20;\n    args.output.damage += bonus;\n    args.output.bonusDesc.push(`剑势消耗(+${bonus})`);\n}",
                             "active": true
                         },
                         {
                             "label": "消耗剑势与缚身",
                             "trigger": "hit",
-                            "script": "if (args.isHit) {\n    // 应用缚身\n    const effectData = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('fushen'));\n    effectData.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n    effectData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, effectData);\n    \n    // 消耗剑势 (仅执行一次)\n    const effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'jianshi');\n    if (effect) {\n        const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n        await game.xjzl.api.effects.removeEffect(actor, 'jianshi', stacks);\n        ui.notifications.info(\"剑势已消耗。\");\n    }\n}",
+                            "script": "if (args.isHit) {\n    // 应用缚身\n    const effectData = foundry.utils.deepClone(game.xjzl.api.effects.getStatus('fushen'));\n    effectData.duration = { value: 2, units: \"rounds\", expiry: \"turnStart\"};\n    effectData.origin = thisItem.uuid;\n    await game.xjzl.api.effects.addEffect(args.target, effectData);\n    \n    // 消耗剑势 (仅执行一次)\n    const effect = actor.effects.find(e => e.getFlag('xjzl-system', 'slug') === 'wuqishi' && e.getFlag('xjzl-system', 'weaponType') === 'sword');\n    if (effect) {\n        const stacks = effect.getFlag('xjzl-system', 'stacks') || 1;\n        await game.xjzl.api.effects.removeEffect(actor, 'wuqishi', stacks);\n        ui.notifications.info(\"剑势已消耗。\");\n    }\n}",
                             "active": true
                         }
                     ]
@@ -729,7 +729,7 @@
                         {
                             "label": "剑势穿透",
                             "trigger": "preDamage",
-                            "script": "const hasJianshi = actor.effects.some(e => e.getFlag('xjzl-system', 'slug') === 'jianshi');\nif (hasJianshi) {\n    args.config.ignoreDefense = true;\n    args.config.ignoreBlock = true;\n    ui.notifications.info(\"【凌霄冲日】剑势加持：无视防御与格挡！\");\n}",
+                            "script": "const hasJianshi = actor.effects.some(e => e.getFlag('xjzl-system', 'slug') === 'wuqishi' && e.getFlag('xjzl-system', 'weaponType') === 'sword');\nif (hasJianshi) {\n    args.config.ignoreDefense = true;\n    args.config.ignoreBlock = true;\n    ui.notifications.info(\"【凌霄冲日】剑势加持：无视防御与格挡！\");\n}",
                             "active": true
                         }
                     ]
@@ -743,17 +743,10 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "jianshi",
+                        "slug": "wuqishi",
+                        "weaponType": "sword",
                         "stackable": true,
-                        "maxStacks": 3,
-                        "scripts": [
-                            {
-                                "label": "剑法命中修正",
-                                "trigger": "check",
-                                "script": "if (args.move.weaponType === 'sword') { args.flags.grantHit += (thisEffect.stacks * 10); }",
-                                "active": true
-                            }
-                        ]
+                        "maxStacks": 3
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/逍遥.png",

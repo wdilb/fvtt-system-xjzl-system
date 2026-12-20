@@ -2001,6 +2001,7 @@
                 "flags": {
                     "xjzl-system": {
                         "slug": "fuxuezhang_du",
+                        "statusCategory": "custom",
                         "stackable": true,
                         "maxStacks": 3,
                         "scripts": [
@@ -4504,7 +4505,7 @@
                         {
                             "label": "消耗拳势",
                             "trigger": "attack",
-                            "script": "const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"quanshi\");\nif (buff) {\n    const lvl = Math.max(1, move.computedLevel || 1);\n    const bonus = 1 + (lvl - 1);\n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"霸王硬折缠\" },\n        content: `<p>是否消耗 1 层 [拳势] 使虚招值 <b>+${bonus}</b>？</p>`,\n        yes: { label: \"消耗\", icon: \"fas fa-check\" },\n        no: { label: \"不消耗\", icon: \"fas fa-times\" }\n    });\n    if (confirm) {\n        await game.xjzl.api.effects.removeEffect(actor, \"quanshi\", 1);\n        args.flags.bonusFeint += bonus;\n        ui.notifications.info(`已消耗拳势，虚招值 +${bonus}`);\n    }\n}",
+                            "script": "const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuqishi\" && e.getFlag(\"xjzl-system\", \"weaponType\") === \"unarmed\");\nif (buff) {\n    const lvl = Math.max(1, move.computedLevel || 1);\n    const bonus = 1 + (lvl - 1);\n    const confirm = await foundry.applications.api.DialogV2.confirm({\n        window: { title: \"霸王硬折缠\" },\n        content: `<p>是否消耗 1 层 [拳势] 使虚招值 <b>+${bonus}</b>？</p>`,\n        yes: { label: \"消耗\", icon: \"fas fa-check\" },\n        no: { label: \"不消耗\", icon: \"fas fa-times\" }\n    });\n    if (confirm) {\n        await game.xjzl.api.effects.removeEffect(actor, \"wuqishi\", 1);\n        args.flags.bonusFeint += bonus;\n        ui.notifications.info(`已消耗拳势，虚招值 +${bonus}`);\n    }\n}",
                             "active": true
                         },
                         {
@@ -4624,7 +4625,7 @@
                         {
                             "label": "移动与拳势消耗",
                             "trigger": "attack",
-                            "script": "// 1. 移动检测\nconst moveConfirm = await foundry.applications.api.DialogV2.confirm({\n    window: { title: \"移动检测\" },\n    content: `<p>本回合是否直线移动满 5 米？</p>`,\n    yes: { label: \"是\", icon: \"fas fa-check\" },\n    no: { label: \"否\", icon: \"fas fa-times\" }\n});\nif (moveConfirm) {\n    args.flags.critThresholdMod += 1;\n    ui.notifications.info(\"移动满5米：暴击骰-1\");\n\n    // 2. 拳势消耗 (仅当移动满5米时可选)\n    const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"quanshi\");\n    if (buff) {\n        const critConfirm = await foundry.applications.api.DialogV2.confirm({\n            window: { title: \"立地通天炮\" },\n            content: `<p>是否消耗 1 层 [拳势] 使招式 <b>必定暴击</b>？</p>`,\n            yes: { label: \"消耗\", icon: \"fas fa-check\" },\n            no: { label: \"不消耗\", icon: \"fas fa-times\" }\n        });\n        if (critConfirm) {\n            await game.xjzl.api.effects.removeEffect(actor, \"quanshi\", 1);\n            args.flags.forceCrit = true; // 命中即视为暴击，无视骰子与阈值\n            ui.notifications.info(\"已消耗拳势，招式必定暴击！\");\n        }\n    }\n}",
+                            "script": "// 1. 移动检测\nconst moveConfirm = await foundry.applications.api.DialogV2.confirm({\n    window: { title: \"移动检测\" },\n    content: `<p>本回合是否直线移动满 5 米？</p>`,\n    yes: { label: \"是\", icon: \"fas fa-check\" },\n    no: { label: \"否\", icon: \"fas fa-times\" }\n});\nif (moveConfirm) {\n    args.flags.critThresholdMod += 1;\n    ui.notifications.info(\"移动满5米：暴击骰-1\");\n\n    // 2. 拳势消耗 (仅当移动满5米时可选)\n    const buff = actor.effects.find(e => e.getFlag(\"xjzl-system\", \"slug\") === \"wuqishi\" && e.getFlag(\"xjzl-system\", \"weaponType\") === \"unarmed\");\n    if (buff) {\n        const critConfirm = await foundry.applications.api.DialogV2.confirm({\n            window: { title: \"立地通天炮\" },\n            content: `<p>是否消耗 1 层 [拳势] 使招式 <b>必定暴击</b>？</p>`,\n            yes: { label: \"消耗\", icon: \"fas fa-check\" },\n            no: { label: \"不消耗\", icon: \"fas fa-times\" }\n        });\n        if (critConfirm) {\n            await game.xjzl.api.effects.removeEffect(actor, \"wuqishi\", 1);\n            args.flags.forceCrit = true; // 命中即视为暴击，无视骰子与阈值\n            ui.notifications.info(\"已消耗拳势，招式必定暴击！\");\n        }\n    }\n}",
                             "active": true
                         }
                     ]
@@ -4638,17 +4639,11 @@
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
-                        "slug": "quanshi",
+                        "slug": "wuqishi",
+                        "weaponType": "unarmed",
+                        "wuxueOnly": true,
                         "stackable": true,
-                        "maxStacks": 3,
-                        "scripts": [
-                            {
-                                "label": "徒手命中加成",
-                                "trigger": "check",
-                                "active": true,
-                                "script": "// 规则限定“徒手武学命中+10”：用 check 逐目标加成而非AE直改hit_waigong；普攻虚拟招式虽也是unarmed但不算武学，需排除\nif (args.move?.type === \"basic\") return;\nif (args.move?.weaponType === \"unarmed\") {\n    const stacks = thisEffect.getFlag(\"xjzl-system\", \"stacks\") || 1;\n    args.flags.grantHit += 10 * stacks;\n}"
-                            }
-                        ]
+                        "maxStacks": 3
                     }
                 },
                 "img": "icons/skills/melee/unarmed-punch-fist.webp",

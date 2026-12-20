@@ -5,6 +5,8 @@ import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import * as MacrosModule from "../utils/macros.mjs";
 import { xjzlSocket } from "../socket.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
+import { XJZLActiveEffect } from "./active-effect.mjs";
+import { getEffectDurationKind, getEffectSourceRelation, matchesRangeImmunity, normalizeImmunityRule } from "../utils/effect-immunity.mjs";
 import { CounterManager, createScriptCounters } from "../managers/counter-manager.mjs";
 import { ScriptInteractionManager } from "../managers/script-interaction-manager.mjs";
 import { isScriptAbortError, INTERACTION_DECISION, resolveInteractionDecision, XJZLScriptInteractionForbiddenError } from "../utils/script-interaction-policy.mjs";
@@ -56,6 +58,7 @@ const RESOURCE_FIELDS = Object.freeze([
 ]);
 const RESOURCE_SCRIPT_MAX_DEPTH = 8;
 const EMPTY_RESOURCE_CONTEXT = Object.freeze({});
+const effectImmunityCleanseQueues = new Map();
 // 只有这些阶段代表角色正在施展招式；回合与受击脚本即使归属于某招式，也不能冒充“出招来源”。
 const MOVE_ACTION_RESOURCE_TRIGGERS = new Set([
   SCRIPT_TRIGGERS.PRE_ATTACK,
@@ -714,6 +717,8 @@ export class XJZLActor extends Actor {
     // 不应因新规则降低上限而顺带持久化截断角色当前气血/内力。
     if (userId !== game.user.id || options?.xjzlResourceSync) return;
 
+    if (embeddedName === "Item" || embeddedName === "ActiveEffect") this._scheduleImmuneEffectCleanup();
+
     void this._enforceResourceIntegrity().catch(err => {
       console.error("XJZL | 内嵌文档更新后的资源完整性检查失败:", err);
     });
@@ -723,18 +728,34 @@ export class XJZLActor extends Actor {
   _onCreateDescendantDocuments(parent, collection, documents, data, options, userId) {
     super._onCreateDescendantDocuments(parent, collection, documents, data, options, userId);
     this._resourceScriptCache = undefined;
+    if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
   }
 
   /** 删除物品/特效后，使资源脚本存在性缓存失效。 */
   _onDeleteDescendantDocuments(parent, collection, documents, ids, options, userId) {
     super._onDeleteDescendantDocuments(parent, collection, documents, ids, options, userId);
     this._resourceScriptCache = undefined;
+    if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
   }
 
   /** 修改物品/特效脚本或启用状态后，使资源脚本存在性缓存失效。 */
   _onUpdateDescendantDocuments(parent, collection, documents, changes, options, userId) {
     super._onUpdateDescendantDocuments(parent, collection, documents, changes, options, userId);
     this._resourceScriptCache = undefined;
+    if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
+  }
+
+  /** 在文档更新回调之后合并净化请求，避免派生期写入和同一批事件重复执行。 */
+  _scheduleImmuneEffectCleanup() {
+    if (this.type === "container" || this._immunityCleanseScheduled) return;
+    if (!this._immunityRules?.some(({ rule }) => rule.kind === "exact" || rule.kind === "range")) return;
+    this._immunityCleanseScheduled = true;
+    setTimeout(() => {
+      this._immunityCleanseScheduled = false;
+      void this.cleanseImmuneEffects().catch(err => {
+        console.error("XJZL | 状态免疫净化失败:", { actor: this.name, error: err });
+      });
+    }, 0);
   }
 
   /**
@@ -816,6 +837,7 @@ export class XJZLActor extends Actor {
     // 内功/架招和破衣状态会改变脚本来源；普通资源更新无需使缓存失效。
     if (this._changesResourceScriptSources(changed)) {
       this._resourceScriptCache = undefined;
+      if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
     }
 
     if (userId !== game.user.id) return;
@@ -1087,9 +1109,12 @@ export class XJZLActor extends Actor {
     // 免疫只保存在本次派生计算的内存缓存中，避免把由装备/内功产生的结果写回 Actor 数据。
     // 先扫描已应用的 AE，再执行 passive 脚本，保证两种声明方式都能在本轮生效。
     this._effectImmunities = new Map();
+    this._immunityRules = [];
     for (const effect of this.appliedEffects ?? []) {
       const immunities = effect.getFlag?.("xjzl-system", "immunities");
       if (immunities) this.registerEffectImmunities(immunities, effect);
+      const rules = effect.getFlag?.("xjzl-system", "immunityRules");
+      if (rules) this.registerImmunityRules(rules, effect);
     }
 
     // 初始化状态字典
@@ -1146,6 +1171,50 @@ export class XJZLActor extends Actor {
   }
 
   /**
+   * 招式未限定武器子类型时，按当前装备的同类武器解析实际子类型。
+   * @param {string} weaponType - 招式使用的武器类型。
+   * @param {string} weaponSubtype - 招式显式限定的子类型。
+   * @returns {string} 用于武器势匹配的子类型。
+   */
+  resolveWeaponStyleSubtype(weaponType, weaponSubtype = "") {
+    if (weaponSubtype || !weaponType) return weaponSubtype;
+    const equipped = this.itemTypes?.weapon?.find(item => item.system.equipped && item.system.type === weaponType);
+    return equipped?.system.subtype ?? "";
+  }
+
+  /**
+   * 计算当前武器套路适用的武器势命中加值；无绑定套路的武器势不提供命中加值。
+   * @param {string} weaponType - 招式使用的武器类型。
+   * @returns {number} 匹配套路的每层 +10 合计。
+   */
+  getWeaponStyleHitBonus(weaponType, weaponSubtype = "", moveType = null) {
+    if (!weaponType) return 0;
+    const matchedSubtype = this.resolveWeaponStyleSubtype(weaponType, weaponSubtype);
+    return (this.appliedEffects ?? []).reduce((total, effect) => {
+      if (effect.getFlag?.("xjzl-system", "slug") !== "wuqishi"
+        || effect.getFlag("xjzl-system", "weaponType") !== weaponType) return total;
+      const effectScripts = effect.getFlag("xjzl-system", "scripts");
+      if (Array.isArray(effectScripts) && effectScripts.length) return total;
+      const requiredSubtype = effect.getFlag("xjzl-system", "weaponSubtype");
+      if (requiredSubtype && requiredSubtype !== matchedSubtype) return total;
+      if (effect.getFlag("xjzl-system", "wuxueOnly") && moveType === "basic") return total;
+      return total + (Number(effect.getFlag("xjzl-system", "stacks")) || 1) * 10;
+    }, 0);
+  }
+
+  /** 使用不同武器套路时结束不匹配的武器势状态。 */
+  async clearMismatchedWeaponStyle(weaponType, weaponSubtype = "") {
+    const matchedSubtype = this.resolveWeaponStyleSubtype(weaponType, weaponSubtype);
+    for (const effect of [...(this.effects ?? [])]) {
+      if (effect.getFlag?.("xjzl-system", "slug") !== "wuqishi") continue;
+      const requiredSubtype = effect.getFlag("xjzl-system", "weaponSubtype");
+      if (effect.getFlag("xjzl-system", "weaponType") === weaponType
+        && (!requiredSubtype || requiredSubtype === matchedSubtype)) continue;
+      await ActiveEffectManager.removeEffect(this, effect.id, effect.getFlag("xjzl-system", "stacks") || 1);
+    }
+  }
+
+  /**
    * 注册当前派生周期内的系统状态免疫；仅接受 CONFIG.statusEffects 中存在的 slug。
    * @param {string|string[]} slugs - 系统状态 slug 或 slug 数组
    * @param {object|null} [source=null] - 免疫来源文档，用于 UI 说明
@@ -1160,6 +1229,7 @@ export class XJZLActor extends Actor {
           ? Object.values(slugs)
           : [slugs];
     if (!this._effectImmunities) this._effectImmunities = new Map();
+    this._immunityRules ??= [];
 
     const stack = this._scriptContextStack;
     const context = source ?? stack?.[stack.length - 1]?.item ?? stack?.[stack.length - 1]?.effect;
@@ -1186,7 +1256,135 @@ export class XJZLActor extends Actor {
       }
       if (!this._effectImmunities.has(slug)) this._effectImmunities.set(slug, new Set());
       this._effectImmunities.get(slug).add(sourceLabel);
+      const sourceUuid = context?.uuid ?? null;
+      if (!this._immunityRules.some(entry => entry.sourceUuid === sourceUuid
+        && entry.rule.kind === "exact" && entry.rule.slugs.length === 1 && entry.rule.slugs[0] === slug)) {
+        this._immunityRules.push({ rule: { kind: "exact", enabled: true, slugs: [slug] }, source: context, sourceUuid, sourceLabel });
+      }
     }
+  }
+
+  /** 注册已校验的自定义、范围、伤害和手动免疫，保留每条规则的 AE 来源。 */
+  registerImmunityRules(rules, source = null) {
+    if (!Array.isArray(rules)) return;
+    const contextStack = this._scriptContextStack;
+    const contextSource = source ?? contextStack?.[contextStack.length - 1]?.item
+      ?? contextStack?.[contextStack.length - 1]?.effect ?? null;
+    const sourceDocument = contextSource?.documentName === "ActiveEffect" && contextSource.parent?.documentName === "Item"
+      ? contextSource.parent : contextSource;
+    const sourceLabel = sourceDocument?.name ?? "未知来源";
+    const sourceUuid = sourceDocument?.uuid ?? null;
+    const sourceInstanceUuid = contextSource?.uuid ?? null;
+    for (const rawRule of rules) {
+      const rule = normalizeImmunityRule(rawRule);
+      if (rule?.enabled === false) continue;
+      if (!rule) {
+        const warned = sourceDocument && typeof sourceDocument === "object"
+          ? (this._warnedInvalidImmunityRules ??= new WeakSet())
+          : (this._warnedSourceLessImmunityRules ??= new Set());
+        const warningKey = sourceDocument && typeof sourceDocument === "object"
+          ? sourceDocument : JSON.stringify(rawRule);
+        if (!warned.has(warningKey)) {
+          warned.add(warningKey);
+          console.warn("XJZL | 忽略格式无效的免疫规则", { actor: this.name, source: sourceLabel });
+        }
+        continue;
+      }
+      const signature = JSON.stringify(rule);
+      if (this._immunityRules.some(entry => entry.sourceInstanceUuid === sourceInstanceUuid
+        && entry.signature === signature)) continue;
+      this._immunityRules.push({ rule, source: sourceDocument, sourceUuid, sourceInstanceUuid, sourceLabel, signature });
+      if (rule.kind === "exact" && !rule.durations && !rule.relations) {
+        for (const slug of rule.slugs) {
+          if (!this._effectImmunities.has(slug)) this._effectImmunities.set(slug, new Set());
+          this._effectImmunities.get(slug).add(sourceLabel);
+        }
+      }
+    }
+  }
+
+  /** 同步判定 AE 是否被当前来源免疫；仅使用实例字段，不猜名称或来源关系。 */
+  checkEffectImmunity(effect, context = {}) {
+    const info = XJZLActiveEffect.getStatusInfo(effect, this);
+    // 未分类技术标记不因稳定 slug 被误当状态；规则 AE 显式填写 statusCategory。
+    const effectSlug = info?.slug ?? XJZLActiveEffect.getSystemStatusSlug(effect);
+    if (!effectSlug) return { immune: false, matches: [], status: null };
+    const relation = info?.relation ?? getEffectSourceRelation(effect, this);
+    const matches = [];
+    for (const entry of this._immunityRules ?? []) {
+      if (context.excludeSourceUuid && entry.sourceUuid === context.excludeSourceUuid) continue;
+      if (effect?.uuid && (entry.sourceInstanceUuid ?? entry.sourceUuid) === effect.uuid) continue;
+      const rule = entry.rule;
+      // 仅凭标识无法确定实例期限和施加者，不能把系统模板的默认期限当成实际期限。
+      if (context.slugOnly && (rule.durations || rule.relations)) continue;
+      let matched = false;
+      if (rule.kind === "exact") {
+        matched = rule.slugs.includes(effectSlug)
+          && (!rule.durations || rule.durations.includes(getEffectDurationKind(effect)))
+          && (!rule.relations || rule.relations.includes(relation));
+      } else if (rule.kind === "range") {
+        matched = matchesRangeImmunity(rule, info, effect, relation);
+      }
+      if (matched) matches.push({ rule, source: entry.source, sourceUuid: entry.sourceUuid, sourceLabel: entry.sourceLabel });
+    }
+    return { immune: matches.length > 0, matches, status: info };
+  }
+
+  /** 判断对指定伤害种类是否存在启用的常驻免疫。 */
+  hasDamageImmunity(type) {
+    return (this._immunityRules ?? []).some(({ rule }) => rule.kind === "damage" && rule.types.includes(type));
+  }
+
+  /** 判断内力流失免疫；普通内力支付不会调用此查询。 */
+  hasMpLossImmunity() {
+    return (this._immunityRules ?? []).some(({ rule }) => rule.kind === "damage" && rule.mpLoss);
+  }
+
+  /** 只查询手动判定项目，不自动拦截相关行动或伤害。 */
+  hasManualImmunity(key) {
+    return (this._immunityRules ?? []).some(({ rule }) => rule.kind === "manual" && rule.key === key);
+  }
+
+  /** 返回带来源身份的只读免疫摘要；展示层可按权限筛选来源。 */
+  getImmunitySummary({ viewer = game.user } = {}) {
+    return (this._immunityRules ?? []).map(({ rule, source, sourceUuid, sourceLabel }) => {
+      const observer = globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS?.OBSERVER ?? 2;
+      const canSeeSource = !!viewer?.isGM || !!source?.testUserPermission?.(viewer, observer)
+        || !!source?.parent?.testUserPermission?.(viewer, observer);
+      return {
+        rule: foundry.utils.deepClone(rule),
+        sourceLabel: canSeeSource ? sourceLabel : null,
+        sourceUuid: canSeeSource ? sourceUuid : null
+      };
+    });
+  }
+
+  /** 由权威端串行净化已存在且仍被当前规则命中的 AE，不恢复此前移除的效果。 */
+  cleanseImmuneEffects() {
+    if (this.type === "container") return Promise.resolve([]);
+    const key = this.uuid ?? this.id;
+    const previous = effectImmunityCleanseQueues.get(key);
+    const current = (previous ?? Promise.resolve()).catch(err => {
+      console.error("XJZL | 上次免疫净化失败，继续处理后续请求:", err);
+    }).then(async () => {
+      if (!this.isOwner) return xjzlSocket.executeAsGM("cleanseImmuneEffects", this.uuid);
+      const removed = [];
+      // 每次文档变更后读取最新派生结果，局部重建 AE 缓存会丢失 passive 注册的规则。
+      for (const { id } of [...(this.effects ?? [])]) {
+        const effect = this.effects.get(id);
+        if (!effect || !this.checkEffectImmunity(effect).immune) continue;
+        const stacks = effect.getFlag?.("xjzl-system", "stacks") || 1;
+        await ActiveEffectManager.removeEffect(this, effect.id, stacks);
+        if (!this.effects.get(id)) {
+          removed.push({ id: effect.id, slug: effect.getFlag?.("xjzl-system", "slug") ?? null, name: effect.name });
+        }
+      }
+      return removed;
+    }).finally(() => {
+      if (effectImmunityCleanseQueues.get(key) === current) effectImmunityCleanseQueues.delete(key);
+    });
+    effectImmunityCleanseQueues.set(key, current);
+    return current;
   }
 
   /**
@@ -1195,7 +1393,10 @@ export class XJZLActor extends Actor {
    * @returns {boolean}
    */
   hasEffectImmunity(slug) {
-    return Boolean(slug && this._effectImmunities?.has(slug));
+    if (!slug) return false;
+    if (this._effectImmunities?.has(slug)) return true;
+    const status = CONFIG.statusEffects?.[slug];
+    return !!status && this.checkEffectImmunity({ ...status, statuses: [status.id] }, { slugOnly: true }).immune;
   }
 
   /**
@@ -2480,6 +2681,7 @@ export class XJZLActor extends Actor {
     // =====================================================
     if (this.type === "creature") {
       let { amount, isHit, isCrit, applyCritDamage } = data;
+      const creatureDamageType = data.type || "waigong";
 
       // 1. 未命中直接返回
       if (!isHit) {
@@ -2487,8 +2689,13 @@ export class XJZLActor extends Actor {
         return { finalDamage: 0, isDead: false };
       }
 
+      if (this.hasDamageImmunity?.(creatureDamageType)) {
+        showDamageFloaty("免疫", { fill: "#ffff00" });
+        return { finalDamage: 0, tiliLost: 0, hpLost: 0, hutiLost: 0, mpLost: 0,
+          isDead: false, isDying: false, isHit: true, immune: true, immunityReason: creatureDamageType };
+      }
+
       // 与标准伤害流程保持一致：把来源 item/move/source 一并交给资源事务与 resourceChanged，避免野兽伤害丢失物品溯源。
-      const creatureDamageType = data.type || "waigong";
       const creatureResourceContext = {
         cause: "damage",
         attacker: data.attacker || null,
@@ -2721,6 +2928,13 @@ export class XJZLActor extends Actor {
     injectCastActionArgs(preDefContext, castAction);
     await this._runDamageScripts(SCRIPT_TRIGGERS.PRE_DEFENSE, preDefContext, { committed: false, brokenStance: effectiveBrokenStance });
 
+    // 常驻伤害免疫在护盾和可消耗 PRE_TAKE 能力前结束此笔伤害；仍保留闪避与 PRE_DEFENSE 契约。
+    if (this.hasDamageImmunity(type)) {
+      showDamageFloaty("免疫", { fill: "#ffff00" });
+      return { finalDamage: 0, hpLost: 0, hutiLost: 0, mpLost: 0, isDead: false,
+        isDying: false, isHit: true, immune: true, immunityReason: type };
+    }
+
     // PRE_DEFENSE 允许脚本修改效果和战斗属性；此处重新读取，避免后续减伤沿用旧快照。
     const combat = this.system.combat;
 
@@ -2854,10 +3068,10 @@ export class XJZLActor extends Actor {
       if (["waigong", "neigong"].includes(type)) {
         liushiDamage += (this.xjzlStatuses.wuxueBleedOnHit || 0);
       }
-      if (liushiDamage > 0) {
+      if (liushiDamage > 0 && !this.hasDamageImmunity("liushi")) {
         const liushiRes = postTakeSystem.combat.resistances?.liushi?.total || 0;
         liushiDamage = Math.max(0, liushiDamage - liushiRes);
-      }
+      } else if (this.hasDamageImmunity("liushi")) liushiDamage = 0;
     }
 
     // 准备更新
@@ -3614,6 +3828,9 @@ export class XJZLActor extends Actor {
       // 从 xjzlStatuses 读取数值 (我们在 prepareDerivedData 里已经转成 int 了)
       let delta = this.xjzlStatuses[flagKey] || 0;
 
+      if (delta < 0 && ((res === "hp" && this.hasDamageImmunity("liushi"))
+        || (res === "mp" && this.hasMpLossImmunity()))) delta = 0;
+
       // 负向 regen 视为流失，先按流失抗性减免再结算：流失抗性同时作用于气血与内力流失(不含怒气)。
       // 减免必须在下方濒死判死逻辑之前完成，否则抗性本可吸收的流失仍会触发濒死内力归零判死。
       if (delta < 0 && (res === "hp" || res === "mp")) {
@@ -3902,6 +4119,7 @@ export class XJZLActor extends Actor {
       type: "basic", // 新增加一种单独的类型，避免触发其他的特效
       damageType: config.damageType, // 由弹窗决定
       weaponType: weaponType,
+      weaponSubtype: weapon?.system.subtype ?? "",
       isUltimate: false,
       img: isOpportunity ? "icons/skills/melee/strike-dagger-blood-red.webp" : (weapon ? weapon.img : "icons/skills/melee/unarmed-punch-fist.webp"), // 图标
       currentCost: { mp: 0, rage: 0, hp: 0 }, // 普攻无消耗
@@ -3934,7 +4152,8 @@ export class XJZLActor extends Actor {
           config: { ...config, castAction: config.castAction ?? initialCastAction },
           values: {
             base: Number(baseDamage),
-            hitTotal: (config.damageType === "waigong" ? this.system.combat.hitWaigongTotal : this.system.combat.hitNeigongTotal) + config.bonusAttack
+            hitTotal: (config.damageType === "waigong" ? this.system.combat.hitWaigongTotal : this.system.combat.hitNeigongTotal)
+              + config.bonusAttack + this.getWeaponStyleHitBonus(weaponType, weapon?.system.subtype, "basic")
           },
           cost: isOpportunity ? { morale: this.system.resources.morale.value } : {},
           action: getCastActionLabel(initialCastAction),
@@ -3967,6 +4186,9 @@ export class XJZLActor extends Actor {
         return;
       }
     }
+
+    // 目标与晕眩复核通过后才提交普攻的套路切换，避免被拒绝的行动清理旧势。
+    if (!isCreatureAttack) await this.clearMismatchedWeaponStyle(weaponType, weapon?.system.subtype);
 
     const effectiveCastAction = isCreatureAttack
       ? null
@@ -4243,6 +4465,7 @@ export class XJZLActor extends Actor {
     // 普攻必定需要命中检定
     let hitMod = (config.damageType === "waigong" ? this.system.combat.hitWaigongTotal : this.system.combat.hitNeigongTotal);
     hitMod += (config.bonusAttack + scriptBonusHit);
+    hitMod += this.getWeaponStyleHitBonus(weaponType, weapon?.system.subtype, "basic");
 
     let attackRoll = null;
     let rollJSON = null;

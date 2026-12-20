@@ -1750,7 +1750,7 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
       const actor = makeSandboxActor({
         effects: [
           makeMockEffect("惊涛", "jingtao", { stacks: 1 }),
-          makeMockEffect("棍势", "gunshi", { stacks: 3 }),
+          makeMockEffect("棍势", "wuqishi", { stacks: 3, flags: { weaponType: "staff" } }),
           makeMockEffect("起", "qingping_qi"),
           makeMockEffect("承", "qingping_cheng"),
           makeMockEffect("转", "qingping_zhuan")
@@ -1868,7 +1868,7 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
         actor, castAction: "free", thisItem: makeBookItem(bC31, actor),
         context: { move: mC31, flags: { ...pre31.scriptFlags } }
       });
-      assert.deepEqual(removedLog, [{ actorId: actor.id, slug: "gunshi", amount: 3 }]);
+      assert.deepEqual(removedLog, [{ actorId: actor.id, slug: "wuqishi", amount: 3 }]);
 
       // C32
       resetLogs();

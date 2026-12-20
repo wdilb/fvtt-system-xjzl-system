@@ -1,6 +1,7 @@
 // module/managers/active-effect-manager.mjs
 import { XJZLActiveEffect } from "../documents/active-effect.mjs";
 import { xjzlSocket } from "../socket.mjs";
+import { captureEffectSourceContext } from "../utils/effect-immunity.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 export class ActiveEffectManager {
 
@@ -288,6 +289,7 @@ export class ActiveEffectManager {
         if (effectData.id && !effectData.statuses) {
             effectData.statuses = [effectData.id];
         }
+        captureEffectSourceContext(effectData, actor);
 
         // =====================================================
         // 1. 预处理：确定唯一标识符 (Slug)
@@ -296,10 +298,22 @@ export class ActiveEffectManager {
         const lookupSlug = XJZLActiveEffect.getSlug(effectData);
 
         // 免疫必须在叠层、刷新和特殊转化之前拦截，避免免疫状态仍然触发副作用。
-        // 这里只识别 CONFIG.statusEffects 中的系统状态；伤害、击退等非 AE 语义不在此处处理。
+        // 所有 AE 规则在这一处统一检查；伤害与手动规则由各自结算入口处理。
+        // 通用状态选择器与心印心法共用未绑定模板：按受益者当前装备绑定，避免挂上后命中始终为 0。
+        if (lookupSlug === "wuqishi"
+            && !foundry.utils.getProperty(effectData, "flags.xjzl-system.weaponType")) {
+            const equipped = actor.itemTypes?.weapon?.find(item => item.system.equipped);
+            const weaponType = equipped?.system.type && equipped.system.type !== "none"
+                ? equipped.system.type : "unarmed";
+            foundry.utils.setProperty(effectData, "flags.xjzl-system.weaponType", weaponType);
+            if (equipped?.system.subtype) {
+                foundry.utils.setProperty(effectData, "flags.xjzl-system.weaponSubtype", equipped.system.subtype);
+            }
+        }
+        const immunityResult = actor.checkEffectImmunity?.(effectData) ?? { immune: false };
         const statusSlug = XJZLActiveEffect.getSystemStatusSlug(effectData);
-        if (statusSlug && actor.hasEffectImmunity?.(statusSlug)) {
-            const statusName = game.i18n.localize(CONFIG.statusEffects[statusSlug]?.name ?? effectData.name ?? statusSlug);
+        if (immunityResult.immune) {
+            const statusName = game.i18n.localize(CONFIG.statusEffects[statusSlug]?.name ?? effectData.name ?? statusSlug ?? "状态");
             this._showScrollingText(actor, `免疫 ${statusName}`, "neutral");
             return;
         }
@@ -350,11 +364,22 @@ export class ActiveEffectManager {
         // =====================================================
         // 2. 查找：是否已存在同名/同Slug特效
         // =====================================================
-        const existingEffect = actor.effects.find(e => {
+        let existingEffect = actor.effects.find(e => {
             const eSlug = e.getFlag("xjzl-system", "slug");
             // 优先匹配 slug，其次匹配 name (兼容老数据)
             return eSlug === lookupSlug || (!eSlug && e.name === effectData.name);
         });
+
+        const incomingWeaponType = foundry.utils.getProperty(effectData, "flags.xjzl-system.weaponType");
+        const incomingWeaponSubtype = foundry.utils.getProperty(effectData, "flags.xjzl-system.weaponSubtype");
+        if (lookupSlug === "wuqishi" && incomingWeaponType && existingEffect
+            && ((existingEffect.getFlag("xjzl-system", "weaponType")
+              && existingEffect.getFlag("xjzl-system", "weaponType") !== incomingWeaponType)
+              || (incomingWeaponSubtype && existingEffect.getFlag("xjzl-system", "weaponSubtype")
+                && existingEffect.getFlag("xjzl-system", "weaponSubtype") !== incomingWeaponSubtype))) {
+            await existingEffect.delete({ scrollingStatusText: false });
+            existingEffect = null;
+        }
 
         // =====================================================
         // 3. 分支 A: 不存在 -> 直接创建
@@ -411,6 +436,10 @@ export class ActiveEffectManager {
         // =====================================================
         const isStackable = existingEffect.getFlag("xjzl-system", "stackable");
         const updateData = {}; // 用于收集所有需要变更的属性，最后一次性 update
+        if (lookupSlug === "wuqishi" && incomingWeaponType) {
+            updateData["flags.xjzl-system.weaponType"] = incomingWeaponType;
+            if (incomingWeaponSubtype) updateData["flags.xjzl-system.weaponSubtype"] = incomingWeaponSubtype;
+        }
 
         // -----------------------------------------------------
         // 4.1 叠层与数值逻辑
@@ -599,6 +628,14 @@ export class ActiveEffectManager {
         // 饮酒招式转化的是全部护身或轻灵。普通来源先施加时也要附上监听，
         // 后续刷新只更新转化来源，避免监听重复或被普通 origin 覆盖。
         const incoming = effectData.flags?.["xjzl-system"];
+        // 同一叠层实例无法按来源拆除。混合关系时不允许按敌我整组净化。
+        const previousRelation = existingEffect.getFlag("xjzl-system", "sourceRelation");
+        if (previousRelation || incoming?.sourceRelation || incoming?.sourceActorUuid
+            || existingEffect.getFlag("xjzl-system", "sourceActorUuid")) {
+            const mixed = isStackable && previousRelation !== incoming?.sourceRelation;
+            updateData["flags.xjzl-system.sourceRelation"] = mixed ? null : incoming?.sourceRelation ?? null;
+            updateData["flags.xjzl-system.sourceActorUuid"] = mixed ? null : incoming?.sourceActorUuid ?? null;
+        }
         if (["hushen", "qingling"].includes(statusSlug) && incoming?.conversionItemUuid &&
             Array.isArray(incoming.scripts) && incoming.scripts.length) {
             updateData["flags.xjzl-system.conversionItemUuid"] = incoming.conversionItemUuid;

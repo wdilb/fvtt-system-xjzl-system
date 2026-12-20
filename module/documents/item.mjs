@@ -14,6 +14,7 @@ import { queueUltimateEffect } from "../managers/ultimate-fx-manager.mjs";
 import { unwrapResourceSocketResult } from "../utils/resource-commit-error.mjs";
 import { isScriptAbortError } from "../utils/script-interaction-policy.mjs";
 import { XJZLActiveEffect } from "./active-effect.mjs";
+import { captureEffectSourceContext } from "../utils/effect-immunity.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 import {
   buildResourceRefundUpdates,
@@ -323,8 +324,10 @@ export class XJZLItem extends Item {
 
     // 新 AE 全被免疫时保留旧药效；部分免疫仍整份替换，避免叠加两份互斥的同类药效。
     const effectsAllImmune = effectsToCreate.length > 0 && effectsToCreate.every(effectData => {
+      captureEffectSourceContext(effectData, target);
+      const checked = target.checkEffectImmunity?.(effectData);
       const statusSlug = XJZLActiveEffect.getSystemStatusSlug(effectData);
-      return Boolean(statusSlug && target.hasEffectImmunity?.(statusSlug));
+      return checked?.immune ?? Boolean(statusSlug && target.hasEffectImmunity?.(statusSlug));
     });
     if ((config.autoReplace ?? true) && !effectsAllImmune) {
       // 找出目标身上同类型的旧消耗品特效
@@ -2035,7 +2038,8 @@ export class XJZLItem extends Item {
         const values = {};
         if (needsHit) {
           const combat = actor.system.combat;
-          values.hitTotal = (damageType === "waigong" ? combat.hitWaigongTotal : combat.hitNeigongTotal) + config.bonusAttack;
+          values.hitTotal = (damageType === "waigong" ? combat.hitWaigongTotal : combat.hitNeigongTotal)
+            + config.bonusAttack + (actor.getWeaponStyleHitBonus?.(move.weaponType, move.weaponSubtype, move.type) ?? 0);
         }
         if (mode !== "buff") values[mode === "heal" ? "heal" : "damage"] = preview.damage + config.bonusDamage + extra;
         if (move.type === "feint") values.feintValue = preview.feint + config.bonusFeint;
@@ -2272,6 +2276,11 @@ export class XJZLItem extends Item {
         morale: moraleSpent,
         desperateBonus: desperateBonus
       };
+
+      // 确认施展后才切换套路，取消选取、资源不足及无武器套路的招式不清除武器势。
+      if (move.weaponType && move.weaponType !== "none") {
+        await actor.clearMismatchedWeaponStyle?.(move.weaponType, move.weaponSubtype);
+      }
 
       // 按实际施展动作消耗 ActionTracker（free / 无 / 不消耗动作 会自动跳过）
       if (effectiveCastAction) {
@@ -2642,6 +2651,7 @@ export class XJZLItem extends Item {
         // A. 确定检定加值
         let hitMod = (damageType === "waigong" ? actor.system.combat.hitWaigongTotal : actor.system.combat.hitNeigongTotal);
         hitMod += (config.bonusAttack + scriptBonusHit); //玩家手动加值和脚本加值
+        hitMod += actor.getWeaponStyleHitBonus?.(move.weaponType, move.weaponSubtype, move.type) ?? 0;
 
         // B. 确定优势/劣势 (Advantage/Disadvantage)
 

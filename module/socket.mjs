@@ -91,6 +91,7 @@ export function setupSocket() {
     xjzlSocket.register("changeResources", _socketChangeResources);
     xjzlSocket.register("addEffect", _socketAddEffect);
     xjzlSocket.register("removeEffect", _socketRemoveEffect);
+    xjzlSocket.register("cleanseImmuneEffects", _socketCleanseImmuneEffects);
     xjzlSocket.register("updateDocument", _socketUpdateDocument);
     xjzlSocket.register("updateDocumentAtomic", _socketUpdateDocumentAtomic);
     xjzlSocket.register("counterOperation", _socketCounterOperation);
@@ -248,6 +249,13 @@ async function _socketRemoveEffect(targetUuid, targetId, amount) {
     if (isNotActiveGM()) return null;
     const target = await fromUuid(targetUuid);
     return await game.xjzl.api.effects.removeEffect(target, targetId, amount);
+}
+
+async function _socketCleanseImmuneEffects(targetUuid) {
+    if (isNotActiveGM()) return null;
+    const target = await fromUuid(targetUuid);
+    if (!target || typeof target.cleanseImmuneEffects !== "function") return [];
+    return target.cleanseImmuneEffects();
 }
 
 // 供脚本代理使用的底层文档操作。

@@ -1,5 +1,6 @@
 
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.consumables";
 
@@ -45,6 +46,7 @@ export async function seedConsumables() {
     if (consumablesData.length === 0) {
         return ui.notifications.error("未找到任何有效数据，请检查 data/consumables/ 目录。");
     }
+    validateSeedEffectStatusData(consumablesData);
 
     // 2. 获取合集包
     const pack = game.packs.get(PACK_NAME);
@@ -79,7 +81,9 @@ export async function seedConsumables() {
         const items = [];
         for (const d of consumablesData) {
             // 准备 AE 数据
-            const effects = d.effects ? d.effects.map(e => ({
+            const effects = d.effects ? d.effects.map(source => {
+              const e = applySeedEffectTier(source, null);
+              return {
                 name: e.name,
                 img: e.img,
                 transfer: e.transfer ?? false, // 消耗品通常为 false
@@ -94,7 +98,8 @@ export async function seedConsumables() {
                 tint: e.tint || null,
                 // 补上 origin，虽然通常是空的，但保持结构完整
                 origin: e.origin || null
-            })) : [];
+              };
+            }) : [];
 
             items.push({
                 name: d.name,

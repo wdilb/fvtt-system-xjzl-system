@@ -95,6 +95,7 @@ function makeToken(id, actor, disposition = 0) {
   const token = {
     id,
     uuid: `Scene.scene.Token.${id}`,
+    parent: scene,
     actor,
     disposition,
     regions: []
@@ -177,20 +178,21 @@ const facade = {
     let eff = findEffectBySlug(actor, slug);
     if (!eff) {
       eff = makeEffect({name: data.name, slug, stackable, maxStacks, stacks: stackable ? count : 1});
+      Object.assign(eff.flags["xjzl-system"], structuredClone(data.flags?.["xjzl-system"] ?? {}));
       actor.effects.push(eff);
     } else if (stackable) {
       eff.flags["xjzl-system"].stacks = Math.min(eff.stacks + count, maxStacks);
     }
     return eff;
   },
-  removeEffect: async (actor, slug, amount) => {
+  removeEffect: async (actor, idOrSlug, amount) => {
     facadeCalls.remove++;
     if (facade.failRemove) {
       const err = facade.failRemove;
       facade.failRemove = null;
       throw err;
     }
-    const eff = findEffectBySlug(actor, slug);
+    const eff = actor.effects.find(effect => effect.id === idOrSlug) ?? findEffectBySlug(actor, idOrSlug);
     if (!eff) return null;
     if (eff.flags["xjzl-system"].stackable && amount < 1000000) {
       eff.flags["xjzl-system"].stacks = Math.max(0, eff.stacks - amount);
@@ -909,6 +911,103 @@ function ok(cond, label) {
   }, null).catch(err => { rejected = err; });
   ok(rejected instanceof Error && /socketlib/.test(rejected.message), "无 socket 委托路径显式拒绝");
   game.users.activeGM = prevGM;
+}
+
+/* -------------------------------------------- */
+/*  25. 清理旧 AE 后重获同 slug 不受旧光环账目影响   */
+/* -------------------------------------------- */
+{
+  console.log("25. 净化后重获同 slug 状态不受旧光环账目影响");
+  const actor = makeActor("actor25");
+  const token = makeToken("t25", actor);
+  const stackItem = makeItem("Item.stack25", [makeEffect({name: "Stacky", slug: "stacky25", stackable: true, maxStacks: 9})]);
+  const flatItem = makeItem("Item.flat25", [makeEffect({name: "Flat", slug: "flat25"})]);
+  const stackBehavior = makeBehavior("stack-aura", {cleanupOnExit: true, enterEnabled: true, ...payloadOf(stackItem)});
+  const flatBehavior = makeBehavior("flat-aura", {cleanupOnExit: true, enterEnabled: true, ...payloadOf(flatItem)});
+  const region = makeRegion("r25", [stackBehavior, flatBehavior]);
+  token.regions.push(region);
+
+  await enter(region, stackBehavior, token);
+  const oldStackId = AuraLedger.getEntry(region, token.id, stackBehavior.id).effectId;
+  actor.effects = actor.effects.filter(effect => effect.id !== oldStackId); // 免疫净化移除旧实例
+  const newStack = makeEffect({name: "Stacky", slug: "stacky25", stackable: true, maxStacks: 9, stacks: 2});
+  actor.effects.push(newStack); // 其他来源重新施加同 slug
+  await exitBehavior(region, stackBehavior, token);
+  ok(actor.effects.includes(newStack) && newStack.stacks === 2,
+    "可叠层光环退出不扣除净化后重获实例的层数");
+
+  await enter(region, flatBehavior, token);
+  const oldFlatId = AuraLedger.getEntry(region, token.id, flatBehavior.id).effectId;
+  actor.effects = actor.effects.filter(effect => effect.id !== oldFlatId);
+  const newFlat = makeEffect({name: "Flat", slug: "flat25"});
+  actor.effects.push(newFlat);
+  await exitBehavior(region, flatBehavior, token);
+  ok(actor.effects.includes(newFlat), "非叠层光环退出不删除净化后重获实例");
+}
+
+/* -------------------------------------------- */
+/*  26. 光环状态保留实际施加者与敌我关系           */
+/* -------------------------------------------- */
+{
+  console.log("26. 光环状态保存来源 Token 的施加关系");
+  const sourceActor = makeActor("actor26-source");
+  const targetActor = makeActor("actor26-target");
+  const sourceToken = makeToken("t26-source", sourceActor, CONST.TOKEN_DISPOSITIONS.HOSTILE);
+  const targetToken = makeToken("t26-target", targetActor, CONST.TOKEN_DISPOSITIONS.FRIENDLY);
+  const item = makeItem("Item.26", [makeEffect({name: "Blind", slug: "blind26"})]);
+  const behavior = makeBehavior("b26", {cleanupOnExit: true, enterEnabled: true, ...payloadOf(item)});
+  const region = makeRegion("r26", [behavior]);
+  targetToken.regions.push(region);
+  region.flags["xjzl-system"] = {aura: {sourceTokenUuid: sourceToken.uuid}};
+  await enter(region, behavior, targetToken);
+  const applied = findEffectBySlug(targetActor, "blind26");
+  ok(applied.getFlag("xjzl-system", "sourceActorUuid") === sourceActor.uuid,
+    "光环 AE 记录实际源 Actor");
+  ok(applied.getFlag("xjzl-system", "sourceRelation") === "enemy",
+    "光环 AE 记录源 Token 与目标 Token 的敌我关系");
+}
+
+/* -------------------------------------------- */
+/*  27. 同 slug 实例替换按新实例记账并保留失败凭据   */
+/* -------------------------------------------- */
+{
+  console.log("27. 同 slug 实例替换按新实例记账");
+  const actor = makeActor("actor27");
+  const token = makeToken("t27", actor);
+  const item = makeItem("Item.stack27", [makeEffect({name: "Style", slug: "style27", stackable: true, maxStacks: 9})]);
+  const behavior = makeBehavior("style-aura", {cleanupOnExit: true, enterEnabled: true, ...payloadOf(item)});
+  const region = makeRegion("r27", [behavior]);
+  token.regions.push(region);
+  await enter(region, behavior, token);
+  const old = findEffectBySlug(actor, "style27");
+  old.flags["xjzl-system"].stacks = 2;
+  const oldEntry = AuraLedger.getEntry(region, token.id, behavior.id);
+
+  const normalAdd = facade.addEffect;
+  facade.addEffect = async (target, data, count) => {
+    const previous = findEffectBySlug(target, "style27");
+    target.effects.splice(target.effects.indexOf(previous), 1);
+    const replacement = makeEffect({name: "Style", slug: "style27", stackable: true, maxStacks: 9, stacks: 1});
+    Object.assign(replacement.flags["xjzl-system"], structuredClone(data.flags["xjzl-system"]));
+    target.effects.push(replacement);
+    facadeCalls.add++;
+    return replacement;
+  };
+  region.failNextUpdate = true;
+  let rejected = null;
+  try { await enter(region, behavior, token); } catch (err) { rejected = err; }
+  ok(rejected?.message === "mock update failure", "替换实例记账失败向调用方传播");
+  ok(AuraLedger.getEntry(region, token.id, behavior.id).effectId === oldEntry.effectId,
+    "替换写入失败时旧账目仍保留");
+  ok(!findEffectBySlug(actor, "style27"), "替换写入失败回滚本次新实例");
+
+  facade.addEffect = normalAdd;
+  await enter(region, behavior, token);
+  const replacementEntry = AuraLedger.getEntry(region, token.id, behavior.id);
+  ok(replacementEntry.effectId !== oldEntry.effectId && replacementEntry.contributedStacks === 1,
+    "旧实例两层替换为新实例一层时仍记录完整一层贡献");
+  await exitBehavior(region, behavior, token);
+  ok(!findEffectBySlug(actor, "style27"), "退出光环移除新实例而不留下层数");
 }
 
 /* -------------------------------------------- */

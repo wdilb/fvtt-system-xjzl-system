@@ -1,6 +1,7 @@
 /* module/utils/seeding/seed-weapons.mjs */
 
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
+import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.weapons";
 
@@ -60,6 +61,7 @@ export async function seedWeapons() {
     if (weaponData.length === 0) {
         return ui.notifications.error("未找到任何有效兵器数据，请检查 data/weapons/ 目录。");
     }
+    validateSeedEffectStatusData(weaponData);
 
     // 2. 获取合集包
     const pack = game.packs.get(PACK_NAME);
@@ -103,7 +105,9 @@ export async function seedWeapons() {
 
             // --- 5.1 处理 Active Effects ---
             // 兵器的 AE 通常用于：被动属性加成(装备生效)、特殊状态(中毒/发光等)
-            const effects = d.effects ? d.effects.map(e => ({
+            const effects = d.effects ? d.effects.map(source => {
+              const e = applySeedEffectTier(source, null);
+              return {
                 name: e.name,
                 img: e.img || d.img, // 缺省回退物品图标
                 // 兵器特效通常随装备生效 (transfer: true)
@@ -122,7 +126,8 @@ export async function seedWeapons() {
                 tint: e.tint || null,
                 // 补上 origin，虽然通常是空的，但保持结构完整
                 origin: e.origin || null
-            })) : [];
+              };
+            }) : [];
 
             // --- 5.2 处理 Item 自身的 Scripts ---
             // 格式: [{ label, trigger, script, active }]

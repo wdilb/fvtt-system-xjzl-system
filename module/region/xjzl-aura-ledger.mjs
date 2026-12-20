@@ -312,7 +312,7 @@ export class AuraLedger {
       && this.getThrottle(region, throttleScope) === throttleKey) return;
 
     // 每次真实进入施加一次；记账先于直接动作：动作抛错时账目已记录。
-    const entry = await this.#applyPayload(system, meta, region, token, actor, op.behaviorId);
+    const entry = await this.#applyPayload(system, meta, region, token, actor, op.behaviorId, sourceToken);
     await applyAction(system.enterAction, actor, sourceToken?.actor ?? null, token.uuid);
     if (throttleEnabled && throttleKey) {
       await this.setThrottle(region, throttleScope, throttleKey);
@@ -446,7 +446,7 @@ export class AuraLedger {
       && this.getThrottle(region, throttleScope) === throttleKey) return;
 
     if (kind === "effect" || (system.oncePerRound && hasPayload)) {
-      const entry = await this.#applyPayload(system, meta, region, token, actor, op.behaviorId);
+      const entry = await this.#applyPayload(system, meta, region, token, actor, op.behaviorId, sourceToken);
       // 施加过程中 region 被删除：退出事件不会再来，cleanup 账目就地
       // 补偿释放；不清理语义按"不清理"保留。
       if (entry && !this.#regionLive(region)) {
@@ -493,11 +493,11 @@ export class AuraLedger {
    * @param {string} behaviorId - 行为 id（账本键）
    * @returns {Promise<object|null>} 生效中的清理账目（新建、既有或无）
    */
-  static async #applyPayload(system, meta, region, token, actor, behaviorId) {
+  static async #applyPayload(system, meta, region, token, actor, behaviorId, sourceToken = null) {
     // 始终读取既有账目：清理账目存续期间，清理开关与 payload 引用冻结到
     // 退出；中途关闭开关不会让后续施加脱离账目，退出重进后才采用新值。
     // 无账目时按当前开关行事。
-    const existing = this.getEntry(region, token.id, behaviorId);
+    let existing = this.getEntry(region, token.id, behaviorId);
     const cleanup = Boolean(existing || system.cleanupOnExit);
     const refChanged = Boolean(existing?.ref)
       && (existing.ref.item !== (system.payloadItemUuid ?? "")
@@ -513,15 +513,31 @@ export class AuraLedger {
     if (!ref) return null;
     const effect = await resolvePayloadRef(ref);
     if (!effect) return null;
+    const flags = (effect.data.flags ??= {})[FLAG_SCOPE] ??= {};
+    flags.slug ??= effect.slug;
+    const sourceActorUuid = sourceToken?.actor?.uuid;
+    if (sourceActorUuid) {
+      flags.sourceActorUuid = sourceActorUuid;
+      const sourceSceneId = sourceToken.parent?.id ?? sourceToken.document?.parent?.id;
+      const targetSceneId = token.parent?.id ?? token.document?.parent?.id;
+      const sourceDisposition = Number(sourceToken.disposition);
+      const targetDisposition = Number(token.disposition);
+      if (sourceSceneId && sourceSceneId === targetSceneId
+        && [-1, 1].includes(sourceDisposition) && [-1, 1].includes(targetDisposition)) {
+        flags.sourceRelation = sourceActorUuid === actor.uuid
+          ? "self"
+          : (sourceDisposition === targetDisposition ? "ally" : "enemy");
+      }
+    }
     // 定义漂移（同名换显式 slug）：施加会混入账本不追踪的新 slug，冻结
     // 本次施加；既有账目的旧效果保留至退出。
     if (existing && existing.slug && existing.slug !== effect.slug) return existing;
 
-    // 叠层差值必须以施加前瞬时读数为基线（无既有 AE 时基线为 0——
-    // stackCount 的"无标记视为 1 层"语义只适用于已存在的 AE）：叠加走
-    // update 不换文档 id，若保留对象惰性读数，before 会读到施加后的层数。
+    // 叠层差值必须以实际保留下来的 AE 实例为基线；若施加替换了同 slug 的旧实例，
+    // 新实例层数全部属于本次施加，不能扣除旧实例的层数。
     const before = findEffectBySlug(actor, effect.slug);
-    const beforeStacks = before ? stackCount(before) : 0;
+    const beforeId = before?.id ?? null;
+    const beforeStackSnapshot = before ? stackCount(before) : 0;
     const applied = await game.xjzl.api.effects.addEffect(actor, effect.data, 1);
     // 免疫或其他创建失败不会产生本次 owner 的贡献；已有账目继续保留，
     // 防止把未实际施加的效果写入清理账本。
@@ -530,6 +546,11 @@ export class AuraLedger {
     const after = findEffectBySlug(actor, effect.slug);
     if (!after) return null;
     if (!cleanup) return null;
+
+    const beforeStacks = beforeId === after.id ? beforeStackSnapshot : 0;
+    // 净化、手动移除或套路替换后，同 slug 的新实例不继承旧账目贡献。
+    // 不先删除旧账目：后续写入新实例账目若失败，旧清理凭据必须仍可用。
+    if (existing && existing.effectId !== after.id) existing = null;
 
     const stackable = isStackable(after);
     // 账目是唯一清理凭据；putEntry 失败（region.update 拒绝等）时必须
@@ -561,19 +582,19 @@ export class AuraLedger {
       // 无既有账目且本次差值为 0（满层进入等）：退出无可释放贡献，不建账目
       if (diff <= 0) return null;
       const entry = this.#buildEntry(system, actor, token, behaviorId, effect,
-        {stackable: true, contributedStacks: diff, existedBeforeAura: false});
+        {stackable: true, contributedStacks: diff, existedBeforeAura: false, effectId: after.id});
       await putOrRollback(entry, diff);
       return entry;
     }
 
     // 不可叠层 owner：同一 owner 多次施加保持同一条目（每次仍已施加）。
     if (existing) return existing;
-    const siblings = this.#findSiblingOwners(actor, effect.slug, null);
+    const siblings = this.#findSiblingOwners(actor, effect.slug, after.id, null);
     const existedBeforeAura = siblings.length
       ? Boolean(siblings[0].existedBeforeAura)
-      : Boolean(before);
+      : beforeId === after.id;
     const entry = this.#buildEntry(system, actor, token, behaviorId, effect,
-      {stackable: false, contributedStacks: 0, existedBeforeAura});
+      {stackable: false, contributedStacks: 0, existedBeforeAura, effectId: after.id});
     await putOrRollback(entry, 0);
     return entry;
   }
@@ -594,7 +615,7 @@ export class AuraLedger {
   static async #rollbackApply(actor, entry, diff, writeErr) {
     try {
       if (entry.stackable) {
-        if (diff > 0) await removeEffectBySlug(actor, entry.slug, diff);
+        if (diff > 0) await removeEffectById(actor, entry.effectId, diff);
       } else {
         await this.#releaseContribution(actor, entry);
       }
@@ -621,6 +642,7 @@ export class AuraLedger {
       tokenUuid: token.uuid,
       behaviorId,
       slug: effect.slug,
+      effectId: extra.effectId,
       ref: {
         item: system.payloadItemUuid ?? "",
         name: system.payloadEffectName ?? "",
@@ -645,14 +667,16 @@ export class AuraLedger {
    */
   static async #releaseContribution(actor, entry) {
     if (!actor || !entry?.slug) return;
+    // 旧账目没有 AE 实例身份，跳过释放以免误删净化后重获的同 slug 状态。
+    if (!entry.effectId || !actor.effects.some(effect => effect.id === entry.effectId)) return;
     if (entry.stackable) {
       const stacks = entry.contributedStacks ?? 0;
-      if (stacks > 0) await removeEffectBySlug(actor, entry.slug, stacks);
+      if (stacks > 0) await removeEffectById(actor, entry.effectId, stacks);
       return;
     }
-    const siblings = this.#findSiblingOwners(actor, entry.slug, entry.eid);
+    const siblings = this.#findSiblingOwners(actor, entry.slug, entry.effectId, entry.eid);
     if (siblings.length || entry.existedBeforeAura) return;
-    await removeEffectBySlug(actor, entry.slug, Number.MAX_SAFE_INTEGER);
+    await removeEffectById(actor, entry.effectId, Number.MAX_SAFE_INTEGER);
   }
 
   /**
@@ -666,7 +690,7 @@ export class AuraLedger {
    * @param {string|null} excludeEid - 排除的账目 eid（释放自身时排除自己）
    * @returns {Array<object>} 同组其他 owner 账目
    */
-  static #findSiblingOwners(actor, slug, excludeEid) {
+  static #findSiblingOwners(actor, slug, effectId, excludeEid) {
     const actorUuid = actor?.uuid;
     if (!actorUuid) return [];
     let tokens = [];
@@ -685,7 +709,7 @@ export class AuraLedger {
         for (const entries of Object.values(ledger)) {
           for (const entry of Object.values(entries ?? {})) {
             if (!entry || entry.eid === excludeEid) continue;
-            if (entry.actorUuid !== actorUuid || entry.slug !== slug) continue;
+            if (entry.actorUuid !== actorUuid || entry.slug !== slug || entry.effectId !== effectId) continue;
             out.push(entry);
           }
         }
@@ -785,15 +809,10 @@ function findEffectBySlug(actor, slug) {
   });
 }
 
-/**
- * 按实际 slug 摘除 AE：走门面 removeEffect 保留叠层/飘字语义。
- * @param {Actor} actor - 目标 Actor
- * @param {string} slug - 已施加 AE 的实际 slug
- * @param {number} amount - 摘除层数；极大值表示整条移除
- */
-async function removeEffectBySlug(actor, slug, amount) {
-  if (!findEffectBySlug(actor, slug)) return;
-  await game.xjzl.api.effects.removeEffect(actor, slug, amount);
+/** 按账本记录的 AE 文档 ID 清理贡献，避免命中后来重获的同 slug 实例。 */
+async function removeEffectById(actor, effectId, amount) {
+  if (!effectId || !actor.effects.some(effect => effect.id === effectId)) return;
+  await game.xjzl.api.effects.removeEffect(actor, effectId, amount);
 }
 
 /**

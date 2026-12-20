@@ -766,40 +766,59 @@ await game.xjzl.api.effects.removeEffect(args.target, "prone", 1);
 
 消耗品的 `autoReplace` 按整份同类药效互斥：新 AE 全部被免疫时保留旧药效；只有部分被免疫时仍替换旧药效并施加允许的新效果，避免同时保留两份互斥药效。恢复资源、使用脚本和物品数量扣减仍按使用流程执行。
 
-### 系统状态免疫
+### 免疫规则
 
-免疫以 `CONFIG.statusEffects` 中的状态 slug 为准，不匹配显示名称。固定免疫写在来源 AE 的顶层 flags：
+在来源 AE 的 `flags["xjzl-system"].immunityRules` 中声明免疫。旧字段 `immunities` 仍可填写系统状态 slug 数组。来源本身可以是装备被动，无需标记为规则状态。
+
+系统状态沿用系统定义。自定义规则状态在同一命名空间填写稳定的 `slug` 和 `statusCategory: "custom"`，独立药效用 `"special"`。武学、内功生成合集时，普通自定义状态的 `tier` 默认取物品品级，模板可显式覆盖。技术标记不填分类，不参与净化。所有武器势共用 `wuqishi`，用 `weaponType` 和必要的 `weaponSubtype` 限定套路。
 
 ```json
 {
   "flags": {
     "xjzl-system": {
       "slug": "wuxue_example_immunity",
-      "immunities": ["blind", "prone"]
+      "immunityRules": [
+        { "kind": "exact", "slugs": ["blind", "prone"] },
+        { "kind": "range", "categories": ["basic"], "tiers": [1, 2] },
+        { "kind": "damage", "types": ["mental", "poison"], "mpLoss": true },
+        { "kind": "manual", "key": "launch", "name": "击飞", "note": "不执行击飞" }
+      ]
     }
   }
 }
 ```
 
-AE 提供的免疫在每次属性重算时更新，并在 `passive` 脚本执行前生效。来源被禁用、抑制、移除或到期后，其免疫随下一次重算失效；其他来源仍提供同一免疫时继续生效。
+每次派生计算从已应用 AE 重建规则。`enabled: false` 暂停单条规则。各规则独立生效，同一数组内任选其一，不同筛选条件须同时满足。
 
-依赖当前运功内功、阶段或其他来源条件时，在已有门控的 `passive` 脚本中调用同步方法；不要给提示标记叠加无条件免疫：
+- `exact` 按 `slugs` 指名，可免疫特殊状态。各状态独立判定，免疫禁足不免疫定身。
+- `range` 必填 `categories`，可选 `basic`、`powerful`、`custom`，始终排除特殊状态。仅选基础状态时可用 `subtype` 限定 `duration` 或 `stack`。可选 `tiers` 中的 1、2、3 分别表示人、地、天，未分级状态不满足品级限制。
+- 两种规则均可用 `durations` 筛选目标期限（`finite`、`combatEnd`、`permanent`），用 `relations` 筛选施加者（`self`、`ally`、`enemy`）。仅文字写明脱战且无到期标记时无法识别为 `combatEnd`。关系不明或混合来源无法区分时，不按敌我整组净化。
+
+`damage.types` 支持 `waigong`、`neigong`、`bleed`、`poison`、`mental`、`fire`、`liushi`，`all` 展开为这些类型；`mpLoss:true` 只拦截内力流失，不拦截正常内力支付。`manual` 只供显示和显式查询，绝不自动拦截。
+
+依赖当前运功内功、阶段或其他来源条件时，在已有门控的 `passive` 脚本中调用同步注册方法；不要给提示标记叠加无条件免疫：
 
 ```javascript
 actor.registerEffectImmunities(["blind", "prone"]);
+actor.registerImmunityRules([{ kind: "range", categories: ["basic"], "tiers": [1, 2] }]);
 ```
 
-`registerEffectImmunities(slugs, source = null)` 接受单个 slug 或 slug 数组，只注册当前派生周期的免疫。省略 `source` 时从当前脚本上下文取得来源，显式传入时使用来源文档名称；未知 slug 会忽略，同一 Actor 实例对同一未知值只告警一次。不要在 `attack` 等异步脚本中用它创建持续免疫，应施加带 `immunities` 的来源 AE。
+`registerEffectImmunities(slugs, source = null)` 接受单个 slug 或 slug 数组，只注册当前派生周期的免疫。`registerImmunityRules(rules, source = null)` 接受上述规则，仅适合在派生脚本中按当前条件注册。省略 `source` 时从当前脚本上下文取得来源，显式传入时保留来源文档身份。不要在 `attack` 等异步脚本中用它创建持续免疫，应施加带 `immunityRules` 的来源 AE。
 
 | 查询 | 返回值 |
 |---|---|
-| `actor.hasEffectImmunity(slug)` | 是否免疫该系统状态，`boolean` |
-| `actor.getEffectImmunitySources(slug)` | 来源名称数组副本，未声明时为 `[]` |
-| `actor.effectImmunities` | 面板摘要数组，元素为 `{ slug, name, sources }`；`name` 为本地化状态名，`sources` 为名称数组副本 |
+| `actor.hasEffectImmunity(slug)` | 简查无条件指名免疫及凭系统定义可确定的范围免疫。涉及期限、敌我或自定义品级时请传完整 AE 给 `checkEffectImmunity` |
+| `actor.getEffectImmunitySources(slug)` | 无条件指名免疫的来源名称数组副本 |
+| `actor.effectImmunities` | 无条件指名免疫摘要，元素为 `{ slug, name, sources }` |
+| `actor.checkEffectImmunity(effect, context?)` | 返回 `{ immune, matches, status }`，完整 AE 的同步纯查询 |
+| `actor.hasDamageImmunity(type)` / `hasMpLossImmunity()` | 查询伤害类型或内力流失免疫 |
+| `actor.hasManualImmunity(key)` | 查询手动条目，不自动拦截 |
+| `actor.getImmunitySummary({ viewer? })` | 只读规则摘要；无来源查看权限时隐藏来源名称和 UUID |
+| `actor.cleanseImmuneEffects()` | 权威端串行移除现存匹配 AE 全部层数，返回 `{ id, slug, name }[]` |
 
-`addEffect` 在叠层、刷新、忍耐豁免和特殊转化前拦截被免疫的系统状态，返回 `undefined`。直接由 Foundry 创建 Actor AE 时也有兜底检查，Item 内的 AE 模板不受拦截。免疫仅阻止后续施加，不移除或抑制角色已有状态；规则要求清除已有状态时仍需调用 `removeEffect`。
+`addEffect` 在叠层、刷新、忍耐豁免和特殊转化前检查完整规则；直接创建 Actor AE 时也有兜底检查，Item 内嵌模板不受拦截。消耗品只有全部新药效都被免疫时才保留旧药效；部分被免疫仍替换旧药效并施加其余药效。免疫来源变更后系统排队清除现存匹配 Actor AE 的全部层数；来源失效不会恢复旧效果。手动规则不进入清理或自动拦截。
 
-免疫仅覆盖完整的系统状态 AE。伤害、击退、击飞、毒药类别、敌我来源、状态品阶或被施加状态的时长限制需要各自的结算逻辑，不能由此字段表达。“不受醉倒的负面影响”也不能录成 `immunities: ["zuidao"]`，因为状态本身仍须施加；这类局部影响按既有变更或手动规则处理。
+常驻伤害免疫在闪避和 `PRE_DEFENSE` 后、护盾与 `PRE_TAKE` 前结算；命中后独立附加状态仍照常判定。命中附加的气血流失与负恢复的气血/内力流失也走对应免疫。`applyDamage` 结果保留原字段，并可带 `immune: true`、`immunityReason`。“不受醉倒的负面影响”也不能录成精确状态免疫，因为状态本身仍须施加；这类局部影响按既有变更或手动规则处理。
 
 ### 时长与 AE 数据
 
