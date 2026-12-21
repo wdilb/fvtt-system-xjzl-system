@@ -313,13 +313,19 @@
             "quantity": 1,
             "equipped": false,
             "description": "<p>海底万载沉铁所铸造，重百斤，当世最坚硬之物。</p><hr><p><strong>效果：</strong>装备后，免疫击退、击飞、倒地。<br>·命中无架招目标招式伤害+20并击飞3米。</p>",
-            "automationNote": "半自动：免疫效果请手动忽略相关状态；命中无架招增伤已自动实现；击飞需手动。",
+            "automationNote": "装备后自动免疫倒地，命中无架招目标的额外伤害自动结算。击退、击飞免疫及击飞位移手动处理。",
             "scripts": [
                 {
                     "label": "万钧·重击",
                     "trigger": "hit",
                     "active": true,
                     "script": "if (args.isHit && !args.target.system.martial.stanceActive) {\n    // 额外伤害\n    await args.target.applyDamage({\n        amount: 20,\n        type: args.move.damageType || \"waigong\",\n        attacker: actor,\n        isHit: true,\n        ignoreDefense: true // 额外伤害通常视作直伤，或随主攻击。这里暂定无视防御以免被双重减免\n    });\n    ui.notifications.info(\"万钧护指：重创无架招目标 (+20伤害)！\");\n    ChatMessage.create({content: `${args.target.name} 被万钧之力击飞 3 米！`});\n}"
+                },
+                {
+                    "label": "装备免疫",
+                    "trigger": "passive",
+                    "active": true,
+                    "script": "actor.registerImmunityRules([{\"kind\":\"exact\",\"slugs\":[\"prone\"]},{\"kind\":\"manual\",\"key\":\"push\",\"name\":\"击退\"},{\"kind\":\"manual\",\"key\":\"knockback\",\"name\":\"击飞\"}]);"
                 }
             ]
         }

@@ -8614,7 +8614,7 @@
                     "targetInfo": "自身",
                     "actionCost": "次要动作",
                     "description": "<p>身影飘忽，开启架招。被击破架招时，进入“飞鸿踏雪”状态，持续到敌人该回合结束。</p><p><strong>飞鸿踏雪：</strong>自身免疫所有你不想要的状态。</p><p><strong>升级：</strong>格挡值+10，内力消耗+2。</p>",
-                    "automationNote": "被击破后发送提示卡片。请手动删除对应 BUFF来达成免疫效果。",
+                    "automationNote": "架招被破后自动获得飞鸿踏雪状态并提示一次；免疫由玩家手动决定，不逐次询问或自动净化。飞鸿踏雪在破架者当前回合结束时自动移除。",
                     "calculation": {
                         "base": 0,
                         "growth": 10
@@ -8631,7 +8631,7 @@
                             "label": "被击破提示",
                             "trigger": "damaged",
                             "active": true,
-                            "script": "if (args.isBroken) {\n    const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px; border-left: 3px solid #8e44ad; background: rgba(142,68,173,0.1); padding: 5px;\">\n        <div style=\"color:#8e44ad; font-weight:bold;\"><i class=\"fas fa-feather-alt\"></i> 乌云盖雪 - 飞鸿踏雪</div>\n        <div style=\"font-size:0.9em; margin-top:4px;\">\n            <b>${actor.name}</b> 的架招被击破，身形变幻进入 <b>[飞鸿踏雪]</b> 状态。<br>\n            <span style=\"color:#555;\">在对方这回合结束之前，可<b>免疫所有不想要的状态</b>。请玩家在收到异常状态后手动删除对应BUFF。</span>\n        </div>\n    </div>`;\n    ChatMessage.create({speaker: ChatMessage.getSpeaker({actor: actor}), content: msg});\n}"
+                            "script": "if (!args.isBroken || !args.attacker) return;\nconst source = thisItem.effects.getName(\"飞鸿踏雪\");\nconst cleanupSource = thisItem.effects.getName(\"飞鸿踏雪·回合末清理\");\nif (!source || !cleanupSource) return;\n\nconst applicationId = foundry.utils.randomID();\nconst effectData = source.toObject();\neffectData.duration = { expiry: \"combatEnd\" };\neffectData.flags[\"xjzl-system\"].feihongtaxueApplicationId = applicationId;\ndelete effectData._id;\neffectData.origin = thisItem.uuid;\nconst applied = await game.xjzl.api.effects.addEffect(actor, effectData);\nconst appliedId = applied?.id ?? applied?._id;\nif (!appliedId) return;\n\nconst cleanupData = cleanupSource.toObject();\ndelete cleanupData._id;\ncleanupData.origin = thisItem.uuid;\ncleanupData.duration = { expiry: \"combatEnd\" };\nconst cleanupFlags = cleanupData.flags[\"xjzl-system\"];\ncleanupFlags.slug = \"feihongtaxue_cleanup_\" + applicationId;\ncleanupFlags.targetActorUuid = actor.uuid;\ncleanupFlags.targetEffectId = appliedId;\ncleanupFlags.targetApplicationId = applicationId;\nconst cleanup = await game.xjzl.api.effects.addEffect(args.attacker, cleanupData);\nif (!cleanup) {\n    if (actor.effects.get(appliedId)?.getFlag(\"xjzl-system\", \"feihongtaxueApplicationId\") === applicationId) {\n        await game.xjzl.api.effects.removeEffect(actor, appliedId, 999);\n    }\n    ui.notifications.warn(\"飞鸿踏雪到期标记未能创建，状态已取消。\");\n    return;\n}\nawait ChatMessage.create({\n    speaker: ChatMessage.getSpeaker({ actor }),\n    content: '<div class=\"xjzl-chat-card\"><b>乌云盖雪 · 飞鸿踏雪</b><br>架招被击破，获得飞鸿踏雪。你可手动免疫不想要的非特殊状态；手动删除不能撤销瞬时副作用。</div>'\n});"
                         }
                     ]
                 },
@@ -8781,6 +8781,52 @@
                     "changes": []
                 },
                 "showIcon": 2
+            },
+            {
+                "name": "飞鸿踏雪",
+                "description": "手动免疫不想要的非特殊状态。手动移除无法撤销已经触发的效果。",
+                "transfer": false,
+                "flags": {
+                    "xjzl-system": {
+                        "slug": "feihongtaxue",
+                        "stackable": false,
+                        "immunityRules": [
+                            {
+                                "kind": "manual",
+                                "key": "feihongtaxue_unwanted_status",
+                                "name": "不想要的非特殊状态",
+                                "note": "完全由玩家手动决定；手动删除状态不能撤销已结算的瞬时副作用。"
+                            }
+                        ],
+                        "statusCategory": "custom"
+                    }
+                },
+                "img": "icons/svg/shield.svg",
+                "showIcon": 2
+            },
+            {
+                "name": "飞鸿踏雪·回合末清理",
+                "transfer": false,
+                "description": "在破架者当前回合结束、离开战斗或战斗结束时清理对应的飞鸿踏雪状态。",
+                "flags": {
+                    "xjzl-system": {
+                        "slug": "feihongtaxue_cleanup_template",
+                        "stackable": false,
+                        "scripts": [
+                            {
+                                "label": "清理飞鸿踏雪",
+                                "trigger": "turnEnd",
+                                "active": true,
+                                "script": "const targetUuid = thisEffect.getFlag(\"xjzl-system\", \"targetActorUuid\");\nconst targetEffectId = thisEffect.getFlag(\"xjzl-system\", \"targetEffectId\");\nconst targetApplicationId = thisEffect.getFlag(\"xjzl-system\", \"targetApplicationId\");\nconst target = targetUuid ? await fromUuid(targetUuid) : null;\nconst targetEffect = target?.effects?.get(targetEffectId);\nif (targetEffect?.getFlag(\"xjzl-system\", \"slug\") === \"feihongtaxue\"\n    && targetApplicationId\n    && targetEffect.getFlag(\"xjzl-system\", \"feihongtaxueApplicationId\") === targetApplicationId) {\n    await game.xjzl.api.effects.removeEffect(target, targetEffect.id, 999);\n}\nawait thisEffect.delete();"
+                            }
+                        ]
+                    }
+                },
+                "img": "icons/svg/shield.svg",
+                "system": {
+                    "changes": []
+                },
+                "showIcon": 0
             }
         ]
     },
@@ -10546,12 +10592,38 @@
                 "flags": {
                     "xjzl-system": {
                         "slug": "huosheng",
-                        "immunities": [
-                            "prone",
-                            "root",
-                            "fushen"
+                        "stackable": false,
+                        "immunityRules": [
+                            {
+                                "kind": "exact",
+                                "slugs": [
+                                    "prone"
+                                ]
+                            },
+                            {
+                                "kind": "exact",
+                                "slugs": [
+                                    "root"
+                                ]
+                            },
+                            {
+                                "kind": "exact",
+                                "slugs": [
+                                    "fushen"
+                                ]
+                            },
+                            {
+                                "kind": "manual",
+                                "key": "push",
+                                "name": "击退"
+                            },
+                            {
+                                "kind": "manual",
+                                "key": "knockback",
+                                "name": "击飞"
+                            }
                         ],
-                        "stackable": false
+                        "statusCategory": "custom"
                     }
                 },
                 "img": "icons/magic/life/heart-glowing-yellow.webp",

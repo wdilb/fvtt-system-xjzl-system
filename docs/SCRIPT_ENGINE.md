@@ -150,7 +150,7 @@ passive / calc（持续被动与面板计算）
   → check（逐目标修正）
   → 确定命中、暴击、破架
   → preDamage（攻击者逐目标修改伤害配置，仅命中时）
-  → 目标 applyDamage：avoided 或 preDefense → preTake → 扣资源
+  → 目标 applyDamage：闪避走 avoided；命中走 preDefense → 常驻伤害免疫判定 → preTake → 扣资源
   → dying / death → damaged → resourceChanged
   → hit（攻击者逐目标后效，未命中也执行）
   → hit_once（整次招式后效）
@@ -794,7 +794,9 @@ AE 配置页将免疫规则保存到 `flags["xjzl-system"].immunityRules`。旧�
 - `range` 必填 `categories`，可选 `basic`、`powerful`、`custom`，始终排除特殊状态。配置页默认选中这三类，保存时须选择品级或明确勾选“不限品级”。仅选基础状态时可用 `subtype` 限定 `duration` 或 `stack`。可选 `tiers` 中的 1、2、3 分别表示人、地、天，未分级状态不满足品级限制。
 - 两种规则均可用 `durations` 筛选目标期限（`finite`、`combatEnd`、`permanent`），用 `relations` 筛选施加者（`self`、`ally`、`enemy`）。仅文字写明脱战且无到期标记时无法识别为 `combatEnd`。关系不明或混合来源无法区分时，不按敌我整组净化。
 
-`damage.types` 支持 `waigong`、`neigong`、`bleed`、`poison`、`mental`、`fire`、`liushi`，`all` 展开为这些类型；`mpLoss:true` 只拦截内力流失，不拦截正常内力支付。`manual` 只供显示和显式查询，绝不自动拦截。
+`damage.types` 支持 `waigong`、`neigong`、`bleed`、`poison`、`mental`、`fire`、`liushi`。`all` 展开为这七种伤害。内力流失单独用 `mpLoss: true`，不影响正常支付。流血状态与流血伤害、毒药效果与毒素伤害分别判断。`manual` 只供显示和显式查询。
+
+常驻伤害免疫命中后跳过 `preTake` 和本笔扣血。需要玩家选择的免疫放在 `preTake`，先检查 `args.output.abort` 与向下取整后的剩余伤害。问询返回后复核来源和资源，成功消费后再设 `args.output.abort = true`。装备 AE 脚本用 `thisEffect.parent` 取得物品实例。
 
 依赖当前运功内功、阶段或其他来源条件时，在已有门控的 `passive` 脚本中调用同步注册方法；不要给提示标记叠加无条件免疫：
 

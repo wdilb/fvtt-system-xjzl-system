@@ -650,6 +650,13 @@ export class ActiveEffectManager {
         // 饮酒招式转化的是全部护身或轻灵。普通来源先施加时也要附上监听，
         // 后续刷新只更新转化来源，避免监听重复或被普通 origin 覆盖。
         const incoming = effectData.flags?.["xjzl-system"];
+        // 飞鸿踏雪的两种来源共用身份，但破架后的回合末清理和架招绑定不能相互继承。
+        if (lookupSlug === "feihongtaxue" && effectData.duration) {
+            updateData.duration = { value: null, units: "seconds", ...effectData.duration, expired: false };
+            updateData.start = XJZLActiveEffect.getEffectStart();
+            updateData["flags.xjzl-system.tiedToStance"] = !!incoming?.tiedToStance;
+            updateData["flags.xjzl-system.feihongtaxueApplicationId"] = incoming?.feihongtaxueApplicationId ?? null;
+        }
         // 同一叠层实例无法按来源拆除。混合关系时不允许按敌我整组净化。
         const previousRelation = existingEffect.getFlag("xjzl-system", "sourceRelation");
         if (previousRelation || incoming?.sourceRelation || incoming?.sourceActorUuid

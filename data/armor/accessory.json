@@ -146,10 +146,36 @@
             "quality": 2,
             "price": 100,
             "description": "<p>本资源为模组《隐龙群侠传》专用，由阿抽撰写。五毒教饰品，声音清脆悦耳</p><hr><p><strong>效果：</strong>免疫三次毒素伤害（可自行决定），随后破碎</p>",
-            "automationNote": "完全手动。请玩家自行记录次数并手动免疫伤害。",
+            "automationNote": "装备后自动识别毒素伤害。玩家可选择免疫；每次成功免疫记录一次，累计三次后删除实际蛊铃物品。拒绝、零伤害或其他免疫均不消耗次数。",
             "equipped": false,
             "isOfficial": false
-        }
+        },
+        "effects": [
+            {
+                "name": "蛊铃",
+                "transfer": true,
+                "disabled": false,
+                "description": "可选择免疫三次毒素伤害，第三次成功免疫后蛊铃破碎。",
+                "flags": {
+                    "xjzl-system": {
+                        "slug": "guling_poison_immunity",
+                        "scripts": [
+                            {
+                                "label": "选择免疫毒素伤害",
+                                "trigger": "preTake",
+                                "active": true,
+                                "script": "if (args.type !== \"poison\" || !args.output || args.output.abort || !(Math.floor(args.output.damage) > 0)) return;\nargs.flags ??= {};\nargs.flags.gulingImmunityPrompted ??= {};\nif (args.flags.gulingImmune === true || args.flags.gulingImmunityPrompted[thisEffect.id]) return;\nargs.flags.gulingImmunityPrompted[thisEffect.id] = true;\n\nconst bell = thisEffect?.parent;\nif (!(bell instanceof Item) || actor.items.get(bell.id) !== bell) return;\nconst isActive = () => actor.items.get(bell.id) === bell\n    && bell.effects.get(thisEffect.id) === thisEffect\n    && !thisEffect.disabled && !thisEffect.isSuppressed\n    && [...(actor.appliedEffects ?? [])].some(effect => effect.uuid === thisEffect.uuid);\nif (!isActive()) return;\nconst answer = await ask({\n    title: \"蛊铃·免疫毒素伤害\",\n    content: \"<p>是否消耗蛊铃的一次机会，免疫本次毒素伤害？成功免疫三次后蛊铃破碎。</p>\",\n    buttons: [\n        { action: \"confirm\", label: \"免疫\", icon: \"fas fa-shield-alt\" },\n        { action: \"decline\", label: \"承受伤害\", icon: \"fas fa-times\", default: true }\n    ]\n});\nif (answer.status !== \"answered\" || answer.action !== \"confirm\" || !isActive()) return;\nconst count = await counters.addDetailed(\"guling_successful_immunities\", 1, { scope: \"item\", item: bell, name: \"蛊铃已成功免疫次数\", min: 0, max: 3, reset: \"manual\" });\nif (count.after <= count.before) return;\nif (count.before === 2 && count.after === 3) await actor.deleteEmbeddedDocuments(\"Item\", [bell.id]);\nargs.flags.gulingImmune = true;\nargs.output.damage = 0;\nargs.output.abort = true;\nui.notifications.info(count.after === 3 ? \"蛊铃免疫本次毒素伤害后破碎。\" : \"蛊铃免疫本次毒素伤害（\" + count.after + \"/3）。\");"
+                            }
+                        ]
+                    }
+                },
+                "img": "systems/xjzl-system/assets/icons/armor/手镯.png",
+                "system": {
+                    "changes": []
+                },
+                "showIcon": 2
+            }
+        ]
     },
     {
         "name": "【2025年共创】琉璃扇",
@@ -2871,7 +2897,7 @@
             "equipped": false,
             "isOfficial": false,
             "description": "<p>犹如传说中的龙之逆鳞，闪烁着青绿色光芒。</p><hr><p><strong>需求：</strong>生死玄关</p><p><strong>效果：</strong>献祭一名生死玄关性命或自身生死玄关修为，点亮鳞片，持续一天。<br>·持续期间，你的招式伤害全部变为精神伤害。<br>·你受到的外功伤害减半，可消耗30内力和2怒气，免疫一次内功伤害。<br>·携带后，获得10点身法。</p>",
-            "automationNote": "携带后身法加成已自动化。献祭与点亮判定请人工裁定：佩戴本饰品并在物品特效栏手动开启“青龙鳞·点亮”后，招式伤害自动转为精神伤害。消耗30内力和2怒气免疫一次内功伤害请手动。",
+            "automationNote": "携带后身法加成自动生效。献祭与点亮判定仍由 GM 裁定；点亮后，招式伤害转精神和外功伤害减半自动。内功伤害免疫每笔询问一次，接受且资源足够时才扣 30 内力、2 怒气。",
             "scripts": []
         },
         "effects": [
@@ -2918,6 +2944,12 @@
                                 "trigger": "preTake",
                                 "active": true,
                                 "script": "if (args.type === \"waigong\" && args.output?.damage > 0) {\n    const before = args.output.damage;\n    const after = Math.floor(before / 2);\n    args.output.damage = after;\n    const msg = `<div class=\"xjzl-chat-card\" style=\"margin-left: 6px;\"><div style=\"border-left: 3px solid #3498db; background: rgba(52, 152, 219, 0.1); padding: 5px 8px;\"><div style=\"font-weight:bold; color:#2980b9;\"><i class=\"fas fa-dragon\"></i> 青龙鳞·龙威</div><div style=\"font-size:0.9em; color:#555; margin-top:2px;\">${actor.name} 的鳞片震慑来袭之人，受到的外功伤害减半：${before} → ${after}。</div></div></div>`;\n    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: actor }), content: msg });\n}"
+                            },
+                            {
+                                "label": "消耗内力与怒气免疫一次内功伤害",
+                                "trigger": "preTake",
+                                "active": true,
+                                "script": "if (args.type !== \"neigong\" || !args.output || args.output.abort || !(Math.floor(args.output.damage) > 0)) return;\nargs.flags ??= {};\nargs.flags.qinglonglinImmunityPrompted ??= {};\nif (args.flags.qinglonglinImmune === true || args.flags.qinglonglinImmunityPrompted[thisEffect.id]) return;\nargs.flags.qinglonglinImmunityPrompted[thisEffect.id] = true;\n\nconst scale = thisEffect?.parent;\nif (!(scale instanceof Item) || actor.items.get(scale.id) !== scale) return;\nconst isActive = () => actor.items.get(scale.id) === scale\n    && scale.effects.get(thisEffect.id) === thisEffect\n    && !thisEffect.disabled && !thisEffect.isSuppressed\n    && [...(actor.appliedEffects ?? [])].some(effect => effect.uuid === thisEffect.uuid);\nif (!isActive()) return;\nconst answer = await ask({\n    title: \"青龙鳞·免疫内功伤害\",\n    content: \"<p>是否消耗 30 点内力和 2 点怒气，免疫本次内功伤害？</p>\",\n    buttons: [\n        { action: \"confirm\", label: \"消耗并免疫\", icon: \"fas fa-shield-alt\" },\n        { action: \"decline\", label: \"承受伤害\", icon: \"fas fa-times\", default: true }\n    ]\n});\nif (answer.status !== \"answered\" || answer.action !== \"confirm\" || !isActive()) return;\nif (actor.system.resources.mp.value < 30 || actor.system.resources.rage.value < 2) {\n    ui.notifications.warn(\"青龙鳞：内力或怒气不足，本次伤害照常结算。\");\n    return;\n}\n\nconst payment = await actor.changeResources({\n    \"system.resources.mp.value\": { delta: -30 },\n    \"system.resources.rage.value\": { delta: -2 }\n}, { cause: \"script\", source: \"script\", sourceActor: actor, target: actor, item: scale, returnChanges: true });\nconst paidMp = payment.changes.find(change => change.path === \"system.resources.mp.value\")?.delta ?? 0;\nconst paidRage = payment.changes.find(change => change.path === \"system.resources.rage.value\")?.delta ?? 0;\nif (paidMp !== -30 || paidRage !== -2) {\n    const refund = {};\n    if (paidMp) refund[\"system.resources.mp.value\"] = { delta: -paidMp };\n    if (paidRage) refund[\"system.resources.rage.value\"] = { delta: -paidRage };\n    if (Object.keys(refund).length) await actor.changeResources(refund, { cause: \"script\", source: \"script\", sourceActor: actor, target: actor });\n    ui.notifications.warn(\"青龙鳞：资源未能完整扣除，本次伤害照常结算。\");\n    return;\n}\nargs.flags.qinglonglinImmune = true;\nargs.output.damage = 0;\nargs.output.abort = true;\nui.notifications.info(\"青龙鳞消耗 30 点内力和 2 点怒气，免疫了本次内功伤害。\");"
                             }
                         ]
                     }

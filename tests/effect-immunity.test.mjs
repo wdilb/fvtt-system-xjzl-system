@@ -791,6 +791,30 @@ pass("缴械被免疫时，普通与结算结果入口仍都会按颤手规则�
   pass("混合来源已有层不按敌方整体净化，新敌方层仍被拦截");
 }
 
+{
+  const target = makeActor();
+  target.prepareDerivedData();
+  const apply = id => ActiveEffectManager.addEffect(target, {
+    name: "飞鸿踏雪", system: { changes: [] },
+    duration: id ? { expiry: "combatEnd" } : { value: 1, units: "rounds", expiry: "turnStart" },
+    flags: { "xjzl-system": { slug: "feihongtaxue", statusCategory: "custom",
+      tiedToStance: !id, feihongtaxueApplicationId: id } }
+  });
+  await apply("first");
+  await apply("second");
+  const effect = target.effects[0];
+  assert.equal(effect.getFlag("xjzl-system", "feihongtaxueApplicationId"), "second");
+  await apply(null);
+  assert.equal(target.effects.length, 1);
+  assert.equal(effect.getFlag("xjzl-system", "feihongtaxueApplicationId"), null);
+  assert.equal(effect.getFlag("xjzl-system", "tiedToStance"), true);
+  assert.equal(effect.duration.expiry, "turnStart");
+  await apply("third");
+  assert.equal(effect.getFlag("xjzl-system", "tiedToStance"), false);
+  assert.equal(effect.duration.expiry, "combatEnd");
+  pass("飞鸿踏雪刷新时替换清理标识、架招绑定和期限");
+}
+
 const durationActor = makeActor();
 let durationRenders = 0;
 durationActor.render = () => { durationRenders++; };

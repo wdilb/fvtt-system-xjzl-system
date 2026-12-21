@@ -1521,7 +1521,7 @@
                     "targetInfo": "自身",
                     "actionCost": "次要动作",
                     "description": "<p>掌心拖上，清身侧立，开启架招。同时获得“飞鸿踏雪”，持续一回合或被击破架招。</p><p><strong>飞鸿踏雪</strong>：你免疫所有你不想要的状态。</p><p><strong>升级：</strong>格挡值+10，内力消耗+4。</p>",
-                    "automationNote": "开启自动获BUFF。免疫状态需手动操作。若被破防，需手动移除此BUFF。",
+                    "automationNote": "开启架招时自动获得状态，持续一回合或架招被破。免疫由玩家手动决定；不逐次询问或自动净化。",
                     "calculation": {
                         "base": 0,
                         "growth": 10
@@ -1541,7 +1541,7 @@
                             "label": "获得状态",
                             "trigger": "attack",
                             "active": true,
-                            "script": "const source = thisItem.effects.getName(\"飞鸿踏雪\");\nif (source) {\n    const effectData = source.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    // 持续1回合\n    effectData.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n    await game.xjzl.api.effects.addEffect(actor, effectData);\n}"
+                            "script": "const source = thisItem.effects.getName(\"飞鸿踏雪\");\nif (source) {\n    const effectData = source.toObject();\n    delete effectData._id;\n    effectData.origin = thisItem.uuid;\n    // 持续1回合\n    effectData.duration = { value: 1, units: \"rounds\", expiry: \"turnStart\"};\n    const applied = await game.xjzl.api.effects.addEffect(actor, effectData);\n    if (applied) ui.notifications.info(\"飞鸿踏雪：可手动免疫不想要的非特殊状态。手动移除无法撤销已触发的效果。\");\n}"
                         }
                     ]
                 },
@@ -1792,12 +1792,22 @@
             },
             {
                 "name": "飞鸿踏雪",
-                "description": "免疫所有你不想要的状态 (需手动移除)",
+                "description": "手动免疫不想要的非特殊状态。手动移除无法撤销已经触发的效果。",
                 "transfer": false,
                 "flags": {
                     "xjzl-system": {
                         "slug": "feihongtaxue",
-                        "stackable": false
+                        "stackable": false,
+                        "immunityRules": [
+                            {
+                                "kind": "manual",
+                                "key": "feihongtaxue_unwanted_status",
+                                "name": "不想要的非特殊状态",
+                                "note": "完全由玩家手动决定；手动删除状态不能撤销已结算的瞬时副作用。"
+                            }
+                        ],
+                        "statusCategory": "custom",
+                        "tiedToStance": true
                     }
                 },
                 "img": "systems/xjzl-system/assets/icons/wuxue/峨眉.png",
