@@ -1720,38 +1720,11 @@ Hooks.on("deleteActiveEffect", async (effect, options, userId) => {
     console.error(`XJZL | 清理效果关联计数器失败 [${actor.name}] (${effect.name}):`, err);
   }
 });
-/** 按本次施加标识清理飞鸿踏雪，避免旧标记移除同 ID 刷新后的新效果。 */
-async function cleanupFeihongTaxueForActor(actor) {
-  if (!actor?.isOwner) return;
-  for (const marker of actor.effects.filter(effect =>
-    effect.getFlag("xjzl-system", "slug")?.startsWith("feihongtaxue_cleanup_"))) {
-    try {
-      const targetUuid = marker.getFlag("xjzl-system", "targetActorUuid");
-      const targetEffectId = marker.getFlag("xjzl-system", "targetEffectId");
-      const targetApplicationId = marker.getFlag("xjzl-system", "targetApplicationId");
-      const target = targetUuid ? await fromUuid(targetUuid) : null;
-      const targetEffect = target?.effects?.get(targetEffectId);
-      if (targetEffect?.getFlag("xjzl-system", "slug") === "feihongtaxue"
-          && targetApplicationId
-          && targetEffect.getFlag("xjzl-system", "feihongtaxueApplicationId") === targetApplicationId) {
-        await game.xjzl.api.effects.removeEffect(target, targetEffect.id, 999);
-      }
-      if (actor.effects.has(marker.id)) await marker.delete();
-    } catch (error) {
-      // 个别标记清理失败不能中断其余参战者的怒气与计数器重置。
-      console.error("XJZL | 飞鸿踏雪离场清理失败", marker.uuid, error);
-    }
-  }
-}
-
 Hooks.on("updateCombatant", combatant => {
   if (combatant.combat) Hooks.callAll("xjzl.encounterUpdated", combatant.combat);
 });
-Hooks.on("deleteCombatant", async (combatant, options, userId) => {
+Hooks.on("deleteCombatant", combatant => {
   if (combatant.combat) Hooks.callAll("xjzl.encounterUpdated", combatant.combat);
-  const activeGM = game.users?.activeGM ?? null;
-  if (activeGM ? !activeGM.isSelf : (userId !== game.user.id || !combatant.actor?.isOwner)) return;
-  await cleanupFeihongTaxueForActor(combatant.actor);
 });
 
 // 战斗流转三时机的执行端已收敛为活动 GM 本地等待（module/utils/combat-lifecycle.mjs）；
@@ -1799,11 +1772,6 @@ Hooks.on("deleteCombat", async (combat, options, userId) => {
 
   // 仅已开打战斗（round > 0）同步入队 combatEnd 重置；不阻塞下方原有怒气清理。
   const combatEndResetPromise = runCombatEndCounterResets(combat, userId);
-
-  const activeGM = game.users?.activeGM ?? null;
-  if (activeGM ? activeGM.isSelf : game.user.id === userId) {
-    for (const combatant of combat.combatants) await cleanupFeihongTaxueForActor(combatant.actor);
-  }
 
   // 这里确保只让“触发删除操作的用户（通常是GM）”来执行数据库写操作，防止并发冲突。
   if (game.user.id === userId) {

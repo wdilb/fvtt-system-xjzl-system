@@ -122,18 +122,9 @@ test("两门飞鸿踏雪共用手动规则，乌云盖雪破架时施加该状�
   assert.ok(script.includes("addEffect(actor, effectData)"));
   assert.doesNotThrow(() => new Function(`return async function() { ${script}\n}`));
   assert.equal(xueTuo.effects.filter(effect => effect.flags?.["xjzl-system"]?.slug === "feihongtaxue").length, 1);
-  const cleanup = xueTuo.effects.find(effect => effect.name === "飞鸿踏雪·回合末清理");
-  assert.deepEqual(cleanup.flags["xjzl-system"].scripts.map(entry => entry.trigger), ["turnEnd"]);
-  assert.doesNotThrow(() => new Function(`return async function() { ${cleanup.flags["xjzl-system"].scripts[0].script}\n}`));
-  assert.ok(script.includes('cleanupFlags.slug = "feihongtaxue_cleanup_" + applicationId'));
   const status = xueTuo.effects.find(effect => effect.name === "飞鸿踏雪");
-  const moveScript = move.scripts.find(entry => entry.label === "被击破提示").script;
-  assert.match(moveScript, /feihongtaxueApplicationId = applicationId/);
-  assert.match(moveScript, /effectData\.duration = \{ expiry: "combatEnd" \}/);
-  assert.match(status.flags["xjzl-system"].slug, /^feihongtaxue$/);
-  const lifecycleSource = fs.readFileSync(path.join(root, "xjzl-system.mjs"), "utf8");
-  assert.match(lifecycleSource, /Hooks\.on\("deleteCombatant", async[\s\S]*?cleanupFeihongTaxueForActor\(combatant\.actor\)/);
-  assert.match(lifecycleSource, /for \(const combatant of combat\.combatants\) await cleanupFeihongTaxueForActor\(combatant\.actor\)/);
+  assert.deepEqual(status.duration, { value: 0, units: "turns", expiry: "turnEnd" });
+  assert.ok(!status.flags["xjzl-system"].tiedToStance);
   const emeipai = findItem("data/wuxue/emeipai.json", "霁雪飘云掌");
   assert.equal(emeipai.effects.find(effect => effect.name === "飞鸿踏雪").flags["xjzl-system"].tiedToStance, true);
 });
@@ -279,35 +270,4 @@ test("青龙鳞仅在确认且仍点亮、余额足够时支付一次", async ()
     assert.equal(args.output.abort, mode === "confirm");
     assert.equal(args.output.damage, mode === "confirm" ? 0 : 21);
   }
-});
-
-test("飞鸿回合末只清理对应施加实例，并释放新旧标记", async () => {
-  const item = findItem("data/wuxue/tushou.json", "雪驼山掌");
-  const script = item.effects.find(effect => effect.name === "飞鸿踏雪·回合末清理")
-    .flags["xjzl-system"].scripts.find(entry => entry.trigger === "turnEnd").script;
-  let released = 0;
-  const marker = targetApplicationId => ({
-    getFlag: (_scope, key) => ({ targetActorUuid: "Actor.target", targetEffectId: "same-id", targetApplicationId })[key],
-    delete: async () => { released++; }
-  });
-  let removed = 0;
-  const refreshedEffect = {
-    id: "same-id",
-    getFlag: (_scope, key) => ({ slug: "feihongtaxue", feihongtaxueApplicationId: "new-app" })[key]
-  };
-  const target = { effects: new Map([["same-id", refreshedEffect]]) };
-  const removeEffect = async (actor, id) => {
-    assert.equal(actor, target);
-    assert.equal(id, refreshedEffect.id);
-    removed++;
-  };
-  const context = {
-    game: { xjzl: { api: { effects: { removeEffect } } } },
-    fromUuid: async () => target
-  };
-  await executeScript(script, { ...context, thisEffect: marker("old-app") });
-  assert.equal(removed, 0);
-  await executeScript(script, { ...context, thisEffect: marker("new-app") });
-  assert.equal(removed, 1);
-  assert.equal(released, 2);
 });

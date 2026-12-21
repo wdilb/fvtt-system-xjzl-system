@@ -704,10 +704,10 @@ console.log("C. 迁移后官方脚本编译（全部生命周期脚本 × 注入
     }
   };
   walk(resolve(root, "data"));
-  assert.equal(compiled, 284, `生命周期脚本数量应为 284（实际 ${compiled}）`);
+  assert.equal(compiled, 283, `生命周期脚本数量应为 283（实际 ${compiled}）`);
   assert.deepEqual(failures, [], `编译失败：\n${failures.join("\n")}`);
 }
-pass("284 段生命周期脚本全部按新注入参数编译通过（含飞鸿踏雪回合末清理）");
+pass("283 段生命周期脚本全部按新注入参数编译通过（已移除与系统重置重复的清零脚本）");
 
 /* -------------------------------------------- */
 /*  D. 迁移后官方脚本关键行为抽查                   */

@@ -62,6 +62,19 @@ const combat = {
   getFlag: () => 5
 };
 game.combats.set(combat.id, combat);
+// 当前回合末按施加时的行动者判定，即使效果在另一名角色身上。
+for (mode of ["combatant", "initiative"]) {
+  const effect = new XJZLActiveEffect({
+    start: { combat: combat.id, combatant: "c1", round: 3, turn: 0 },
+    duration: { value: 0, units: "turns", expiry: "turnEnd" }
+  });
+  const event = { combat, round: 3, turn: 0, combatantId: "c1" };
+  assert.equal(effect._prepareCombatBasedDuration({ ...effect._source.duration }, event).remaining, 0);
+  assert.equal(effect.isExpiryEvent("turnStart", event), false);
+  assert.equal(effect.isExpiryEvent("turnEnd", { ...event, combatantId: "c2" }), false);
+  assert.equal(effect.isExpiryEvent("turnEnd", event), true);
+}
+pass("零行动轮次在施加当回合末到期，两种计时模式一致");
 const start = { combat: combat.id, combatant: combatant.id, round: 2, turn: 0, initiative: 10 };
 for (const [units, expectedRemaining] of [["rounds", 4], ["turns", 1]]) {
   const effect = new XJZLActiveEffect({ start, duration: { value: 5, units, expiry: "turnStart" } });
