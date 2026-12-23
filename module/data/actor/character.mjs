@@ -483,7 +483,7 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
     // === 5. 全局检定与虚招/看破对抗加值（纯内存派生，recalculate 不重置） ===
     // 供手动修正、AE 与 passive 脚本统一写入，避免遍历 stats/skills/arts 污染既有对象结构
     this.checks = {
-      checkMod: 0,    // 全局属性/技能检定加值
+      checkMod: 0,    // 全局属性/技能检定加值（不含悟性及悟性系技能）
       artMod: 0,      // 全局技艺检定加值
       contestMod: 0   // 全局虚招/看破对抗加值
     };

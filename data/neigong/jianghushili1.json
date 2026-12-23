@@ -490,9 +490,9 @@
             "element": "yang",
             "sect": "jianghushili",
             "subSect": "xujia",
-            "description": "慷慨胸襟包海岳，轩昂高义薄云天。徐家秘传顶级内功，注重磨炼意志，坚守信念，旨在不畏强权，维护公理，行侠仗义，横扫天下奸恶佞邪。\n领悟运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+10。\n小成运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+15。\n若你为[侠]，你的属性、技能、对抗检定结果+2。\n圆满运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+20。\n若你为[侠]，你的属性、技能、对抗检定结果+3。\n修满特效：修满[永久]：气血+80，内力+40。侠义值增加100，恶行值-100。（仅一次）",
+            "description": "慷慨胸襟包海岳，轩昂高义薄云天。徐家秘传顶级内功，注重磨炼意志，坚守信念，旨在不畏强权，维护公理，行侠仗义，横扫天下奸恶佞邪。",
             "requirement": "悟性10",
-            "automationNote": "完全自动化 (判定标准：目标 恶行>=100 && 侠义<=50 为恶)",
+            "automationNote": "惩恶增伤与[侠]属性、技能、虚招/看破对抗加值已自动生效（判定标准：[侠] 侠义>=100 && 恶行<=50；[恶] 恶行>=100 && 侠义<=50）；修满侠义+100、恶行-100（仅一次）需手动修改。",
             "config": {
                 "stage1": {
                     "stats": {
@@ -503,13 +503,19 @@
                         "qigan": 15,
                         "shencai": 20
                     },
-                    "description": "领悟运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+10。",
+                    "description": "领悟运功特效：你对[恶][邪]的目标出招时，招式伤害+10。\n若你为[侠]，你的属性、技能、对抗检定结果+1。",
                     "xpCostRatio": 1,
                     "scripts": [
                         {
                             "label": "义薄云天-惩恶增伤",
                             "trigger": "preDamage",
-                            "script": "const tSoc = args.target.system.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 10; ui.notifications.info('【义薄云天】惩恶增伤 +10'); }",
+                            "script": "const tSoc = args.target?.system?.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 10; ui.notifications.info('【义薄云天】惩恶增伤 +10'); }",
+                            "active": true
+                        },
+                        {
+                            "label": "义薄云天-侠义加成",
+                            "trigger": "passive",
+                            "script": "if (S.checks && (S.social?.xiayi || 0) >= 100 && (S.social?.exing || 0) <= 50) { S.checks.checkMod += 1; S.checks.contestMod += 1; }",
                             "active": true
                         }
                     ]
@@ -520,22 +526,22 @@
                         "shenfa": 35,
                         "tipo": 40,
                         "neixi": 40,
-                        "qigan": 35,
+                        "qigan": 25,
                         "shencai": 40
                     },
-                    "description": "小成运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+15。\n若你为[侠]，你的属性、技能、对抗检定结果+2。",
+                    "description": "小成运功特效：你对[恶][邪]的目标出招时，招式伤害+15。\n若你为[侠]，你的属性、技能、对抗检定结果+2。",
                     "xpCostRatio": 1,
                     "scripts": [
                         {
                             "label": "义薄云天-惩恶增伤",
                             "trigger": "preDamage",
-                            "script": "const tSoc = args.target.system.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 15; ui.notifications.info('【义薄云天】惩恶增伤 +15'); }",
+                            "script": "const tSoc = args.target?.system?.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 15; ui.notifications.info('【义薄云天】惩恶增伤 +15'); }",
                             "active": true
                         },
                         {
                             "label": "义薄云天-侠义加成",
                             "trigger": "passive",
-                            "script": "if ((S.social.xiayi || 0) > (S.social.exing || 0)) { S.stats.wuxing.checkMod += 2; S.stats.liliang.checkMod += 2; S.stats.shenfa.checkMod += 2; S.stats.tipo.checkMod += 2; S.stats.neixi.checkMod += 2; S.stats.qigan.checkMod += 2; S.stats.shencai.checkMod += 2; actor.xjzlStatuses.globalCheckLevel += 2; }",
+                            "script": "if (S.checks && (S.social?.xiayi || 0) >= 100 && (S.social?.exing || 0) <= 50) { S.checks.checkMod += 2; S.checks.contestMod += 2; }",
                             "active": true
                         }
                     ]
@@ -549,24 +555,25 @@
                         "qigan": 35,
                         "shencai": 60
                     },
-                    "description": "圆满运功特效：你对标签为[恶][邪道]的目标出招时，招式伤害+20。\n若你为[侠]，你的属性、技能、对抗检定结果+3。",
+                    "description": "圆满运功特效：你对[恶][邪]的目标出招时，招式伤害+20。\n若你为[侠]，你的属性、技能、对抗检定结果+3。",
                     "xpCostRatio": 1,
                     "scripts": [
                         {
                             "label": "义薄云天-惩恶增伤",
                             "trigger": "preDamage",
-                            "script": "const tSoc = args.target.system.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 20; ui.notifications.info('【义薄云天】惩恶增伤 +20'); }",
+                            "script": "const tSoc = args.target?.system?.social || {}; if ((tSoc.exing || 0) >= 100 && (tSoc.xiayi || 0) <= 50) { args.config.amount += 20; ui.notifications.info('【义薄云天】惩恶增伤 +20'); }",
                             "active": true
                         },
                         {
                             "label": "义薄云天-侠义加成",
                             "trigger": "passive",
-                            "script": "if ((S.social.xiayi || 0) > (S.social.exing || 0)) { S.stats.wuxing.checkMod += 3; S.stats.liliang.checkMod += 3; S.stats.shenfa.checkMod += 3; S.stats.tipo.checkMod += 3; S.stats.neixi.checkMod += 3; S.stats.qigan.checkMod += 3; S.stats.shencai.checkMod += 3; actor.xjzlStatuses.globalCheckLevel += 3; }",
+                            "script": "if (S.checks && (S.social?.xiayi || 0) >= 100 && (S.social?.exing || 0) <= 50) { S.checks.checkMod += 3; S.checks.contestMod += 3; }",
                             "active": true
                         }
                     ]
                 }
             },
+            "masteryEffect": "修满[永久]：气血+80，内力+40。侠义值增加 100，恶行值-100。（仅一次）",
             "masteryChanges": [
                 {
                     "key": "resources.hp.bonus",

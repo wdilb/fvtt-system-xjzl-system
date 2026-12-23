@@ -421,7 +421,7 @@ export function getModifierChoices() {
 
   // 6.5 全局检定加成 (Checks)
   const groupChecks = "全局检定加成";
-  add(groupChecks, "checks.checkMod", "属性/技能检定 (全局 Mod)");
+  add(groupChecks, "checks.checkMod", "属性/技能检定 (全局，不含悟性系)");
   add(groupChecks, "checks.artMod", "技艺检定 (全局 Mod)");
   add(groupChecks, "checks.contestMod", "虚招/看破对抗 (全局 Mod)");
 

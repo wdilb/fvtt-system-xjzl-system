@@ -238,9 +238,11 @@ S.combat.damages.skill.mod += bonus;
 
 | 字段 | 作用范围 |
 |---|---|
-| `S.checks.checkMod` | 全局属性、技能检定加值，含通过 `rollAttributeTest` 进行的属性或技能对抗 |
+| `S.checks.checkMod` | 全局属性、技能检定修正，适用于普通检定和属性或技能对抗 |
 | `S.checks.artMod` | 全局技艺检定加值 |
 | `S.checks.contestMod` | 全局虚招、看破对抗加值，计入 `S.combat.xuzhaoTotal` 和 `S.combat.kanpoTotal` |
+
+`S.checks.checkMod` 排除悟性（`wuxing`）及其技能（`wuxue`、`jianding`、`bagua`、`shili`）。指定项的 `checkMod` 和单次检定传入的 `bonus` 照常生效。
 
 ### `calc`（同步）
 
@@ -900,6 +902,8 @@ const change = status.system.changes[0]; // 命中返回可安全修改的深拷
 - 行为限制：`blockShiZhao`、`blockXuZhao`、`blockQiZhao`、`blockCounter`、`blockUltimate`、`blockStance`、`forceUnarmed`、`silence`、`stun`。
 - 穿透与防御：`ignoreBlock`、`ignoreDefense`、`ignoreStance`、`passiveBlock`、`brokenDefense`、`ignoreArmorEffects`、`dyingTargetMpAbsorbOneToOne`。
 - 自动资源变化：`regenHp/Mp/Rage` 加 `TurnStart`、`TurnEnd` 或 `Attack` 后缀。
+
+悟性及其技能忽略全局优势，保留全局劣势。设置 `globalCheckLevel` 的 AE 使用 `type: "add"`，使两者可按来源处理。若使用覆盖等非加法变更，悟性系仅保留最终净值中的劣势。指定项的 `CheckLevel` 和单次检定传入的 `level` 照常生效。
 
 AE 变更写在 `system.changes` 中：数值计数器通常使用 `type: "add"`，布尔覆盖通常使用 `type: "override"`。新增键必须先进入 `CONFIG.XJZL.statusFlags`，不能只在数据中自创系统状态键。
 

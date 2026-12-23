@@ -1110,11 +1110,25 @@ export class XJZLActor extends Actor {
     // 先扫描已应用的 AE，再执行 passive 脚本，保证两种声明方式都能在本轮生效。
     this._effectImmunities = new Map();
     this._immunityRules = [];
+    // 统计全局检定劣势（悟性及悟性系技能不吃全局优势，且优势不能抵消其劣势）
+    let globalCheckAeTotal = 0;
+    let globalCheckAeNeg = 0;
+    let hasNonAddGlobalCheck = false;
     for (const effect of this.appliedEffects ?? []) {
       const immunities = effect.getFlag?.("xjzl-system", "immunities");
       if (immunities) this.registerEffectImmunities(immunities, effect);
       const rules = effect.getFlag?.("xjzl-system", "immunityRules");
       if (rules) this.registerImmunityRules(rules, effect);
+      for (const change of effect.system?.changes ?? []) {
+        if (change?.key !== "flags.xjzl-system.globalCheckLevel") continue;
+        if (change.type !== "add") {
+          hasNonAddGlobalCheck = true;
+          continue;
+        }
+        const delta = parseInt(change.value, 10) || 0;
+        globalCheckAeTotal += delta;
+        if (delta < 0) globalCheckAeNeg += delta;
+      }
     }
 
     // 初始化状态字典
@@ -1153,6 +1167,8 @@ export class XJZLActor extends Actor {
     // 让野兽 passive 读取本轮最新状态；与末尾重算一样，不向基础值累计修正。
     if (this.type === "creature") this.system.recalculate();
 
+    const prePassiveGlobalCheck = this.xjzlStatuses.globalCheckLevel || 0;
+
     // ----------------------------------------------------
     // PHASE 2: 脚本干预 (Script Execution)
     // ----------------------------------------------------
@@ -1161,6 +1177,16 @@ export class XJZLActor extends Actor {
     // 此时不需要上下文 Item，传入空对象即可
     // 脚本可以修改 this.system 下的属性，也可以修改 this.xjzlStatuses
     this.runScripts(SCRIPT_TRIGGERS.PASSIVE, {});
+
+    // 合并悟性系可用的全局检定层级：仅保留负值来源（AE 负项、Actor 基础负 flag 与 passive 负增量）
+    const postPassiveGlobalCheck = this.xjzlStatuses.globalCheckLevel || 0;
+    const baseGlobalCheckDelta = prePassiveGlobalCheck - globalCheckAeTotal;
+    const scriptGlobalCheckDelta = postPassiveGlobalCheck - prePassiveGlobalCheck;
+    this._wuxingGlobalCheckLevel = hasNonAddGlobalCheck
+      ? Math.min(0, postPassiveGlobalCheck)
+      : globalCheckAeNeg
+        + (baseGlobalCheckDelta < 0 ? baseGlobalCheckDelta : 0)
+        + (scriptGlobalCheckDelta < 0 ? scriptGlobalCheckDelta : 0);
 
     // ----------------------------------------------------
     // PHASE 3: 重算 (Pass 2)
@@ -2331,6 +2357,7 @@ export class XJZLActor extends Actor {
 
     // 1. 识别类型 (Stat vs Skill)
     // 直接使用 Config 判断，比检查 sys 对象更准确
+    const isWuxingFamily = key === "wuxing" || ["wuxue", "jianding", "bagua", "shili"].includes(key);
     if (CONFIG.XJZL.attributes[key]) {
       val = sys.stats[key]?.total || 0;
       // 如果是属性(stat)且 key 不是 "wuxing"，则将数值除以 10 向下取整
@@ -2339,14 +2366,15 @@ export class XJZLActor extends Actor {
         val = Math.floor(val / 10);
       }
       labelKey = CONFIG.XJZL.attributes[key];
-      // 读取属性专属的检定修正 + 全局属性/技能检定修正
-      extraBonus = (sys.stats[key]?.checkMod || 0) + (sys.checks?.checkMod || 0);
+      // 读取属性专属的检定修正 + 全局属性/技能检定修正（排除悟性）
+      extraBonus = (sys.stats[key]?.checkMod || 0) + (!isWuxingFamily ? (sys.checks?.checkMod || 0) : 0);
       type = "stat";
     }
     else if (CONFIG.XJZL.skills[key]) {
       val = sys.skills[key]?.total || 0;
       labelKey = CONFIG.XJZL.skills[key];
-      extraBonus = (sys.skills[key]?.checkMod || 0) + (sys.checks?.checkMod || 0);
+      // 全局属性/技能检定修正排除悟性系技能（wuxue / jianding / bagua / shili）
+      extraBonus = (sys.skills[key]?.checkMod || 0) + (!isWuxingFamily ? (sys.checks?.checkMod || 0) : 0);
       type = "skill";
     }
     else if (CONFIG.XJZL.arts[key]) {
@@ -2383,7 +2411,11 @@ export class XJZLActor extends Actor {
     // =====================================================
     // 1.5 玩家交互弹窗
     // =====================================================
-    let sysLevel = (this.xjzlStatuses.globalCheckLevel || 0);
+    const rawGlobalLevel = this.xjzlStatuses.globalCheckLevel || 0;
+    // 全局优势不作用于悟性及悟性系技能，也不能抵消其全局劣势；指定 CheckLevel 始终保留
+    let sysLevel = isWuxingFamily
+      ? (this._wuxingGlobalCheckLevel ?? (rawGlobalLevel > 0 ? 0 : rawGlobalLevel))
+      : rawGlobalLevel;
     const selfFlagKey = `${key}CheckLevel`;
     sysLevel += (this.xjzlStatuses[selfFlagKey] || 0);
 
