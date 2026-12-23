@@ -2339,14 +2339,14 @@ export class XJZLActor extends Actor {
         val = Math.floor(val / 10);
       }
       labelKey = CONFIG.XJZL.attributes[key];
-      // 读取属性专属的检定修正
-      extraBonus = sys.stats[key]?.checkMod || 0;
+      // 读取属性专属的检定修正 + 全局属性/技能检定修正
+      extraBonus = (sys.stats[key]?.checkMod || 0) + (sys.checks?.checkMod || 0);
       type = "stat";
     }
     else if (CONFIG.XJZL.skills[key]) {
       val = sys.skills[key]?.total || 0;
       labelKey = CONFIG.XJZL.skills[key];
-      extraBonus = sys.skills[key]?.checkMod || 0;
+      extraBonus = (sys.skills[key]?.checkMod || 0) + (sys.checks?.checkMod || 0);
       type = "skill";
     }
     else if (CONFIG.XJZL.arts[key]) {
@@ -2354,9 +2354,9 @@ export class XJZLActor extends Actor {
       // 基础值 = 技艺等级
       val = art?.total || 0;
 
-      // 技艺特有的检定加成 (Buff + 书籍)
+      // 技艺特有的检定加成 (Buff + 书籍 + 全局技艺检定)
       // 这些加成不加在等级上，但加在检定结果上
-      extraBonus = (art?.checkMod || 0) + (art?.bookCheck || 0);
+      extraBonus = (art?.checkMod || 0) + (art?.bookCheck || 0) + (sys.checks?.artMod || 0);
 
       labelKey = CONFIG.XJZL.arts[key];
       type = "art";

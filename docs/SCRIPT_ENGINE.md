@@ -234,6 +234,14 @@ S.combat.damages.skill.mod += bonus;
 
 `actor.xjzlStatuses` 位于 Actor Document 上，不在 `system` DataModel 内；不要写成 `S.xjzlStatuses`。写在武学招式上的 `passive` 只会从已开启架招，以及已领悟的轻功、散手和阵法招式中自动收集。
 
+`S.checks` 是角色（`character`）和 NPC（`npc`）的运行时修正字段，每次数据准备时从 0 开始。共用的 `passive` 脚本读取时可用可选链（如 `S.checks?.checkMod ?? 0`），写入前用 `if (S.checks)` 判断。武器等级检定沿用独立规则。
+
+| 字段 | 作用范围 |
+|---|---|
+| `S.checks.checkMod` | 全局属性、技能检定加值，含通过 `rollAttributeTest` 进行的属性或技能对抗 |
+| `S.checks.artMod` | 全局技艺检定加值 |
+| `S.checks.contestMod` | 全局虚招、看破对抗加值，计入 `S.combat.xuzhaoTotal` 和 `S.combat.kanpoTotal` |
+
 ### `calc`（同步）
 
 **时机：**计算招式或普攻面板时。

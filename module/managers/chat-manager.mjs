@@ -3548,6 +3548,9 @@ export class ChatCardManager {
             let total;
             // 手动录入没有真实骰子与属性加值拆分，置空后结果块改用"手动输入"格式显示
             let attrVal = null;
+            let extraVal = 0;
+            let bonusVal = 0;
+            let diceFormula = "1d20";
             let diceResult = null;
 
             if (manualInput) {
@@ -3579,6 +3582,9 @@ export class ChatCardManager {
 
                 // 这是我们在 Actor.rollAttributeTest 里传入的
                 attrVal = roll.data.val || 0;
+                extraVal = roll.data.extra || 0;
+                bonusVal = roll.data.bonus || 0;
+                diceFormula = roll.formula?.split(" ")[0] || "1d20";
                 diceResult = roll.terms[0].total; // 骰子本身的结果
             }
 
@@ -3801,9 +3807,11 @@ export class ChatCardManager {
                 // 5. 更新卡片 (禁用按钮，显示结果)
                 // 构造替换 HTML
                 // 手动录入没有骰式拆分，摘要行显示"手动输入 = 总值"
+                const formatModTerm = (val) => (val >= 0 ? ` + ${val}` : ` - ${Math.abs(val)}`);
+                const extraTerms = `${extraVal ? formatModTerm(extraVal) : ""}${bonusVal ? formatModTerm(bonusVal) : ""}`;
                 const rollSummary = diceResult === null
                     ? `${game.i18n.localize("XJZL.UI.ManualInput")} = <span style="font-size:1.5em; font-weight:bold;">${total}</span> vs DC ${dc}`
-                    : `1d20(${diceResult}) + ${attrVal} = <span style="font-size:1.5em; font-weight:bold;">${total}</span> vs DC ${dc}`;
+                    : `${diceFormula}(${diceResult})${formatModTerm(attrVal)}${extraTerms} = <span style="font-size:1.5em; font-weight:bold;">${total}</span> vs DC ${dc}`;
                 const resultBlock = `
                     <div style="text-align:center; padding:8px; background:#fff; border:1px solid ${color}; border-radius:4px; margin-top:5px;">
                         <div style="font-size:0.9em; color:#555; margin-bottom:4px;">

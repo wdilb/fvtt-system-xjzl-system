@@ -651,6 +651,11 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
             </div>`;
         };
 
+        const contestMod = system.checks?.contestMod || 0;
+        const contestNote = contestMod
+            ? `<div style='color:#f1c40f'>其中全局虚招/看破对抗: ${contestMod >= 0 ? '+' : ''}${contestMod}</div>`
+            : "";
+
         // 构建 combatStats
         context.combatStats = {
             attributesLeft: [], attributesRight: [], wuxing: null,
@@ -664,8 +669,8 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
             speed: { val: system.combat.speedTotal, tooltip: buildBreakdown("移动速度", system.combat.speedTotal, system.combat.speed) },
             initiative: { val: system.combat.initiativeTotal, tooltip: buildBreakdown("先攻值", system.combat.initiativeTotal, system.combat.initiative) },
             dodge: { val: system.combat.dodgeTotal, tooltip: buildBreakdown("闪避值", system.combat.dodgeTotal, system.combat.dodge) },
-            kanpo: { val: system.combat.kanpoTotal, tooltip: buildBreakdown("看破", system.combat.kanpoTotal, system.combat.kanpo) },
-            xuzhao: { val: system.combat.xuzhaoTotal, tooltip: buildBreakdown("虚招", system.combat.xuzhaoTotal, system.combat.xuzhao) },
+            kanpo: { val: system.combat.kanpoTotal, tooltip: buildBreakdown("看破", system.combat.kanpoTotal, (system.combat.kanpo || 0) + contestMod, contestNote) },
+            xuzhao: { val: system.combat.xuzhaoTotal, tooltip: buildBreakdown("虚招", system.combat.xuzhaoTotal, (system.combat.xuzhao || 0) + contestMod, contestNote) },
             weaponRanks: [], resistances: {}, damages: {}
         };
 

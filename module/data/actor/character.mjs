@@ -479,6 +479,14 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
     // 初始化衍生容器，防止访问 undefined
     if (!this.cultivation) this.cultivation = {};
     this.cultivation.wuxingBonus = 0;  // 存储计算后的悟性加成
+
+    // === 5. 全局检定与虚招/看破对抗加值（纯内存派生，recalculate 不重置） ===
+    // 供手动修正、AE 与 passive 脚本统一写入，避免遍历 stats/skills/arts 污染既有对象结构
+    this.checks = {
+      checkMod: 0,    // 全局属性/技能检定加值
+      artMod: 0,      // 全局技艺检定加值
+      contestMod: 0   // 全局虚招/看破对抗加值
+    };
   }
 
   /**
@@ -1364,10 +1372,11 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
       combat.blockTotal = 0;
     }
 
-    // 看破的基础值=武学内功
+    // 看破的基础值=武学内功；虚招/看破均叠加全局对抗加值（不重复作用于属性/技能对抗）
+    const contestMod = this.checks?.contestMod || 0;
     const kanpoBase = this.skills.wuxue?.total || 0;
-    combat.kanpoTotal = kanpoBase + (combat.kanpo || 0) + bonuses.kanpo;
-    combat.xuzhaoTotal = (combat.xuzhao || 0) + bonuses.xuzhao;
+    combat.kanpoTotal = kanpoBase + (combat.kanpo || 0) + bonuses.kanpo + contestMod;
+    combat.xuzhaoTotal = (combat.xuzhao || 0) + bonuses.xuzhao + contestMod;
 
     // 速度 (基础5 + 轻功/2 + 修正)
     // 注意：this.skills.qinggong.total 必须在步骤C已计算

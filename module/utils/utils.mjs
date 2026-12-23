@@ -419,6 +419,12 @@ export function getModifierChoices() {
   add(groupCost, "combat.costs.rage.mod", "怒气消耗减少 (Mod)");
   add(groupCost, "combat.costs.ultimateRageDiscount.mod", "绝招怒气消耗减少 (至少1)");
 
+  // 6.5 全局检定加成 (Checks)
+  const groupChecks = "全局检定加成";
+  add(groupChecks, "checks.checkMod", "属性/技能检定 (全局 Mod)");
+  add(groupChecks, "checks.artMod", "技艺检定 (全局 Mod)");
+  add(groupChecks, "checks.contestMod", "虚招/看破对抗 (全局 Mod)");
+
   // 7. 技能 (Skills)
   const groupSkills = game.i18n.localize("XJZL.Skills.Label");
   // 确保 CONFIG.XJZL.skills 存在
