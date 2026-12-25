@@ -4551,7 +4551,7 @@ export class XJZLActor extends Actor {
     // 纯检定没有攻击后的结算点，直接状态也不会有明确的先后语义；要求把状态
     // 配置到检定后果中，避免旧数据在运行时静默丢掉 directEffects。
     if (!ability.isAttack && check && directEffects.length > 0) {
-      return ui.notifications.warn(game.i18n.localize("XJZL.Creature.Check.InvalidDirectEffectsWithCheck"));
+      return ui.notifications.warn(game.i18n.localize("XJZL.Creature.InvalidDirectEffectsWithCheck"));
     }
 
     // 行动限制在统一入口检查：晕眩时攻击段与纯检定段一并中止（普攻管线内另有同款检查）

@@ -458,7 +458,9 @@ export class XJZLCharacterPreviewApp extends HandlebarsApplicationMixin(Applicat
                 { bonusDamage: 0 }, "basic", 0, { id: "basic", flags: {} }
             );
             basicAttackDamage = calcRes ? calcRes.damage : 0;
-        } catch (e) { }
+        } catch (error) {
+            console.warn("XJZL | 预览普攻伤害计算失败，按 0 显示:", actor.uuid, error);
+        }
 
         context.combat = [
             { label: game.i18n.localize("XJZL.Combat.Speed"), value: system.combat.speedTotal }, { label: game.i18n.localize("XJZL.Combat.Initiative"), value: system.combat.initiativeTotal },

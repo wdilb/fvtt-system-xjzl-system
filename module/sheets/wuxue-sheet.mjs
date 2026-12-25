@@ -1,8 +1,6 @@
-/**
- * 武学物品表单
- */
+import { confirmDeleteEffect, confirmDiscardRichText, isRichTextDirty } from "./martial-editor.mjs";
 import { XJZL } from "../config.mjs";
-import { localizeConfig, getWeaponSubtypeChoices, normalizeWeaponSubtype } from "../utils/utils.mjs"; // 引入工具函数
+import { localizeConfig, getWeaponSubtypeChoices, normalizeWeaponSubtype } from "../utils/utils.mjs";
 import { TRIGGER_CHOICES } from "../data/common.mjs";
 
 const { ItemSheetV2 } = foundry.applications.sheets;
@@ -92,11 +90,7 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
     _uiState = { selectedMoveId: null, selectedMoveSection: "overview", moveSearchQuery: "" };
 
     _isRichTextDirty(editor) {
-        try {
-            return typeof editor?.isDirty === "function" ? editor.isDirty() : Boolean(editor?.isDirty);
-        } catch {
-            return false;
-        }
+        return isRichTextDirty(editor);
     }
 
     _onClose(options) {
@@ -106,18 +100,7 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
     }
 
     async close(options = {}) {
-        if (!options.force) {
-            const dirtyEditors = Array.from(this.element?.querySelectorAll("prose-mirror") || [])
-                .filter(editor => this._isRichTextDirty(editor));
-            if (dirtyEditors.length) {
-                const confirmed = await foundry.applications.api.DialogV2.confirm({
-                    window: { title: game.i18n.localize("XJZL.UI.RichTextUnsavedTitle"), icon: "fas fa-triangle-exclamation" },
-                    content: `<p>${game.i18n.localize("XJZL.UI.RichTextUnsavedContent")}</p>`,
-                    rejectClose: false
-                });
-                if (!confirmed) return false;
-            }
-        }
+        if (!options.force && !await confirmDiscardRichText(this)) return false;
         return super.close(options);
     }
 
@@ -731,15 +714,7 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
     }
 
     async _onDeleteEffect(event, target) {
-        const effectId = target.dataset.id;
-        const effect = this.document.effects.get(effectId);
-        if (!effect) return;
-        const confirmed = await foundry.applications.api.DialogV2.confirm({
-            window: { title: game.i18n.localize("XJZL.UI.Delete") },
-            content: `<p>${game.i18n.localize("XJZL.Wuxue.DeleteEffectConfirm", { name: effect.name })}</p>`,
-            rejectClose: false
-        });
-        if (confirmed) await effect.delete();
+        await confirmDeleteEffect(this.document.effects.get(target.dataset.id));
     }
 
     async _onToggleEffect(event, target) {

@@ -2,7 +2,6 @@
  * 扩展原生的 ActiveEffect 类
  * 核心职责：装备抑制、战斗内外分离计时，以及参战者移除后的到期兜底。
  */
-import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 import { getEffectDurationMode, getEffectTurnCount } from "../utils/effect-duration.mjs";
 import { captureEffectSourceContext, getEffectDurationKind, getEffectSourceRelation } from "../utils/effect-immunity.mjs";

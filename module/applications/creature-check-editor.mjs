@@ -199,7 +199,7 @@ export class CreatureCheckEditor extends HandlebarsApplicationMixin(ApplicationV
                     && currentAbility?.isAttack !== true
                     && this.#abilityDraft.directEffects.length > 0) {
                     this.#draft.enabled = false;
-                    ui.notifications.warn(game.i18n.localize("XJZL.Creature.Check.InvalidDirectEffectsWithCheck"));
+                    ui.notifications.warn(game.i18n.localize("XJZL.Creature.InvalidDirectEffectsWithCheck"));
                     this.render();
                     return;
                 }
@@ -302,7 +302,7 @@ export class CreatureCheckEditor extends HandlebarsApplicationMixin(ApplicationV
         this.#syncFormToDraft();
         const ability = this.#actor.system.abilities[this.#abilityIndex];
         if (ability?.isAttack !== true && this.#draft.enabled === true) {
-            return ui.notifications.warn(game.i18n.localize("XJZL.Creature.Check.InvalidDirectEffectsWithCheck"));
+            return ui.notifications.warn(game.i18n.localize("XJZL.Creature.InvalidDirectEffectsWithCheck"));
         }
         const picked = await StatusIdPicker.pick({ selected: this.#abilityDraft.directEffects || [] });
         if (picked === null) return;
