@@ -6,7 +6,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 /**
  * 侠界之旅 - 角色建卡向导 (Character Wizard)
  * 在向导中的所有操作均保存在 this.wizardData 中，不直接写入数据库。
- * 只有在最后一步 (Step 6) 点击确认后，才会一次性写入 Actor 和 Items。
+ * 最后一步确认后先构造完整计划，再依次重建角色和物品。
  */
 export class XJZLCharacterWizardApp extends HandlebarsApplicationMixin(ApplicationV2) {
     constructor(options) {
@@ -927,13 +927,20 @@ export class XJZLCharacterWizardApp extends HandlebarsApplicationMixin(Applicati
         }
     }
 
-    // ==========================================
-    // Step 7: 降生结算
-    // ==========================================
-    async _onFinishWizard(event, target) {
+    /** 阻止同一向导重复确认，失败后允许再次提交。 */
+    async _onFinishWizard(event) {
         event.preventDefault();
+        if (this._finishing) return;
+        this._finishing = true;
+        try {
+            await this._finishWizard();
+        } finally {
+            this._finishing = false;
+        }
+    }
 
-        // 确保数值是最新鲜的
+    /** 确认后重建角色。删除旧物品仍会触发原有资产回收钩子。 */
+    async _finishWizard() {
         this._onRefreshBudget();
         this._onRefreshShoppingBudget(); // 确保购物结算也是最新的
 
@@ -949,12 +956,27 @@ export class XJZLCharacterWizardApp extends HandlebarsApplicationMixin(Applicati
         if (!confirmed) return;
         ui.notifications.info(game.i18n.localize("XJZL.Wizard.Common.Rebuilding"));
 
-        // 洗号：清除原有的全部物品
-        const oldItemIds = actor.items.map(i => i.id);
-        if (oldItemIds.length > 0) {
-            await actor.deleteEmbeddedDocuments("Item", oldItemIds);
+        const { actorUpdates, itemsToCreate } = this._buildCharacterPlan(actor);
+        const oldItemIds = actor.items.map(item => item.id);
+        if (oldItemIds.length) await actor.deleteEmbeddedDocuments("Item", oldItemIds);
+
+        // 门派赠品已包含在计划内，写入期间抑制自动发放，出错也要解除标记。
+        await actor.setFlag("xjzl-system", "_wizardActive", true);
+        try {
+            await actor.update(actorUpdates);
+            if (itemsToCreate.length) await actor.createEmbeddedDocuments("Item", itemsToCreate);
+        } finally {
+            await actor.unsetFlag("xjzl-system", "_wizardActive");
         }
 
+        ui.notifications.success(game.i18n.localize("XJZL.Wizard.Common.BirthSuccess", { name: actor.name }));
+        // 强制关闭，跳过确认弹窗
+        this.close({ force: true });
+        actor.sheet.render(true);
+    }
+
+    /** 只读取向导状态及已有自定义修正，计划生成失败时不动原角色。 */
+    _buildCharacterPlan(actor) {
         // 提取最终预算
         const rb = this.wizardData.runtimeBudget || { general: 0, neigong: 0, wuxue: 0 };
         // 提取最终银两
@@ -1130,18 +1152,6 @@ export class XJZLCharacterWizardApp extends HandlebarsApplicationMixin(Applicati
         });
         actorUpdates["system.history"] = historyLogs;
 
-        // 提交变更（设置 _wizardActive 标记，阻止 updateActor 钩子自动发放门派赠品）
-        await actor.setFlag("xjzl-system", "_wizardActive", true);
-        await actor.update(actorUpdates);
-
-        if (itemsToCreate.length > 0) {
-            await actor.createEmbeddedDocuments("Item", itemsToCreate);
-        }
-        await actor.unsetFlag("xjzl-system", "_wizardActive");
-
-        ui.notifications.success(game.i18n.localize("XJZL.Wizard.Common.BirthSuccess", { name: actor.name }));
-        // 强制关闭，跳过确认弹窗
-        this.close({ force: true });
-        actor.sheet.render(true);
+        return { actorUpdates, itemsToCreate };
     }
 }
