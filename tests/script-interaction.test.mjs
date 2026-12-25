@@ -2799,4 +2799,21 @@ pass("confirm 类弹窗默认按钮保留否定项：Enter 不再默认支付资
 
 /* -------------------------------------------- */
 
+{
+  for (const trigger of ["passive", "calc"]) {
+    const context = { result: 0 };
+    const actor = Object.assign(Object.create(XJZLActor.prototype), {
+      type: "character", collectScripts: () => [{}],
+      _createScriptSandbox: () => ({ args: context }),
+      _proxifySandbox: () => () => { context.restored = true; },
+      _runScriptsSync: (_, sandbox) => { sandbox.args.result = 17; }
+    });
+    const result = actor.runScripts(trigger, context);
+    assert.equal(context.result, 17);
+    assert.equal(context.restored, true);
+    await result;
+  }
+}
+pass("passive 与 calc 在返回 Promise 前完成计算、撤销文档代理");
+
 console.log(`\n共 ${passed} 项断言组通过。`);

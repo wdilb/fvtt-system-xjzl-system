@@ -1,3 +1,8 @@
+import { serializeResourceContext, inheritResourceChain, inheritScriptResourceContext, getDatabaseOperation } from "../utils/resource-context.mjs";
+import {
+  AsyncFunction, captureActionContext, captureExternalDamageInput, getCompiledScript,
+  isExternalDamageInputLocked, resolveScriptSource, restoreExternalDamageInput
+} from "../utils/script-execution.mjs";
 /**
  * 扩展核心 Actor 类
  */
@@ -57,22 +62,7 @@ const RESOURCE_FIELDS = Object.freeze([
   { key: "morale", path: "system.resources.morale.value" }
 ]);
 const RESOURCE_SCRIPT_MAX_DEPTH = 8;
-const EMPTY_RESOURCE_CONTEXT = Object.freeze({});
 const effectImmunityCleanseQueues = new Map();
-// 只有这些阶段代表角色正在施展招式；回合与受击脚本即使归属于某招式，也不能冒充“出招来源”。
-const MOVE_ACTION_RESOURCE_TRIGGERS = new Set([
-  SCRIPT_TRIGGERS.PRE_ATTACK,
-  SCRIPT_TRIGGERS.ATTACK,
-  SCRIPT_TRIGGERS.CHECK,
-  SCRIPT_TRIGGERS.PRE_DAMAGE,
-  SCRIPT_TRIGGERS.HIT,
-  SCRIPT_TRIGGERS.HIT_ONCE
-]);
-const RESOURCE_TRANSACTION_OPTIONS = new Set([
-  "xjzlResourceContext",
-  "xjzlResourceTransaction",
-  "xjzlResourceDelta"
-]);
 
 // 架招作为“背景状态”时允许响应的触发器白名单：只有这些时机才收集架招脚本。
 // 严禁包含 'attack', 'hit', 'calc' 等进攻性时机，防止架招逻辑污染主动攻击。
@@ -115,146 +105,7 @@ const GLOBAL_WUXUE_TRIGGERS = Object.freeze([
   SCRIPT_TRIGGERS.TURN_END
 ]);
 
-/**
- * 将资源触发上下文压缩为可通过 socket 传输的形式。
- * 文档对象由 GM 端按 UUID 恢复，招式数据保持为普通对象。
- */
-function serializeResourceContext(context = {}) {
-  context = context || {};
-  const { item, sourceActor, target, attacker, healer, ...plainContext } = context;
-  const serialized = {
-    ...plainContext,
-    itemUuid: item?.uuid || context.itemUuid || null,
-    sourceActorUuid: sourceActor?.uuid || context.sourceActorUuid || null,
-    targetUuid: target?.uuid || context.targetUuid || null,
-    attackerUuid: attacker?.uuid || context.attackerUuid || null,
-    healerUuid: healer?.uuid || context.healerUuid || null
-  };
-  // 普通对象（如普通攻击的虚拟 item）没有 uuid，不能按 UUID 还原；保留原样跨 Socket 传输。
-  if (item && !item.uuid) serialized.item = item;
-  return serialized;
-}
-
-/**
- * 继承当前资源事件的连锁标识；只复制递归元数据，避免把整批变化重复塞进 socket。
- */
-function inheritResourceChain(context = null, inheritedContext = null) {
-  if (!inheritedContext) return context || EMPTY_RESOURCE_CONTEXT;
-  const normalized = { ...(context || EMPTY_RESOURCE_CONTEXT) };
-  if (!normalized.chainId) normalized.chainId = inheritedContext.chainId;
-  if (!Number.isInteger(normalized.depth)) normalized.depth = inheritedContext.depth + 1;
-  return normalized;
-}
-
-/**
- * 从当前脚本调用栈补齐资源来源，使旧招式直接 update/applyHealing 时仍能识别当前动作。
- */
-function inheritScriptResourceContext(actor, context = {}) {
-  const stack = actor?._scriptContextStack;
-  const current = stack?.[stack.length - 1];
-  if (!current) return context || EMPTY_RESOURCE_CONTEXT;
-
-  const inherited = { ...(context || EMPTY_RESOURCE_CONTEXT) };
-  if (!inherited.sourceActor) inherited.sourceActor = actor;
-  if (!inherited.item && current.actionItem instanceof Item) inherited.item = current.actionItem;
-  if (!inherited.item && current.item instanceof Item) inherited.item = current.item;
-  if (!inherited.move && current.actionMove) inherited.move = current.actionMove;
-  if (!inherited.cause) inherited.cause = "script";
-  if (!inherited.source && current.actionSource) inherited.source = current.actionSource;
-  return inherited;
-}
-
-/** 移除资源事务的内部选项；普通 update 直接复用原对象，保持 Foundry 原生调用语义。 */
-function getDatabaseOperation(operation = {}) {
-  if (operation?.xjzlResourceContext === undefined
-    && operation?.xjzlResourceTransaction === undefined
-    && operation?.xjzlResourceDelta === undefined) return operation;
-  const databaseOperation = { ...operation };
-  for (const key of RESOURCE_TRANSACTION_OPTIONS) delete databaseOperation[key];
-  return databaseOperation;
-}
-
-/**
- * 攻击侧数值修正资格：仅 attack/preDamage 且本次动作明确传入 allowDamageModifiers === false 时锁定。
- * 在阶段开始时求值一次并以布尔值固定，脚本改写只读标志不能解除核心限制；
- * 缺少招式信息的旧调用不传该参数，保持原行为（允许修正），不默认禁止。
- */
-function isExternalDamageInputLocked(trigger, args) {
-  return (trigger === SCRIPT_TRIGGERS.ATTACK || trigger === SCRIPT_TRIGGERS.PRE_DAMAGE)
-    && args?.allowDamageModifiers === false;
-}
-
-/**
- * 外部脚本运行前快照受保护的攻击侧输入。
- * preAttack 是声明点：只保护 allowDamageModifiers，外部来源（AE/背景注入）的改写——
- * 包括把声明改回 true——在脚本结束后还原，核心最终只接纳本招式自身脚本的声明。
- * attack/preDamage 锁定后保护面板值与数值/倍率开关：自身与外部脚本按“执行前保存的
- * 原始动作招式引用”区分（entry.source 即原始动作招式的是本招式自身脚本）：本招式的
- * 基础生成、数量计算、资源换算、条件倍率照常保留；外部来源对加伤、降伤与倍率开关的
- * 修改才在脚本结束后还原。
- * 不扫描脚本文本、不按显示名称或临时注入的 args.move 判断。
- */
-function captureExternalDamageInput(sandbox, actionMove, entry) {
-  // 本招式自身脚本的改写照常保留：声明与基础公式都归属原始动作。
-  if (entry.source === actionMove) return null;
-  if (sandbox.trigger === SCRIPT_TRIGGERS.PRE_ATTACK) {
-    return { declaration: sandbox.args?.allowDamageModifiers };
-  }
-  if (!isExternalDamageInputLocked(sandbox.trigger, sandbox.args)) return null;
-  return {
-    panelDamage: sandbox.args?.flags?.damageResult?.damage,
-    configAmount: sandbox.args?.config?.amount,
-    configApplyCritDamage: sandbox.args?.config?.applyCritDamage
-  };
-}
-
-/** 脚本结束后立即还原无资格的修改，保证下一段脚本读取声明、伤害或创建请求前数值已复原。 */
-function restoreExternalDamageInput(sandbox, snapshot) {
-  if (!snapshot) return;
-  // hasOwnProperty 而非 !== undefined：声明字段即使缺省为 undefined 也要还原外部写入。
-  if (Object.prototype.hasOwnProperty.call(snapshot, "declaration") && sandbox.args) {
-    sandbox.args.allowDamageModifiers = snapshot.declaration;
-  }
-  if (snapshot.panelDamage !== undefined && sandbox.args?.flags?.damageResult) {
-    sandbox.args.flags.damageResult.damage = snapshot.panelDamage;
-  }
-  if (snapshot.configAmount !== undefined && sandbox.args?.config) {
-    sandbox.args.config.amount = snapshot.configAmount;
-  }
-  if (snapshot.configApplyCritDamage !== undefined && sandbox.args?.config) {
-    sandbox.args.config.applyCritDamage = snapshot.configApplyCritDamage;
-  }
-}
-
-// 将构造器缓存在模块作用域，避免每次 runScripts 重复创建
-const AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
-const SCRIPT_FUNCTION_CACHE_LIMIT = 256;
-const SCRIPT_FUNCTION_CACHE = new Map();
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
-
-/**
- * 缓存已编译脚本并限制容量；仅在真正执行脚本时调用，不影响无脚本快速路径。
- * @param {Function} constructor - Function 或 AsyncFunction 构造器。
- * @param {string[]} paramNames - 本次沙盒的参数名及顺序。
- * @param {string} script - 脚本源码。
- * @returns {Function} 可复用的已编译函数。
- */
-function getCompiledScript(constructor, paramNames, script) {
-  const cacheKey = JSON.stringify([constructor === AsyncFunction ? "async" : "sync", paramNames, script]);
-  const cached = SCRIPT_FUNCTION_CACHE.get(cacheKey);
-  if (cached) {
-    SCRIPT_FUNCTION_CACHE.delete(cacheKey);
-    SCRIPT_FUNCTION_CACHE.set(cacheKey, cached);
-    return cached;
-  }
-
-  const compiled = new constructor(...paramNames, script);
-  SCRIPT_FUNCTION_CACHE.set(cacheKey, compiled);
-  if (SCRIPT_FUNCTION_CACHE.size > SCRIPT_FUNCTION_CACHE_LIMIT) {
-    SCRIPT_FUNCTION_CACHE.delete(SCRIPT_FUNCTION_CACHE.keys().next().value);
-  }
-  return compiled;
-}
 
 export class XJZLActor extends Actor {
 
@@ -1796,14 +1647,7 @@ export class XJZLActor extends Actor {
     const scriptsToRun = this.collectScripts(trigger, contextItem, options);
     if (!scriptsToRun.length) return;
 
-    // 固定本次运行的动作上下文，避免后续为被动脚本注入的 contextData 被误判为正在出招。
-    const actionContext = MOVE_ACTION_RESOURCE_TRIGGERS.has(trigger) && context?.move
-      ? {
-        item: context.item instanceof Item ? context.item : null,
-        move: context.move,
-        source: "move"
-      }
-      : null;
+    const actionContext = captureActionContext(trigger, context);
 
     // 2. 准备基础沙盒变量
     const sandbox = this._createScriptSandbox(trigger, context);
@@ -1812,7 +1656,7 @@ export class XJZLActor extends Actor {
     const restoreSandboxDocuments = this._proxifySandbox(sandbox);
 
     // 3. 决定执行模式 (同步/异步)
-    // Passive 和 Calc  必须同步运行，不能 await，否则会阻塞数据计算
+    // passive/calc 的调用方在方法返回后立即读取结果，此分支之前不得引入 await。
     const isSync = [SCRIPT_TRIGGERS.PASSIVE, SCRIPT_TRIGGERS.CALC].includes(trigger);
 
     try {
@@ -2038,27 +1882,7 @@ export class XJZLActor extends Actor {
       // 同步写入防护的恢复函数：脚本执行期间（含嵌套派生/面板计算）保持生效，异常退出同样恢复。
       let exitSyncGuard = null;
       try {
-        // 动态注入 thisItem，指向当前脚本所属的物品
-        // 这样脚本里写 thisItem.system.xxx 就能读到自己的数据
-        // 主要用于类似装备上带的受击特效等没有传入 contextItem 的情况，可以找到触发的物品
-        let thisItem = null;
-        let thisEffect = null;
-
-        if (entry.source instanceof Item) {
-          // 情况A: 源头是物品
-          thisItem = entry.source;
-        }
-        else if (entry.source instanceof ActiveEffect) {
-          // 情况B: 源头是特效
-          thisEffect = entry.source;
-          // 兼容性指向：让 thisItem 也指向 AE，防止脚本报错
-          thisItem = entry.source;
-        }
-        // 如果此时 thisItem 仍为空，尝试从沙盒上下文(args)中获取
-        // 招式脚本会将武学物品作为 'item' 传入上下文
-        if (!thisItem && sandbox.item instanceof Item) {
-          thisItem = sandbox.item;
-        }
+        const { thisItem, thisEffect } = resolveScriptSource(entry.source, sandbox.item);
         // 临时注入来源招式，脚本执行后精确恢复，避免污染同一批后续脚本。
         restoreMove = this._injectContextMove(sandbox, entry.contextData);
         // 同步触发器绑定调用即抛错的 ask 桩：passive/calc 禁止交互，调用入口立即同步报错。
@@ -2084,12 +1908,11 @@ export class XJZLActor extends Actor {
         // 构建函数: new Function("变量名1", ..., "脚本内容")
         const paramNames = Object.keys(sandbox);
         const paramValues = Object.values(sandbox);
-        // console.log(`[XJZL] 执行脚本 [${entry.label}]:`, entry.script);
         // 这里的 entry.script 就是用户填写的 JS 代码字符串
         const fn = getCompiledScript(Function, paramNames, entry.script);
         fn(...paramValues);
       } catch (err) {
-        console.error(`[XJZL] 同步脚本错误 [${sandbox.trigger}] [${entry.label}] (${this.name}):`, err);
+        console.error(`XJZL | 同步脚本错误 [${sandbox.trigger}] [${entry.label}] (${this.name}):`, err);
         // 写入防护的违规向操作者节流提示，避免每次渲染刷屏；普通脚本错误仍只写控制台
         notifySyncScriptViolation(err);
       }
@@ -2132,27 +1955,7 @@ export class XJZLActor extends Actor {
       // 无资格脚本运行前快照攻击输入，脚本结束后立即还原；finally 中也要可访问，须在 try 外声明。
       let externalDamageInput = null;
       try {
-        // 动态注入 thisItem，指向当前脚本所属的物品
-        // 这样脚本里写 thisItem.system.xxx 就能读到自己的数据
-        // 主要用于类似装备上带的受击特效等没有传入 contextItem 的情况，可以找到触发的物品
-        let thisItem = null;
-        let thisEffect = null;
-
-        if (entry.source instanceof Item) {
-          // 情况A: 源头是物品
-          thisItem = entry.source;
-        }
-        else if (entry.source instanceof ActiveEffect) {
-          // 情况B: 源头是特效
-          thisEffect = entry.source;
-          // 兼容性指向：让 thisItem 也指向 AE，防止脚本报错
-          thisItem = entry.source;
-        }
-        // 如果此时 thisItem 仍为空，尝试从沙盒上下文(args)中获取
-        // 招式脚本会将武学物品作为 'item' 传入上下文
-        if (!thisItem && sandbox.item instanceof Item) {
-          thisItem = sandbox.item;
-        }
+        const { thisItem, thisEffect } = resolveScriptSource(entry.source, sandbox.item);
         // 临时注入来源招式，脚本执行后精确恢复，避免污染同一批后续脚本。
         restoreMove = this._injectContextMove(sandbox, entry.contextData);
         // 为当前条目绑定闭包隔离的 ask；passive/calc 为同步抛错桩。
@@ -2177,7 +1980,6 @@ export class XJZLActor extends Actor {
         if (externalDamageInputLocked) externalDamageInput = captureExternalDamageInput(sandbox, actionMove, entry);
         const paramNames = Object.keys(sandbox);
         const paramValues = Object.values(sandbox);
-        // console.log(`[XJZL] 执行脚本 [${entry.label}]:`, entry.script);
         const fn = getCompiledScript(AsyncFunction, paramNames, entry.script);
         await fn(...paramValues);
       } catch (err) {
@@ -2188,7 +1990,7 @@ export class XJZLActor extends Actor {
           console.error(`XJZL | 脚本交互中止，停止余下脚本 [${entry.label}] (${this.name}):`, err);
           throw err;
         }
-        console.error(`[XJZL] 异步脚本错误 [${entry.label}]:`, err);
+        console.error(`XJZL | 异步脚本错误 [${entry.label}]:`, err);
         ui.notifications.error(game.i18n.format("XJZL.Script.Notifications.EffectExecutionFailed", { label: entry.label }));
       } finally {
         if (hasContestRollCache) sandbox.Macros = baseMacros;

@@ -13,14 +13,14 @@ export const SCRIPT_TRIGGERS = {
   ATTACK: "attack",         // [异步] 出招/掷骰前 (决定优势、资源、是否允许出招)
   CHECK: "check",           // [异步] 检定修正（仅用于那些需要目标又在命中前生效的特效）
   HIT: "hit",               // [异步] 命中/结算后 (应用BUFF、扣血、副作用)
-  HIT_ONCE: "hit_once",     // [异步] 命中/结算后 和上面的唯一区别是这个只执行一次，不管几个目标
-  PRE_DAMAGE: "preDamage",  // [异步] 伤害结算前：命中/暴击已定，防御计算前，存在这种时点才能实现的脚本，比如我们亲爱的晓哥的关山里的命中之后转换为火焰伤害的武学
-  AVOIDED: "avoided",       // [异步] （被攻击者）未命中时触发 (替代原未命中运行DAMAGED的逻辑)
+  HIT_ONCE: "hit_once",     // [异步] 所有目标结算后执行一次，读取 targets 和 hitCount 汇总
+  PRE_DAMAGE: "preDamage",  // [异步] 攻击侧命中与暴击确定后、目标防御计算前
+  AVOIDED: "avoided",       // [异步] （被攻击者）未命中时触发
   PRE_DEFENSE: "preDefense",// [异步] （被攻击者）计算防御/格挡前 (用于动态修改穿透、防御值)
-  PRE_TAKE: "preTake",      // [异步] （被攻击者）减伤后、扣血前 (原 DAMAGED 的位置，用于护盾)
+  PRE_TAKE: "preTake",      // [异步] （被攻击者）减伤后、扣血前 (用于护盾)
   DAMAGED: "damaged",       // [异步] （被攻击者）扣血后 (用于反伤、受击后效)
   DYING: "dying",           // [异步] 气血归零，进入濒死状态时触发
-  DEATH: "death",           // [异步] 内力归零，角色彻底死亡时触发
+  DEATH: "death",           // [异步] 伤害超出内力抵扣能力时触发死亡判定
   TURN_START: "turnStart",  // [异步] 回合开始
   TURN_END: "turnEnd",      // [异步] 回合结束
   COMBAT_START: "combatStart", // [异步] 战斗开始
