@@ -1,6 +1,16 @@
 # 脚本引擎手册
 
-本手册面向物品、招式、特性和 Active Effect（AE）脚本作者，说明脚本触发器、上下文和公共 API。仅依赖本文列出的上下文字段、可写字段和公共方法；源数据录入规则由项目内部规范维护。
+本手册面向物品、招式、特性和 Active Effect（AE）脚本作者，说明脚本触发器、上下文和公共 API。仅依赖本文列出的上下文字段、可写字段和公共方法。
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 第一次给物品写脚本 | [快速开始](#快速开始) · [执行模型](#执行模型) |
+| 判断某个效果放在哪一步 | [触发流程与选择速查](#触发流程与选择速查) · [触发器完整参数参考](#触发器完整参数参考) |
+| 造成伤害、治疗或扣费 | [公共结算 API](#公共结算-api) · [失败与重试](#资源事务错误) |
+| 添加状态、免疫或范围效果 | [状态 API](#状态-api) · [光环 API](#光环-api) |
+| 询问玩家、发起检定 | [脚本交互](#脚本交互ask) · [Macros API](#macros-api) |
+| 记录次数或随等级变化 | [角色计数器](#角色计数器counters) · [招式等级公式](#招式等级公式) |
+| 排查异常 | [常用安全模式](#常用安全模式) · [调试与验收](#调试与验收) |
 
 ## 安全边界
 
@@ -751,9 +761,12 @@ if (!paid) return;
 
 `changeResources`、`applyDamage`、`applyHealing` 及其跨权限代理在资源事务失败时可能抛出 `XJZLResourceCommitError`。该错误包含 `committed`、`phase`、`cause`、`actorUuid`、`resourceChanges` 和 `originalError`，用于判断能否安全重试：
 
-- `committed: true`：数据库主更新已经提交，禁止自动重试，否则会造成二次伤害、治疗或重复资源变动。
-- `committed: false`：已确认主更新未提交；重试前仍需检查脚本此前是否已扣费或执行其他操作。
-- `committed: "unknown"`：无法确认是否提交，默认禁止自动重试；需要人工核对 Actor 当前值后再决定。
+| `committed` | 主资源更新 | 处理方式 |
+| --- | --- | --- |
+| `true` | 已提交 | 禁止重试整笔操作，核对失败的后续效果。 |
+| `false` | 确认未提交 | 先检查脚本此前的扣费、发卡和其他写入，再决定能否重试。 |
+| `"unknown"` | 未知 | 停止自动重试，请 GM 核对角色当前值。 |
+
 - `phase` 标识失败阶段，例如 `database` 或 `resourceIntegrity`。
 - `resourceChanges` 为 `null` 表示失败时未能可靠计算变化数组；它不能用于判断资源是否已经变更。
 
@@ -895,7 +908,14 @@ const change = status.system.changes[0]; // 命中返回可安全修改的深拷
 
 ### 状态 flags
 
-完整有效键以 `module/config.mjs#XJZL.statusFlags` 和 `#XJZL.checkFlags` 为准。常见分组如下：
+在世界加载完成后，可在浏览器控制台运行下列只读查询，查看当前系统支持的状态键和检定键。脚本中通过 `actor.xjzlStatuses` 读取角色当前值。
+
+```javascript
+console.table(Object.keys(CONFIG.XJZL.statusFlags));
+console.table(Object.keys(CONFIG.XJZL.checkFlags));
+```
+
+常见分组如下：
 
 - 优劣势：`attackLevel`、`grantAttackLevel`、`feintLevel`、`defendFeintLevel`、`globalCheckLevel`、`<属性或技能>CheckLevel`。
 - 资源封锁：`noRecoverRage`、`noRecoverNeili`、`noRecoverHP`、`noRageOnHit`。
@@ -1558,7 +1578,15 @@ await counters.mutate("hits", { op: "addProp", prop: args.target.uuid, delta: 1 
 
 等级公式不是任意 JavaScript。`description`、`range` 可嵌入 `@{表达式|回退文本}`，`actionCost` 公式必须占据整个字段。支持变量 `@level`、`@up`、`@maxLevel`，以及 `min`、`max`、`clamp`、`floor`、`ceil`、`round`、`abs`、`if`。描述中的 `action(...)` 把整数 `1..5` 映射为动作名称。
 
-完整录入约束由项目内部的种子数据录入规范维护。解析行为以 `module/utils/level-formula.mjs` 为准。
+未领悟的招式按一级显示。`@up` 等于当前显示等级减一。支持加减乘除、取余和比较运算，比较成立为 1，否则为 0。`if(条件, 成立时的值, 其他值)` 只计算选中的分支。
+
+| 字段 | 填写示例 | 结果 |
+| --- | --- | --- |
+| 距离 | `@{5 + @up * 2|5}米` | 一级 5 米，三级 9 米 |
+| 施展动作 | `@{max(3, 5 - @up)|全回合动作}` | 一级全回合动作，二级蓄力动作，三级起主要动作 |
+| 描述 | `消耗@{action(max(3, 5 - @up))|全回合动作}` | 与上方动作同步显示 |
+
+动作公式须得到整数，超出范围时限制在 1 至 5，依次对应简要、次要、主要、蓄力和全回合动作。反应动作和无消耗动作直接填文本。公式无效、除数为零或动作结果不是整数时，使用竖线后的回退文本。单个表达式最长 256 个字符。
 
 ## 调试与验收
 

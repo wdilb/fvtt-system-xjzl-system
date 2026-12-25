@@ -11,13 +11,7 @@
 [![系统反馈](https://img.shields.io/badge/系统反馈-818849921-blue)](https://qm.qq.com/q/GOBpPre68q)
 [![联系作者](https://img.shields.io/badge/联系作者-273437679-12B7F5)](https://wpa.qq.com/msgrd?v=3&uin=273437679&site=qq&menu=yes)
 
-## 视频教程
-
-如果希望通过实际操作了解系统的安装与使用，可以观看[系统使用说明/教程（哔哩哔哩）](https://www.bilibili.com/video/BV1KF8d61EiV/)。
-
-<p align="center">
-  <img src="docs/images/hero-character-sheet.png" alt="侠界之旅系统角色卡总览" width="960">
-</p>
+[安装](#安装) · [快速开始](#快速开始) · [更新旧世界](#更新旧世界前) · [视频教程](#视频教程) · [脚本引擎](#脚本引擎)
 
 ## 项目信息
 
@@ -31,6 +25,82 @@
 | 已发布版本 | 见 [Releases](https://github.com/wdilb/fvtt-system-xjzl-system/releases) |
 
 系统仅面向 Foundry VTT V14（V13 请使用 2.0.0 之前的版本）。玩家使用权限代理、物资交易及部分自动结算功能时，需要至少一名 GM 在线。
+
+## 安装
+
+本 README 描述当前分支源码；在线安装内容以对应发布清单的兼容声明为准。
+
+### 使用 Manifest URL 安装
+
+Manifest URL 指向 `master` 分支，Foundry 可以据此检查更新。安装前请核对该分支 `system.json` 中的兼容版本；测试未发布改动时使用下方的源码安装方式。
+
+1. 打开 Foundry VTT 的 **Setup** 页面，进入 **Game Systems**。
+2. 点击 **Install System**。
+3. 将以下地址粘贴到 **Manifest URL** 输入框并确认安装：
+
+   ```text
+   https://raw.githubusercontent.com/wdilb/fvtt-system-xjzl-system/master/system.json
+   ```
+
+4. 创建或进入世界前，确认必需模组 `socketlib` 已安装并启用。
+
+<details>
+<summary>手动安装发布包</summary>
+
+1. 打开项目的 [Releases](https://github.com/wdilb/fvtt-system-xjzl-system/releases) 页面。
+2. 下载目标发布版本中的 `xjzl-system.zip`。
+3. 解压后确认系统目录名为 `xjzl-system`。
+4. 将目录放入 Foundry 用户数据目录下的 `Data/systems/`。
+5. 重启 Foundry VTT。
+
+</details>
+
+<details>
+<summary>安装仓库源码</summary>
+
+源码安装仅适合测试尚未发布的改动。
+
+1. 下载所需版本对应的仓库分支源码。
+2. 将解压后的目录重命名为 `xjzl-system`。
+3. 将目录放入 Foundry 用户数据目录下的 `Data/systems/`。
+4. 重启 Foundry VTT。
+
+</details>
+
+## 快速开始
+
+1. 使用本系统创建一个 Foundry 世界，并确认 `socketlib` 已启用。
+2. 新建 `character` 类型的 Actor。建议对空白角色使用标题栏中的 **建卡向导**；完成向导会重置该角色已有的物品和数据。
+3. 从合集目录打开 **江湖万卷阁**，浏览或拖入内功、武学、装备及其他系统内容。
+4. 多人游戏时保持一名 GM 在线，以便处理权限代理、玩家结算和物资节点事务。领取、存入或买卖物品时，请打开物资节点，在工作台选择角色并操作。
+
+### 多人游戏与进阶操作
+
+GM 可在万卷阁的随机抽取窗口向在线玩家派发宝匣，并设置「抽 N 选 K」。玩家启封确认后，结果进入聊天栏，可点击卡片条目查看详情，也可拖拽其中的物品。活动 GM 刷新、离线或交接后，未领取的宝匣失效。
+
+需要选目标的招式会进入瞄准。单选时点中即出招，按 Shift 切换多选后可用 Enter 确认，右键或 Esc 取消瞄准。支持调整的招式可用 Tab 或「调整」按钮修改本次参数。在编辑窗口按 Esc 会放弃本次修改并回到瞄准。
+
+NPC、野兽、物资节点和战局可通过对应的 Actor 或 Item 类型直接创建。GM 也可在角色目录点击 **随机生成人物**，配置后依次点击 **生成预览**、**创建全部 NPC**，将角色保存到本次生成的独立文件夹。
+
+GM 可在演武擂台筹备或抽签期间使用 **暗中定签**，预先指定对阵组合或随机轮空人选。暗签配置仅在 GM 界面显示，本轮抽签完成后自动清除。
+
+演武擂台的对阵表支持滚轮缩放、左键拖拽平移、适屏总览和定位自己的场次。系统设置中的 **演武擂台演出动画** 仅控制本客户端，关闭后立即停止当前及排队演出，不影响他人观看和聊天战报。
+
+### 更新旧世界前
+
+请先备份世界，尤其是角色的修为、装备和有次数限制的药品记录。
+
+系统合集内容有调整后，GM 可在侠界系统工具栏点击 **同步角色资源**，默认更新世界中的角色与 NPC。确认时可勾选 **包含所有场景中的非关联 Token**，额外同步 Token 上独立新增或修改的物品；未独立修改的物品继承角色卡更新，Token 已删除的物品不会恢复。无法安全迁移修为的资源会跳过，跳过或失败的条目可在同步报告中查看。
+
+合集包中的服药次数、出招进度等自动化记录可在角色卡的 **计数器** 中查看和调整。旧世界需要同步角色资源或重新导入对应条目才能使用新版脚本。旧脚本的记录不会自动转入计数器，升级前请核对需要延续的长期记录，例如只能服用一次的药品。
+
+## 视频教程
+
+如果希望通过实际操作了解系统的安装与使用，可以观看[系统使用说明/教程（哔哩哔哩）](https://www.bilibili.com/video/BV1KF8d61EiV/)。
+
+<p align="center">
+  <img src="docs/images/hero-character-sheet.png" alt="侠界之旅系统角色卡总览" width="960">
+</p>
 
 ## 主要功能
 
@@ -91,80 +161,6 @@
 
 ![战利品节点界面，展示物品和修为奖励](docs/images/loot-node.png)
 
-## 安装
-
-本 README 描述当前分支源码；在线安装内容以对应发布清单的兼容声明为准。
-
-### 使用 Manifest URL 安装
-
-Manifest URL 指向 `master` 分支，Foundry 可以据此检查更新。安装前请核对该分支 `system.json` 中的兼容版本；测试未发布改动时使用下方的源码安装方式。
-
-1. 打开 Foundry VTT 的 **Setup** 页面，进入 **Game Systems**。
-2. 点击 **Install System**。
-3. 将以下地址粘贴到 **Manifest URL** 输入框并确认安装：
-
-   ```text
-   https://raw.githubusercontent.com/wdilb/fvtt-system-xjzl-system/master/system.json
-   ```
-
-4. 创建或进入世界前，确认必需模组 `socketlib` 已安装并启用。
-
-<details>
-<summary>手动安装发布包</summary>
-
-1. 打开项目的 [Releases](https://github.com/wdilb/fvtt-system-xjzl-system/releases) 页面。
-2. 下载目标发布版本中的 `xjzl-system.zip`。
-3. 解压后确认系统目录名为 `xjzl-system`。
-4. 将目录放入 Foundry 用户数据目录下的 `Data/systems/`。
-5. 重启 Foundry VTT。
-
-</details>
-
-<details>
-<summary>安装仓库源码</summary>
-
-源码安装仅适合测试尚未发布的改动。
-
-1. 下载所需版本对应的仓库分支源码。
-2. 将解压后的目录重命名为 `xjzl-system`。
-3. 将目录放入 Foundry 用户数据目录下的 `Data/systems/`。
-4. 重启 Foundry VTT。
-
-</details>
-
-## 开发与发布
-
-源码可直接放入 Foundry VTT 的 `systems` 目录运行，无需构建。只有制作发布安装包时才需要 Node.js 22 或更高版本；首次使用或依赖锁文件变化后运行 `npm ci`。Windows 可双击根目录的 `release.cmd`，也可在项目根目录运行：
-
-```powershell
-npm run release
-```
-
-安装包生成于 `dist/xjzl-system-<版本>-<随机后缀>/xjzl-system.zip`。发布前更新 `system.json` 的版本和下载地址，关闭 Foundry 后打包，并用生成的安装目录完成实际运行验收。
-
-模组可接入[动作计数器](docs/ACTION_TRACKER.md)和[目标选择会话](docs/TARGET_SELECTION.md)。
-
-## 快速开始
-
-1. 使用本系统创建一个 Foundry 世界，并确认 `socketlib` 已启用。
-2. 新建 `character` 类型的 Actor。建议对空白角色使用标题栏中的 **建卡向导**；完成向导会重置该角色已有的物品和数据。
-3. 从合集目录打开 **江湖万卷阁**，浏览或拖入内功、武学、装备及其他系统内容。
-4. 多人游戏时保持一名 GM 在线，以便处理权限代理、玩家结算和物资节点事务。
-
-GM 可在万卷阁的随机抽取窗口向在线玩家派发宝匣，并设置「抽 N 选 K」。玩家启封确认后，结果进入聊天栏，可点击卡片条目查看详情，也可拖拽其中的物品。活动 GM 刷新、离线或交接后，未领取的宝匣失效。
-
-需要选目标的招式会进入瞄准。单选时点中即出招，按 Shift 切换多选后可用 Enter 确认，右键或 Esc 取消瞄准。支持调整的招式可用 Tab 或「调整」按钮修改本次参数。在编辑窗口按 Esc 会放弃本次修改并回到瞄准。
-
-NPC、野兽、物资节点和战局可通过对应的 Actor 或 Item 类型直接创建。GM 也可在角色目录点击 **随机生成人物**，配置后依次点击 **生成预览**、**创建全部 NPC**，将角色保存到本次生成的独立文件夹。
-
-GM 可在演武擂台筹备或抽签期间使用 **暗中定签**，预先指定对阵组合或随机轮空人选。暗签配置仅在 GM 界面显示，本轮抽签完成后自动清除。
-
-演武擂台的对阵表支持滚轮缩放、左键拖拽平移、适屏总览和定位自己的场次。系统设置中的 **演武擂台演出动画** 仅控制本客户端，关闭后立即停止当前及排队演出，不影响他人观看和聊天战报。
-
-系统合集内容有调整后，GM 可在侠界系统工具栏点击 **同步角色资源**，默认更新世界中的角色与 NPC。确认时可勾选 **包含所有场景中的非关联 Token**，额外同步 Token 上独立新增或修改的物品；未独立修改的物品继承角色卡更新，Token 已删除的物品不会恢复。无法安全迁移修为的资源会跳过，跳过或失败的条目可在同步报告中查看。
-
-合集包中的服药次数、出招进度等自动化记录可在角色卡的 **计数器** 中查看和调整。旧世界需要同步角色资源或重新导入对应条目才能使用新版脚本。旧脚本的记录不会自动转入计数器，升级前请核对需要延续的长期记录，例如只能服用一次的药品。
-
 ## 脚本引擎
 
 系统支持为内功、武学招式、装备、特性和 Active Effect 添加脚本，用于参与属性计算、出招、命中、防御、资源变化和回合结算等流程。
@@ -184,6 +180,18 @@ GM 与内容作者可参阅[脚本引擎手册](docs/SCRIPT_ENGINE.md)，了解�
 合集包数据由 AI 辅助转换和录入，可能存在数值错误、字段遗漏、格式异常或描述偏差。跑团时请以规则原文为准；发现问题可通过下方渠道反馈。
 
 提交问题时，建议附上 Foundry 版本、系统版本、复现步骤，以及浏览器控制台中的 `XJZL |` 日志。
+
+## 开发与发布
+
+源码可直接放入 Foundry VTT 的 `systems` 目录运行，无需构建。运行自动化测试或制作发布安装包需要 Node.js 22 或更高版本；首次使用或依赖锁文件变化后运行 `npm ci`。Windows 可双击根目录的 `release.cmd`，也可在项目根目录运行：
+
+```powershell
+npm run release
+```
+
+安装包生成于 `dist/xjzl-system-<版本>-<随机后缀>/xjzl-system.zip`。发布前更新 `system.json` 的版本和下载地址，关闭 Foundry 后打包，并用生成的安装目录完成实际运行验收。
+
+模组可接入[动作计数器](docs/ACTION_TRACKER.md)和[目标选择会话](docs/TARGET_SELECTION.md)。
 
 ## 联系与反馈
 

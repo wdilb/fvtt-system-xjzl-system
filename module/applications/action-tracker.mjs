@@ -5,8 +5,8 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 export class ActionTracker extends HandlebarsApplicationMixin(ApplicationV2) {
     static instance = null;
     static currentActor = null;
-    static currentToken = null; // 新增：记录当前Token
-    static debouncedRefresh = null; // 新增：防抖函数
+    static currentToken = null;
+    static debouncedRefresh = null;
     static presentationOwner = null;
 
     /**
@@ -27,7 +27,7 @@ export class ActionTracker extends HandlebarsApplicationMixin(ApplicationV2) {
      * @param {Actor} actor - 当前用户有权操作的角色
      * @param {string} type - major、minor、reaction 或 swift
      * @param {boolean} available - 是否可用
-     * @returns {Promise<{major:boolean,minor:boolean,reaction:boolean,swift:boolean}>} 更新后的动作快照
+     * @returns {Promise<{major:boolean,minor:boolean,reaction:boolean,swift:boolean}|null>} 更新后的动作快照，角色不再可读时返回 null
      */
     static async setAction(actor, type, available) {
         if (!game.settings.get("xjzl-system", "enableActionTracker")) throw new Error("XJZL | 动作计数器已关闭");
