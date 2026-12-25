@@ -156,7 +156,13 @@ globalThis.ChatMessage = {
 globalThis.fromUuid = async () => null;
 globalThis.fromUuidSync = () => null;
 globalThis.Hooks = { on() {}, callAll() {}, call: () => true };
-globalThis.Actor = class MockActorRoot {};
+globalThis.Actor = class MockActorRoot {
+  _onCreate() {}
+  _onUpdate() {}
+  _onCreateDescendantDocuments() {}
+  _onUpdateDescendantDocuments() {}
+  _onDeleteDescendantDocuments() {}
+};
 globalThis.Item = class MockItem {};
 globalThis.ActiveEffect = class MockActiveEffect {};
 
@@ -579,7 +585,10 @@ test("rollBasicAttack 与 applyDamage 全链路正确消费动作、联动暴击
     }
   };
 
+  const regenTriggers = [];
+  oppActor.processRegen = async trigger => regenTriggers.push(trigger);
   await oppActor.rollBasicAttack({ mode: "opportunity", skipDialog: true });
+  assert.deepEqual(regenTriggers, ["Attack"]);
   assert.equal(consumedActionCalls.at(-1)?.actionCostStrOrKey, "reaction");
   assert.equal(oppActor.getFlag("xjzl-system", "actions").reaction, false);
   assert.equal(oppActor.getFlag("xjzl-system", "actions").minor, true);
@@ -594,7 +603,13 @@ test("rollBasicAttack 与 applyDamage 全链路正确消费动作、联动暴击
 
   // B. 普通攻击通过 options.config.castAction="reaction" 未传 canCrit 时，默认关闭 canCrit
   const basicActor = makeTestActor({ id: "basic-1" });
+  basicActor.processRegen = async trigger => regenTriggers.push(trigger);
+  const basicTriggers = [];
+  basicActor.runScripts = trigger => basicTriggers.push(trigger);
   await basicActor.rollBasicAttack({ mode: "basic", config: { castAction: "reaction" } });
+  assert.deepEqual(regenTriggers, ["Attack"]);
+  assert.ok(!basicTriggers.includes(SCRIPT_TRIGGERS.ATTACK));
+  assert.ok(basicTriggers.includes(SCRIPT_TRIGGERS.CALC));
   const basicFlags = chatMessages.at(-1).flags["xjzl-system"];
   assert.equal(basicFlags.castAction, "reaction");
   assert.equal(basicFlags.defaultCastAction, "minor");
@@ -2100,4 +2115,41 @@ test("只有进入或退出反应动作时改变暴击开关", async () => {
   action.value = "major";
   action.change();
   assert.equal(critical.checked, true);
+});
+
+test("人物和 NPC 的七项最终属性低于零致死，零值、自由点与野兽除外", async () => {
+  const actor = makeTestActor();
+  const applied = [];
+  actor.toggleStatusEffect = async (key, options) => applied.push([key, options.active, options.overlay]);
+  for (const stat of Object.values(actor.system.stats)) {
+    stat.total = -1;
+    assert.equal(actor._hasFatalStat(), true);
+    stat.total = 0;
+    assert.equal(actor._hasFatalStat(), false);
+  }
+  actor.system.stats.freePoints = { total: -1 };
+  assert.equal(actor._hasFatalStat(), false);
+  actor.system.stats.tipo.total = -1;
+  actor.type = "creature";
+  assert.equal(actor._hasFatalStat(), false);
+  actor.type = "npc";
+  const user = game.user.id;
+  actor._onCreate({}, {}, "other");
+  actor._onDeleteDescendantDocuments(actor, "items", [], [], { xjzlWizardRebuild: true }, user);
+  assert.ok(!actor._statDeathPending);
+  actor._onCreateDescendantDocuments(actor, "effects", [], [], {}, user);
+  actor._onUpdateDescendantDocuments(actor, "effects", [], [], {}, user);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(applied, [["dead", true, true]]);
+  assert.equal(actor.system.resources.hp.value, 100);
+
+  actor.effects.push({ id: "death", statuses: new Set(["dead"]) });
+  const removed = [];
+  actor.deleteEmbeddedDocuments = (_, ids) => removed.push(...ids);
+  const heal = () => actor._onUpdate({ system: { resources: { hp: { value: 100 } } } }, { xjzlResourceTransaction: true }, user);
+  heal();
+  assert.deepEqual(removed, []);
+  actor.system.stats.tipo.total = 0;
+  heal();
+  assert.deepEqual(removed, ["death"]);
 });

@@ -1267,7 +1267,14 @@ console.log("G. 真实 rollBasicAttack 发卡取消清理");
   // rollBasicAttack 内部会播放动作视觉并读取 canvas.scene；保存并还原探针，不掩盖 A–F 节的画布检测
   const prevCanvasTouched = canvasTouched;
   try {
-    const msg = await attacker.rollBasicAttack({ skipDialog: true, skipTargetSelection: true, targets: [] });
+    const options = { skipDialog: true, skipTargetSelection: true, targets: [] };
+    assert.equal(await attacker.rollBasicAttack(options), null);
+    assert.equal(gameMock.__capturedCastId, undefined, "普通攻击不应执行出招脚本");
+    assert.equal(basicAttackHookCalled, false, "普通攻击发卡取消时不触发后续 Hook");
+
+    // 趁虚而入保留出招脚本，发卡前写入的双方计数器都应清理。
+    attacker.system.resources.morale = { value: 0 };
+    const msg = await attacker.rollBasicAttack({ ...options, mode: "opportunity" });
     capturedCastId = gameMock.__capturedCastId;
     assert.equal(msg, null, "发卡被取消应返回 null");
     assert.ok(capturedCastId, "attack 阶段应收到稳定 castId");

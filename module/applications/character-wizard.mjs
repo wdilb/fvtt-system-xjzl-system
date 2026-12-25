@@ -958,7 +958,8 @@ export class XJZLCharacterWizardApp extends HandlebarsApplicationMixin(Applicati
 
         const { actorUpdates, itemsToCreate } = this._buildCharacterPlan(actor);
         const oldItemIds = actor.items.map(item => item.id);
-        if (oldItemIds.length) await actor.deleteEmbeddedDocuments("Item", oldItemIds);
+        // 删除旧加成后的属性只是过渡值，待向导解除标记后再判定死亡。
+        if (oldItemIds.length) await actor.deleteEmbeddedDocuments("Item", oldItemIds, { xjzlWizardRebuild: true });
 
         // 门派赠品已包含在计划内，写入期间抑制自动发放，出错也要解除标记。
         await actor.setFlag("xjzl-system", "_wizardActive", true);

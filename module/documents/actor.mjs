@@ -561,6 +561,36 @@ export class XJZLActor extends Actor {
   /*  生命周期钩子 (Lifecycle Hooks)              */
   /* -------------------------------------------- */
 
+  /** 人物与 NPC 按最终属性判定，自由点是分配余额，零值仍可存活。 */
+  _hasFatalStat() {
+    if (this.type !== "character" && this.type !== "npc") return false;
+    const stats = this.system.stats;
+    return ["wuxing", "liliang", "shenfa", "neixi", "tipo", "qigan", "shencai"]
+      .some(key => stats?.[key]?.total < 0);
+  }
+
+  /** 仅由操作端在文档变更后判定，避免派生计算写库或多个内嵌回调重复施加死亡。 */
+  _checkStatDeath(options, userId) {
+    if (userId !== game.user.id || options?.xjzlWizardRebuild || this._statDeathPending) return;
+    if (!this._hasFatalStat() || this.getFlag("xjzl-system", "_wizardActive")) return;
+    if (this.effects.some(effect => effect.statuses.has("dead"))) return;
+
+    this._statDeathPending = true;
+    // 属性致死不属于伤害结算，不改气血、内力，也不触发伤害脚本。
+    void Promise.resolve().then(async () => {
+      if (!this._hasFatalStat() || this.effects.some(effect => effect.statuses.has("dead"))) return;
+      await this.toggleStatusEffect("dead", { active: true, overlay: true });
+    }).catch(error => {
+      console.error("XJZL | 属性低于零时施加死亡状态失败", this.uuid, error);
+    }).finally(() => { this._statDeathPending = false; });
+  }
+
+  /** 新建角色可能已携带负属性或影响属性的物品。 */
+  _onCreate(data, options, userId) {
+    super._onCreate(data, options, userId);
+    this._checkStatDeath(options, userId);
+  }
+
   /**
    * 监控内嵌文档更新 (装备/内功/Buff 变动)
    */
@@ -583,6 +613,7 @@ export class XJZLActor extends Actor {
     super._onCreateDescendantDocuments(parent, collection, documents, data, options, userId);
     this._resourceScriptCache = undefined;
     if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
+    this._checkStatDeath(options, userId);
   }
 
   /** 删除物品/特效后，使资源脚本存在性缓存失效。 */
@@ -590,6 +621,7 @@ export class XJZLActor extends Actor {
     super._onDeleteDescendantDocuments(parent, collection, documents, ids, options, userId);
     this._resourceScriptCache = undefined;
     if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
+    this._checkStatDeath(options, userId);
   }
 
   /** 修改物品/特效脚本或启用状态后，使资源脚本存在性缓存失效。 */
@@ -597,6 +629,7 @@ export class XJZLActor extends Actor {
     super._onUpdateDescendantDocuments(parent, collection, documents, changes, options, userId);
     this._resourceScriptCache = undefined;
     if (userId === game.user.id) this._scheduleImmuneEffectCleanup();
+    this._checkStatDeath(options, userId);
   }
 
   /** 在文档更新回调之后合并净化请求，避免派生期写入和同一批事件重复执行。 */
@@ -688,6 +721,8 @@ export class XJZLActor extends Actor {
 
     super._onUpdate(changed, options, userId);
 
+    this._checkStatDeath(options, userId);
+
     // 内功/架招和破衣状态会改变脚本来源；普通资源更新无需使缓存失效。
     if (this._changesResourceScriptSources(changed)) {
       this._resourceScriptCache = undefined;
@@ -725,7 +760,7 @@ export class XJZLActor extends Actor {
 
     // 如果 HP 发生了变化，且当前 HP > 0
     // (注意：this.system.resources.hp.value 此时已经是更新后的新值了)
-    if (newHp !== undefined && this.system.resources.hp.value > 0) {
+    if (newHp !== undefined && this.system.resources.hp.value > 0 && !this._hasFatalStat()) {
 
       // 查找身上是否有 dying 或 dead 状态
       const effectsToDelete = [];
@@ -3953,7 +3988,7 @@ export class XJZLActor extends Actor {
     // =====================================================
     // 5. 执行 ATTACK 阶段脚本
     // =====================================================
-    // 单次出招稳定标识：贯穿普攻 attack → check → 聊天卡 → preDamage/hit/hit_once。
+    // 普攻和趁虚而入都需要同一标识关联检定、聊天卡及后效。
     castId = foundry.utils.randomID();
     const attackContext = {
       move: virtualMove,
@@ -3978,8 +4013,7 @@ export class XJZLActor extends Actor {
       }
     };
 
-    // 运行脚本：虽然没有招式但内功、装备等可能对“普通攻击”有特殊加成
-    // 脚本中可以通过判断 trigger === 'attack' && args.move.type === 'basic' 来专门针对普攻写逻辑
+    // 仅趁虚而入视为出招。普通攻击仍需构造上下文供命中检定与聊天卡使用。
     // 普攻不提供 preAttack 声明点：资格恒为 true 且只读，脚本改写不能影响后续阶段或卡片保存值
     Object.defineProperty(attackContext, "allowDamageModifiers", {
       get: () => true,
@@ -3990,7 +4024,7 @@ export class XJZLActor extends Actor {
     injectWeaponArg(attackContext, weaponSnapshot);
     injectCastActionArgs(attackContext, effectiveCastAction);
     injectCastIdArg(attackContext, castId);
-    if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
+    if (isOpportunity && !isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
     // 获取全局必中状态
     const isGlobalForceHit = attackContext.flags.forceHit || false;
     // 提取脚本计算出的命中修正
