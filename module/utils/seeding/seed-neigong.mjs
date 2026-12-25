@@ -1,32 +1,10 @@
 /* module/utils/seeding/seed-neigong.mjs */
 
+import { SECT_MAP } from "./sects.mjs";
 import { normalizeSeedEffectDuration } from "./seed-effect-duration.mjs";
 import { applySeedEffectTier, validateSeedEffectStatusData } from "./seed-effect-status.mjs";
 
 const PACK_NAME = "xjzl-system.neigong";
-
-const SECT_MAP = {
-    // "none": "江湖/无门派",
-    "zhengqizong": "正气宗",
-    "zhenwujiao": "真武教",
-    "wanfosi": "万佛寺",
-    "xiaoyaopai": "逍遥派",
-    "qingtianmen": "擎天门",
-    "emeipai": "峨眉派",
-    "huashanpai": "华山派",
-    "tangmen": "唐门",
-    "mingjiao": "明教",
-    "gaibang": "丐帮",
-    "fenghuayuan": "枫华院",
-    "liushanmen": "六扇门",
-    "jiangnange": "江南阁",
-    "shenfengbang": "神风帮",
-    "sihaibiaomeng": "四海镖盟",
-    "jiangjunying": "将军营",
-    "wanshoushanzhuang": "万兽山庄",
-    "baicaoge": "百草阁",
-    "jianghushili": "江湖势力"
-};
 
 /**
  * 核心导出函数：生成内功
