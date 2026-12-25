@@ -1,3 +1,4 @@
+import { attackDiceFormula, creatureStaminaLoss, mitigateDamage, planDamageLoss } from "../utils/combat-calculation.mjs";
 import { serializeResourceContext, inheritResourceChain, inheritScriptResourceContext, getDatabaseOperation } from "../utils/resource-context.mjs";
 import {
   AsyncFunction, captureActionContext, captureExternalDamageInput, getCompiledScript,
@@ -2563,14 +2564,7 @@ export class XJZLActor extends Actor {
         amount = Math.floor(amount * 2); // 暴击翻倍
       }
       if (amount > protection) {
-        if (mode === "strict") {
-          tiliLost = 1; // A. 规则书模式：固定扣 1
-        } else {
-          // B. 倍率模式：根据伤害量计算
-          const divisor = Math.max(protection, scalingBase);
-          tiliLost = Math.floor(amount / divisor);
-          tiliLost = Math.max(1, tiliLost);
-        }
+        tiliLost = creatureStaminaLoss(amount, protection, mode, scalingBase);
 
         // 执行扣除
         const current = this.system.resources.tili.value;
@@ -2780,79 +2774,11 @@ export class XJZLActor extends Actor {
     // PRE_DEFENSE 允许脚本修改效果和战斗属性；此处重新读取，避免后续减伤沿用旧快照。
     const combat = this.system.combat;
 
-    // =====================================================
-    // 4. 计算理论伤害 (Calculation)
-    // =====================================================
-    // 注意：这里的暴击计算必须在 PRE_DEFENSE 之后
-    // 这样脚本里 config.isCrit = false 才能生效
-    // PRE_DEFENSE 改写的基准值优先；脚本未提供有效数值时沿用原始 amount
-    let calculatedDamage = amount;
-    const scriptedBase = preDefContext.output?.damage;
-    if (typeof scriptedBase === "number" && Number.isFinite(scriptedBase)) {
-      calculatedDamage = scriptedBase;
-    }
+    const reducedDamage = mitigateDamage({
+      amount, scriptedBase: preDefContext.output?.damage, type, isSkill, config, combat,
+      ignoreMinDamage: data.ignoreMinDamage
+    });
 
-    if (config.isCrit && config.applyCritDamage) {
-      calculatedDamage = Math.floor(calculatedDamage * 2);
-    }
-    // =====================================================
-    // 5. 计算减伤 (Mitigation)
-    // 逻辑：伤害 - 防御 - 格挡 - 抗性
-    // =====================================================
-
-    // A. 基础防御 (Defense)
-    let defenseVal = 0;
-    if (!config.ignoreDefense) { // 使用 config 中的值
-      if (type === "waigong") defenseVal = combat.defWaigongTotal || 0;
-      else if (type === "neigong") defenseVal = combat.defNeigongTotal || 0;
-    }
-
-    // B. 格挡 (Block)
-    let blockVal = 0;
-    if (type === "waigong" || type === "neigong") { //只有内外功才有格挡
-      if (!config.ignoreBlock) { // 使用 config 中的值
-        let total = combat.blockTotal || 0;
-        // 无视架招处理：仅扣除架招加值，保留基础格挡
-        if (config.ignoreStance) {
-          const stancePart = combat.stanceBlockValue || 0;
-          total = Math.max(0, total - stancePart);
-        }
-        blockVal = total;
-      }
-    }
-
-
-    // C. 抗性 (Resistance)
-    const resMap = combat.resistances;
-    const globalRes = resMap.global.total || 0;
-    let skillRes = 0
-    if (type === "waigong" || type === "neigong") {
-      skillRes = isSkill ? (resMap.skill?.total || 0) : 0;
-    }
-    let specificRes = 0;
-
-    switch (type) {
-      case "bleed": specificRes = resMap.bleed.total; break;
-      case "poison": specificRes = resMap.poison.total; break;
-      case "fire": specificRes = resMap.fire.total; break;
-      case "mental": specificRes = resMap.mental.total; break;
-      case "liushi": specificRes = resMap.liushi.total; break;
-      case "neigong": specificRes = resMap.neigong.total; break;
-      case "waigong": specificRes = resMap.waigong.total; break;
-      default: specificRes = 0; break;
-    }
-    const totalRes = globalRes + specificRes + skillRes;
-    // D. 执行减法
-    let reducedDamage = calculatedDamage - defenseVal - blockVal - totalRes;
-    // 检查是否允许伤害归零 (默认为 false，即保底 1)
-    // 某些情况下我们允许伤害归零
-    // 或者不是内外功伤害，保底也为0
-    // 或者如果招式自带的面板基础伤害(amount)为 0，说明是纯控制/特殊机制招式，不触发保底 1 伤害！
-    let minDamage = 0;
-    if (amount > 0) {
-      minDamage = (data.ignoreMinDamage || !["waigong", "neigong"].includes(type)) ? 0 : 1;
-    }
-    reducedDamage = Math.max(minDamage, reducedDamage);
     // =====================================================
     // 6. 受伤前置/护盾脚本 (Trigger: PRE_TAKE)
     // =====================================================
@@ -2916,77 +2842,14 @@ export class XJZLActor extends Actor {
       } else if (this.hasDamageImmunity("liushi")) liushiDamage = 0;
     }
 
-    // 准备更新
-    const updates = {};
-    let currentHuti = resources.huti ?? 0;
-    let currentHP = resources.hp.value;
-    let currentMP = resources.mp.value;
-
-    let stdHutiLost = 0, stdHpLost = 0, stdMpLost = 0;
-    let liuHutiLost = 0, liuHpLost = 0, liuMpLost = 0;
-    let isDying = false;
-    let isDead = false;
-
-    // 内部辅助：扣除逻辑
-    const applyDeduction = (dmg, ratio) => {
-      let res = { h: 0, p: 0, m: 0 };
-      if (dmg <= 0) return res;
-
-      let remaining = dmg;
-
-      // A. 扣护体
-      if (currentHuti > 0 && remaining > 0) {
-        const hTake = Math.min(currentHuti, remaining);
-        currentHuti -= hTake;
-        res.h += hTake;
-        remaining -= hTake;
-      }
-
-      // B. 扣气血
-      if (remaining > 0) {
-        if (currentHP > remaining) {
-          currentHP -= remaining;
-          res.p += remaining;
-          remaining = 0;
-        } else {
-          const hpTake = currentHP;
-          currentHP = 0;
-          res.p += hpTake;
-          remaining -= hpTake;
-          if (hpTake > 0) isDying = true; // 只有确实扣了血导致归零，才算“刚刚濒死”
-        }
-      }
-
-      // C. 扣内力
-      if (remaining > 0) {
-        const mpDamage = Math.ceil(remaining / ratio);
-        const mpTake = Math.min(currentMP, mpDamage);
-
-        currentMP -= mpTake;
-        res.m += mpTake;
-
-        if (mpDamage > mpTake) isDead = true;
-      }
-      return res;
-    }
-
-    // 第一轮：常规伤害 (内/外功 5:1抵扣，其他 1:1)；攻击者具备能力且目标原已濒死时按 1:1
-    const standardRatio = (hasDyingMpAbsorbOneToOne && targetWasDying) ? 1 : ((type === "waigong" || type === "neigong") ? 5 : 1);
-    const stdRes = applyDeduction(finalDamage, standardRatio);
-    stdHutiLost = stdRes.h; stdHpLost = stdRes.p; stdMpLost = stdRes.m;
-
-    // 第二轮：流失伤害 (1:1)
-    const liuRes = applyDeduction(liushiDamage, 1);
-    liuHutiLost = liuRes.h; liuHpLost = liuRes.p; liuMpLost = liuRes.m;
-
-    // 更新数据库
-    const totalHutiLost = stdHutiLost + liuHutiLost;
-    const totalHpLost = stdHpLost + liuHpLost;
-    const totalMpLost = stdMpLost + liuMpLost;
-
-    if (totalHutiLost > 0) updates["system.resources.huti"] = currentHuti;
-    if (totalHpLost > 0) updates["system.resources.hp.value"] = currentHP;
-    if (totalMpLost > 0) updates["system.resources.mp.value"] = currentMP;
+    const plan = planDamageLoss({
+      resources, finalDamage, liushiDamage, type, hasDyingMpAbsorbOneToOne, targetWasDying
+    });
+    const {
+      updates, stdHutiLost, stdHpLost, stdMpLost, liuHutiLost, liuHpLost, liuMpLost,
+      totalHutiLost, totalHpLost, totalMpLost
+    } = plan;
+    let { isDying, isDead } = plan;
 
     let resourceTransaction = { result: null, changes: [] };
     let actualDamageChanges = [];
@@ -4325,19 +4188,7 @@ export class XJZLActor extends Actor {
     if (!isGlobalForceHit) {
 
       // 判定骰子类型 (是否需要 2d20)
-      let needsTwoDice = false;
-      if (targets.length === 0) {
-        if (selfLevel !== 0) needsTwoDice = true;
-      } else {
-        for (const ctx of targetContexts.values()) {
-          if (ctx.attackState !== 0) {
-            needsTwoDice = true;
-            break;
-          }
-        }
-      }
-
-      const diceFormula = needsTwoDice ? "2d20" : "1d20";
+      const diceFormula = attackDiceFormula(targets, targetContexts, selfLevel);
       attackRoll = await new Roll(`${diceFormula} + @mod`, { mod: hitMod }).evaluate();
       rollJSON = attackRoll.toJSON();
       rollTooltip = await attackRoll.getTooltip();

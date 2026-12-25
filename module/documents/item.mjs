@@ -1,3 +1,4 @@
+import { attackDiceFormula } from "../utils/combat-calculation.mjs";
 import { allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
 import { XJZL } from "../config.mjs";
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
@@ -2475,22 +2476,7 @@ export class XJZLItem extends Item {
 
         // 判断是否需要 2d20 (只要有一个目标导致自身非平局)
         // 逻辑：如果没有任何目标，就只看自身 selfLevel
-        let needsTwoDice = false;
-        if (targets.length === 0) {
-          if (selfLevel !== 0) needsTwoDice = true;
-        } else {
-          // 检查 Map 里是否有任意一个 state != 0
-          for (const ctx of targetContexts.values()) {
-            if (ctx.attackState !== 0) {
-              needsTwoDice = true;
-              break;
-            }
-          }
-        }
-
-        // C. 执行投掷
-        // 如果需要补骰，公式显示 2d20，方便玩家知道“哦，我有优势/劣势处理”
-        const diceFormula = needsTwoDice ? "2d20" : "1d20";
+        const diceFormula = attackDiceFormula(targets, targetContexts, selfLevel);
         attackRoll = await new Roll(`${diceFormula} + @mod`, { mod: hitMod }).evaluate();
         // 生成 Tooltip HTML
         rollTooltip = await attackRoll.getTooltip();
