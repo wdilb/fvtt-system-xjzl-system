@@ -3,16 +3,18 @@ import assert from "node:assert/strict";
 import { XJZLContainerTransactionManager as Transactions } from "../module/managers/container-transaction-manager.mjs";
 
 globalThis.Actor = class {};
-globalThis.game = { users: { get: () => ({ isGM: true }) } };
+globalThis.game = { users: { get: id => ({ id, isGM: !id.startsWith("player") }) } };
 globalThis.foundry = { utils: { deepClone: structuredClone } };
 
 function setup(operationId) {
   const node = Object.assign(new Actor(), {
-    type: "container", uuid: "Actor.storage", system: { currency: 100, mode: "warehouse" },
+    type: "container", uuid: "Actor.storage", system: { currency: 100, mode: "storage", isOpen: true },
+    testUserPermission: () => true,
     async update(data) { this.system.currency = data["system.currency"]; }
   });
   const actor = Object.assign(new Actor(), {
     type: "character", uuid: "Actor.hero", system: { resources: { silver: 0 } },
+    testUserPermission: () => true,
     async changeResources(data) { this.system.resources.silver = data["system.resources.silver"]; }
   });
   globalThis.fromUuid = async uuid => uuid === node.uuid ? node : actor;
@@ -65,4 +67,31 @@ test("过期的需求超时空结果同样去重", async () => {
   assert.equal(await submit(request), null);
   assert.equal(await submit(request), null);
   assert.equal(broadcasts(), 1);
+});
+
+test("两名玩家同 ID 争取仓库最后一笔银两，只允许一人成功", async () => {
+  const { submit, actor, node, broadcasts } = setup("last");
+  const second = Object.assign(new Actor(), actor, { uuid: "Actor.other", system: { resources: { silver: 0 } } });
+  const documents = new Map([actor, second, node].map(doc => [doc.uuid, doc]));
+  globalThis.fromUuid = async uuid => documents.get(uuid);
+  const results = await Promise.allSettled([
+    submit({ amount: 100 }, "player1"),
+    submit({ amount: 100, actorUuid: second.uuid }, "player2")
+  ]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.find(result => result.status === "rejected").reason.code, "INSUFFICIENT_NODE_CURRENCY");
+  assert.equal(node.system.currency, 0);
+  assert.equal(actor.system.resources.silver + second.system.resources.silver, 100);
+  assert.equal(broadcasts(), 1);
+});
+
+test("入锁后重新核验仓库所有权，已撤权的请求不得写入或广播", async () => {
+  const { submit, actor, node, broadcasts } = setup("revoked");
+  let ownerChecks = 0;
+  node.testUserPermission = (_, level) => level === "OBSERVER" || ++ownerChecks === 1;
+  await assert.rejects(submit({}, "player1"), { code: "NO_STORAGE_PERMISSION" });
+  assert.equal(ownerChecks, 2);
+  assert.equal(node.system.currency, 100);
+  assert.equal(actor.system.resources.silver, 0);
+  assert.equal(broadcasts(), 0);
 });

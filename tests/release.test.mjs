@@ -82,7 +82,7 @@ test("CSS 保持清单覆盖顺序，跨层级素材和 query/hash 正确重定�
   await assert.rejects(compileStyles(directory, ["styles/missing.css"], path.join(directory, "out/styles/xjzl-system.css")));
 });
 
-test("41 份真实 CSS 合并前后完整规则一致，不丢失或重排选择器/声明", async () => {
+test(`${manifest.styles.length} 份真实 CSS 合并前后完整规则一致，不丢失或重排选择器/声明`, async () => {
   const directory = await fixture({});
   const sources = [];
   for (const file of manifest.styles) sources.push(absoluteCssUrls(await readFile(path.join(root, file), "utf8"), file));
