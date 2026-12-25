@@ -1189,9 +1189,9 @@ test("injectCastIdArg 不可枚举且只读", () => {
 
 test("updateCombat 真实回调：战局 combatStart 等待期间回退重开，旧流程不得继续执行轮初效果", async () => {
   setLocalGM();
-  const sysSrc = readFileSync(resolve(root, "xjzl-system.mjs"), "utf8").replaceAll("\r\n", "\n");
+  const sysSrc = readFileSync(resolve(root, "module/hooks/combat.mjs"), "utf8").replaceAll("\r\n", "\n");
   const startIdx = sysSrc.indexOf('Hooks.on("updateCombat",');
-  const endIdx = sysSrc.indexOf("\n/**\n * 监听新成员加入", startIdx);
+  const endIdx = sysSrc.indexOf('Hooks.on("createCombatant",', startIdx);
   assert.ok(startIdx >= 0 && endIdx > startIdx, "应能定位真实 updateCombat 回调");
 
   let registeredHandler = null;

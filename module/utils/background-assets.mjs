@@ -229,7 +229,7 @@ export async function revokeBackgroundGrants(actor, backgroundId, silver, grantT
         try {
             await actor.deleteEmbeddedDocuments("Item", idsToDelete);
         } catch (err) {
-            // 部分物品可能已被手动删除，忽略
+            console.warn("XJZL | 背景赠品清理未完成，部分物品可能已被移除:", actor.uuid, err);
         }
     }
 
@@ -320,7 +320,7 @@ export async function revokeAllSectGrants(actor) {
         try {
             await actor.deleteEmbeddedDocuments("Item", idsToDelete);
         } catch (err) {
-            // 部分物品可能已被手动删除，忽略
+            console.warn("XJZL | 门派赠品清理未完成，部分物品可能已被移除:", actor.uuid, err);
         }
     }
 }
