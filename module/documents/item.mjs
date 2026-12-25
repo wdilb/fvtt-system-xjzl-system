@@ -1,3 +1,4 @@
+import { allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
 import { XJZL } from "../config.mjs";
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import { XJZLMacros } from "../utils/macros.mjs";
@@ -728,7 +729,7 @@ export class XJZLItem extends Item {
 
   /**
    * 获取当前物品对应的 Actor 专属修为池的 Key
-   * @returns {string|null} "neigong" | "wuxue" | null
+   * @returns {string|null} "neigong" | "wuxue" | "arts" | null
    */
   _getSpecificPoolKey() {
     if (this.type === "neigong") return "neigong";
@@ -742,35 +743,13 @@ export class XJZLItem extends Item {
    * @param {Number|Object} amountOrAllocation - 可以是数字(自动分配)，也可以是对象(手动分配)
    */
   async investNeigong(amountOrAllocation) {
-    if (this.type !== "neigong") return ui.notifications.warn("只能投入于内功。");;
+    if (this.type !== "neigong") return ui.notifications.warn("只能投入于内功。");
     if (!this.actor) return ui.notifications.warn("物品不在角色身上。");
 
-    // === 1. 参数归一化 (Normalization) ===
-    let general = 0;
-    let specific = 0;
-    let totalTarget = 0;
-
-    // A. 自动模式：传入的是数字
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalTarget = parseInt(amountOrAllocation);
-      if (isNaN(totalTarget) || totalTarget <= 0) return ui.notifications.warn("无效数字");
-
-      // --- 核心逻辑：计算自动分配 (优先扣专属) ---
-      const specificKey = this._getSpecificPoolKey(); // "neigong"
-      // 获取 Actor 身上现有的专属修为余额
-      const actorSpecificBalance = this.actor.system.cultivation[specificKey] || 0;
-
-      // 既然优先扣专属，那就看专属够不够
-      // 如果 需求 100，专属有 30，那就 specific=30, general=70
-      specific = Math.min(totalTarget, actorSpecificBalance);
-      general = totalTarget - specific;
-    }
-    // B. 手动模式：传入的是对象
-    else {
-      general = parseInt(amountOrAllocation.general) || 0;
-      specific = parseInt(amountOrAllocation.specific) || 0;
-      totalTarget = general + specific;
-    }
+    const specificKey = this._getSpecificPoolKey();
+    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
+    let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
+    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
     if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
 
     // === 2. 上限检查与溢出钳制 (Clamping) ===
@@ -786,17 +765,7 @@ export class XJZLItem extends Item {
     // 策略：优先保留“专属修为”(specific)，削减“通用修为”(general)。
     const needed = maxXP - currentInvested;
     if (totalTarget > needed) {
-      const overflow = totalTarget - needed;
-
-      // 尝试从通用里扣除溢出部分
-      if (general >= overflow) {
-        general -= overflow;
-      } else {
-        // 如果通用不够扣，才扣专属
-        const remainder = overflow - general;
-        general = 0;
-        specific -= remainder;
-      }
+      ({ general, specific } = clampCultivation(general, specific, needed));
       ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
@@ -804,9 +773,7 @@ export class XJZLItem extends Item {
     const finalTotal = general + specific;
 
     // === 3. 余额检查 (Balance Check) ===
-    const specificKey = this._getSpecificPoolKey();
     const actorGeneral = this.actor.system.cultivation.general;
-    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
 
     if (actorGeneral < general) {
       return ui.notifications.warn(`通用修为不足！需要 ${general}，拥有 ${actorGeneral}。`);
@@ -831,13 +798,10 @@ export class XJZLItem extends Item {
       actorUpdates[`system.cultivation.${specificKey}`] = actorSpecific - specific;
     }
 
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.update({
-        "system.xpInvested": currentInvested + finalTotal,
-        "system.sourceBreakdown": newBreakdown
-      })
-    ]);
+    await commitCultivation(this, actorUpdates, {
+      xpInvested: currentInvested + finalTotal,
+      sourceBreakdown: newBreakdown
+    });
 
     ui.notifications.info(`${this.name} 修为增加 ${finalTotal} (通用:${general}, 专属:${specific})。`);
   }
@@ -851,37 +815,10 @@ export class XJZLItem extends Item {
     if (!this.actor) return;
 
     // === 1. 参数归一化 ===
-    let refundGeneral = 0;
-    let refundSpecific = 0;
-    let totalRefund = 0;
-
-    // 获取 Item 内部当前的构成
     const breakdown = this.system.sourceBreakdown || { general: 0, specific: 0 };
-    // A. 自动模式
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalRefund = parseInt(amountOrAllocation);
-      if (isNaN(totalRefund) || totalRefund <= 0) return ui.notifications.warn("请输入有效数字。");
-
-      // --- 核心逻辑：优先退通用 ---
-      // 假设要退 100。Item 里有 通用80，专属50。
-      // general = min(100, 80) = 80
-      // specific = 100 - 80 = 20
-      refundGeneral = Math.min(totalRefund, breakdown.general);
-      refundSpecific = totalRefund - refundGeneral;
-
-      // 安全检查：如果 item 里没那么多专属
-      if (refundSpecific > breakdown.specific) {
-        refundSpecific = breakdown.specific;
-        totalRefund = refundGeneral + refundSpecific; // 调整总数
-      }
-    }
-    // B. 手动模式
-    else {
-      refundGeneral = parseInt(amountOrAllocation.general) || 0;
-      refundSpecific = parseInt(amountOrAllocation.specific) || 0;
-      totalRefund = refundGeneral + refundSpecific;
-
-      // 存量检查
+    const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
+    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (manual) {
       if (refundGeneral > breakdown.general) return ui.notifications.warn("通用存量不足");
       if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属存量不足");
     }
@@ -902,14 +839,10 @@ export class XJZLItem extends Item {
       specific: breakdown.specific - refundSpecific
     };
 
-    // 使用 Promise.all 同时发送请求，性能更好
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.update({
-        "system.xpInvested": this.system.xpInvested - totalRefund,
-        "system.sourceBreakdown": newBreakdown
-      })
-    ]);
+    await commitCultivation(this, actorUpdates, {
+      xpInvested: this.system.xpInvested - totalRefund,
+      sourceBreakdown: newBreakdown
+    });
 
     ui.notifications.info(`${this.name} 回退成功，返还 ${totalRefund} 点修为。(通:${refundGeneral}/专:${refundSpecific})`);
   }
@@ -935,29 +868,10 @@ export class XJZLItem extends Item {
     const moveDerived = this.system.moves[moveIndex];
     const targetMove = itemData.moves[moveIndex];
 
-    // === 2. 参数归一化 ===
-    let general = 0;
-    let specific = 0;
-    let totalTarget = 0;
-
-    // A. 自动模式
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalTarget = parseInt(amountOrAllocation);
-      if (isNaN(totalTarget) || totalTarget <= 0) return ui.notifications.warn("无效数字");
-
-      // --- 核心逻辑：自动分配 (优先扣专属) ---
-      const specificKey = this._getSpecificPoolKey(); // "wuxue"
-      const actorSpecificBalance = this.actor.system.cultivation[specificKey] || 0;
-
-      specific = Math.min(totalTarget, actorSpecificBalance);
-      general = totalTarget - specific;
-    }
-    // B. 手动模式
-    else {
-      general = parseInt(amountOrAllocation.general) || 0;
-      specific = parseInt(amountOrAllocation.specific) || 0;
-      totalTarget = general + specific;
-    }
+    const specificKey = this._getSpecificPoolKey();
+    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
+    let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
+    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
     if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
 
 
@@ -971,24 +885,14 @@ export class XJZLItem extends Item {
 
     // 溢出策略：优先保留专属，削减通用
     if (totalTarget > needed) {
-      const overflow = totalTarget - needed;
-
-      if (general >= overflow) {
-        general -= overflow;
-      } else {
-        const remainder = overflow - general;
-        general = 0;
-        specific -= remainder;
-      }
+      ({ general, specific } = clampCultivation(general, specific, needed));
       ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
     const finalTotal = general + specific;
 
     // === 4. 余额检查 ===
-    const specificKey = this._getSpecificPoolKey();
     const actorGeneral = this.actor.system.cultivation.general;
-    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
 
     if (actorGeneral < general) return ui.notifications.warn(`通用修为不足！需要 ${general}`);
     if (actorSpecific < specific) return ui.notifications.warn(`专属修为不足！需要 ${specific}`);
@@ -1010,11 +914,7 @@ export class XJZLItem extends Item {
       actorUpdates[`system.cultivation.${specificKey}`] = actorSpecific - specific;
     }
 
-    // 并发提交
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.update({ "system.moves": itemData.moves }) // 全量更新 moves 数组
-    ]);
+    await commitCultivation(this, actorUpdates, targetMove, "moves");
 
     ui.notifications.info(`${moveDerived.name} 获得 ${finalTotal} 点修为 (通:${general}/专:${specific})。`);
   }
@@ -1038,30 +938,9 @@ export class XJZLItem extends Item {
     const breakdown = targetMove.sourceBreakdown || { general: 0, specific: 0 };
 
     // === 2. 参数归一化 ===
-    let refundGeneral = 0;
-    let refundSpecific = 0;
-    let totalRefund = 0;
-
-    // A. 自动模式
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalRefund = parseInt(amountOrAllocation);
-      if (isNaN(totalRefund) || totalRefund <= 0) return ui.notifications.warn("请输入有效数字。");
-
-      // --- 核心逻辑：优先退通用 (LIFO) ---
-      refundGeneral = Math.min(totalRefund, breakdown.general);
-      refundSpecific = totalRefund - refundGeneral;
-
-      if (refundSpecific > breakdown.specific) {
-        refundSpecific = breakdown.specific;
-        totalRefund = refundGeneral + refundSpecific;
-      }
-    }
-    // B. 手动模式
-    else {
-      refundGeneral = parseInt(amountOrAllocation.general) || 0;
-      refundSpecific = parseInt(amountOrAllocation.specific) || 0;
-      totalRefund = refundGeneral + refundSpecific;
-
+    const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
+    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (manual) {
       if (refundGeneral > breakdown.general) return ui.notifications.warn("通用修为存量不足");
       if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属修为存量不足");
     }
@@ -1084,10 +963,7 @@ export class XJZLItem extends Item {
       actorUpdates[`system.cultivation.${specificKey}`] = currentActorSpecific + refundSpecific;
     }
 
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.update({ "system.moves": itemData.moves })
-    ]);
+    await commitCultivation(this, actorUpdates, targetMove, "moves");
 
     ui.notifications.info(`招式回退成功，返还 ${totalRefund} 点 (通:${refundGeneral}/专:${refundSpecific})。`);
   }
@@ -1131,29 +1007,10 @@ export class XJZLItem extends Item {
     const chapterDerived = this.system.chapters[chapterIndex];
     const targetChapter = itemData.chapters[chapterIndex];
 
-    // === 2. 参数归一化 ===
-    let general = 0;
-    let specific = 0;
-    let totalTarget = 0;
-
-    // A. 自动模式
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalTarget = parseInt(amountOrAllocation);
-      if (isNaN(totalTarget) || totalTarget <= 0) return ui.notifications.warn("无效数字");
-
-      // --- 核心逻辑：自动分配 (优先扣专属) ---
-      const specificKey = this._getSpecificPoolKey(); // "arts"
-      const actorSpecificBalance = this.actor.system.cultivation[specificKey] || 0;
-
-      specific = Math.min(totalTarget, actorSpecificBalance);
-      general = totalTarget - specific;
-    }
-    // B. 手动模式
-    else {
-      general = parseInt(amountOrAllocation.general) || 0;
-      specific = parseInt(amountOrAllocation.specific) || 0;
-      totalTarget = general + specific;
-    }
+    const specificKey = this._getSpecificPoolKey();
+    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
+    let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
+    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
     if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
 
     // === 3. 上限检查与溢出钳制 (Clamping) ===
@@ -1167,15 +1024,7 @@ export class XJZLItem extends Item {
 
     // 溢出策略：优先保留专属，削减通用
     if (totalTarget > needed) {
-      const overflow = totalTarget - needed;
-
-      if (general >= overflow) {
-        general -= overflow;
-      } else {
-        const remainder = overflow - general;
-        general = 0;
-        specific -= remainder;
-      }
+      ({ general, specific } = clampCultivation(general, specific, needed));
       ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
@@ -1183,9 +1032,7 @@ export class XJZLItem extends Item {
     if (finalTotal <= 0) return; // 调整后可能为0
 
     // === 4. 余额检查 ===
-    const specificKey = this._getSpecificPoolKey();
     const actorGeneral = this.actor.system.cultivation.general;
-    const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
 
     if (actorGeneral < general) return ui.notifications.warn(`通用修为不足！需要 ${general}`);
     if (actorSpecific < specific) return ui.notifications.warn(`技艺修为不足！需要 ${specific}`);
@@ -1207,11 +1054,7 @@ export class XJZLItem extends Item {
       actorUpdates[`system.cultivation.${specificKey}`] = actorSpecific - specific;
     }
 
-    // 并发提交
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.updateArtBookChapters(itemData.chapters)
-    ]);
+    await commitCultivation(this, actorUpdates, targetChapter, "chapters");
 
     ui.notifications.info(`${this.name} · ${chapterDerived.name} 研读进度 +${finalTotal} (通用:${general}, 专属:${specific})。`);
   }
@@ -1236,31 +1079,9 @@ export class XJZLItem extends Item {
     const breakdown = targetChapter.sourceBreakdown || { general: 0, specific: 0 };
 
     // === 2. 参数归一化 ===
-    let refundGeneral = 0;
-    let refundSpecific = 0;
-    let totalRefund = 0;
-
-    // A. 自动模式
-    if (typeof amountOrAllocation === "number" || typeof amountOrAllocation === "string") {
-      totalRefund = parseInt(amountOrAllocation);
-      if (isNaN(totalRefund) || totalRefund <= 0) return ui.notifications.warn("请输入有效数字。");
-
-      // --- 核心逻辑：优先退通用 (LIFO) ---
-      refundGeneral = Math.min(totalRefund, breakdown.general);
-      refundSpecific = totalRefund - refundGeneral;
-
-      // 如果通用不够退，才退专属
-      if (refundSpecific > breakdown.specific) {
-        refundSpecific = breakdown.specific;
-        totalRefund = refundGeneral + refundSpecific;
-      }
-    }
-    // B. 手动模式
-    else {
-      refundGeneral = parseInt(amountOrAllocation.general) || 0;
-      refundSpecific = parseInt(amountOrAllocation.specific) || 0;
-      totalRefund = refundGeneral + refundSpecific;
-
+    const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
+    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (manual) {
       if (refundGeneral > breakdown.general) return ui.notifications.warn("通用存量不足");
       if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属存量不足");
     }
@@ -1285,10 +1106,7 @@ export class XJZLItem extends Item {
       actorUpdates[`system.cultivation.${specificKey}`] = currentActorSpecific + refundSpecific;
     }
 
-    await Promise.all([
-      this.actor.update(actorUpdates),
-      this.updateArtBookChapters(itemData.chapters)
-    ]);
+    await commitCultivation(this, actorUpdates, targetChapter, "chapters");
 
     ui.notifications.info(`${this.name} · ${targetChapter.name} 散功成功，返还 ${totalRefund} (通:${refundGeneral}/专:${refundSpecific})。`);
   }
