@@ -11,3 +11,11 @@
 | `hasActiveTargetSelection()` | 返回本客户端是否有活动的系统目标选择会话。模组可据此暂停自动切换 Token。 |
 
 在界面可用且申请成功后显示动作按钮。折叠、卸载或来源失效时，由已接管的界面调用 `setPresentationOwner(null)` 释放。系统继续负责扣除和回合重置，动作仍保存在 `flags.xjzl-system.actions`。
+
+## 接入顺序
+
+1. 从当前 Token 取得 Actor。先调用 `getActions`，返回 `null` 时隐藏按钮，避免把不可用误画为四项均可用。
+2. 仅展示状态时无需申请呈现权。替换原窗口时先申请，失败则保留系统窗口。释放接口没有持有者参数，未接管成功的界面不能替别人释放。
+3. 用户手动勾选时等待 `setAction` 完成，用返回值重绘。失败时重新读取状态并显示错误。自动出招由系统扣除，不要在聊天卡回调中再次扣除。
+
+维护时对照 [API 安装入口](../module/api.mjs) 和 [动作状态实现](../module/applications/action-tracker.mjs)。[目标选择接口](TARGET_SELECTION.md)负责目标交互。
