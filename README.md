@@ -11,7 +11,7 @@
 [![系统反馈](https://img.shields.io/badge/系统反馈-818849921-blue)](https://qm.qq.com/q/GOBpPre68q)
 [![联系作者](https://img.shields.io/badge/联系作者-273437679-12B7F5)](https://wpa.qq.com/msgrd?v=3&uin=273437679&site=qq&menu=yes)
 
-[安装](#安装) · [快速开始](#快速开始) · [更新旧世界](#更新旧世界前) · [视频教程](#视频教程) · [脚本引擎](#脚本引擎)
+[安装](#安装) · [快速开始](#快速开始) · [更新旧世界](#更新旧世界前) · [视频教程](#视频教程) · [脚本与模组接入](#脚本与模组接入)
 
 ## 项目信息
 
@@ -171,27 +171,17 @@ GM 可在演武擂台筹备或抽签期间使用 **暗中定签**，预先指定
 
 ![战利品节点界面，展示物品和修为奖励](docs/images/loot-node.png)
 
-## 脚本引擎
+## 脚本与模组接入
 
-系统支持为内功、武学招式、装备、特性和 Active Effect 添加脚本，用于参与属性计算、出招、命中、防御、资源变化和回合结算等流程。
+GM 和内容作者可以从[命中后施加点穴](docs/SCRIPT_ENGINE.md#在招式中试用)开始，或查阅[脚本引擎手册](docs/SCRIPT_ENGINE.md)了解触发时机、可用变量和公共 API。
 
-例如，下面的 `hit` 脚本会在攻击命中后给目标添加“点穴”状态：
-
-```javascript
-if (!args.isHit || !args.target) return;
-
-await game.xjzl.api.effects.addEffect(args.target, "dianxue");
-```
-
-GM 与内容作者可参阅[脚本引擎手册](docs/SCRIPT_ENGINE.md)，了解触发器、上下文变量、执行顺序和公共 API。
+模组作者可通过[动作计数器](docs/ACTION_TRACKER.md)读取和更新动作，通过[目标选择](docs/TARGET_SELECTION.md)在自定义界面中显示候选目标并转发点选。
 
 ## 数据质量说明
 
 合集包数据由 AI 辅助转换和录入，可能存在数值错误、字段遗漏、格式异常或描述偏差。跑团时请以规则原文为准；发现问题可通过下方渠道反馈。
 
 提交问题时，建议附上 Foundry 版本、系统版本、复现步骤，以及浏览器控制台中的 `XJZL |` 日志。
-
-更多资料见[模组接入与系统维护](docs/DEVELOPMENT.md)。
 
 ## 联系与反馈
 
