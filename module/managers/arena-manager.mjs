@@ -20,7 +20,7 @@ import {
   validateRiggingConfig
 } from "../utils/arena-engine.mjs";
 import { resolveTargetPortrait } from "../utils/portrait.mjs";
-import { xjzlSocket } from "../socket.mjs";
+import { xjzlSocket } from "../socket-client.mjs";
 import { ARENA_FX_TIMING } from "./arena-fx-manager.mjs";
 
 const SYSTEM_ID = "xjzl-system";

@@ -285,7 +285,7 @@ async function loadModule(relPath) {
   const absPath = resolve(root, relPath);
   if (moduleCache.has(absPath)) return moduleCache.get(absPath);
 
-  if (absPath === resolve(root, "module/socket.mjs")) {
+  if (absPath === resolve(root, "module/socket-client.mjs")) {
     const mod = new SyntheticModule(["xjzlSocket"], function () {
       this.setExport("xjzlSocket", socketMock);
     }, { identifier: absPath });
@@ -1102,6 +1102,7 @@ test("玩家给无所有权目标使用消耗品（真实 _useConsumable）：�
     [resolve(root, "module/utils/chat-detail-access.mjs"), { createAutomaticDetailAccess: () => null, shouldHideNameForPlayers: () => false }],
     [resolve(root, "module/applications/action-tracker.mjs"), { ActionTracker: {} }],
     [resolve(root, "module/region/xjzl-aura-manager.mjs"), { AuraManager: {} }],
+    [resolve(root, "module/socket-client.mjs"), { xjzlSocket: socketMock }],
     [resolve(root, "module/socket.mjs"), { xjzlSocket: socketMock }],
     [resolve(root, "module/managers/action-fx-manager.mjs"), { queueActionEffect() {} }],
     [resolve(root, "module/managers/ultimate-fx-manager.mjs"), { queueUltimateEffect() {} }],

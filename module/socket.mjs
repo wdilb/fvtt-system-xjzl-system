@@ -3,7 +3,7 @@ import { EncounterManager } from "./managers/encounter-manager.mjs";
 import { XJZLContainerTransactionManager } from "./managers/container-transaction-manager.mjs";
 import { ScriptInteractionManager } from "./managers/script-interaction-manager.mjs";
 import { wrapResourceSocketError, wrapResourceSocketResult } from "./utils/resource-commit-error.mjs";
-import { assertNoSyncScriptWrite } from "./utils/sync-script-guard.mjs";
+import { installSocketClient, xjzlSocket } from "./socket-client.mjs";
 import { AuraLedger } from "./region/xjzl-aura-ledger.mjs";
 import { renderHitEffect } from "./managers/combat-fx-manager.mjs";
 import { renderActionEffect } from "./managers/action-fx-manager.mjs";
@@ -14,7 +14,7 @@ import { CompendiumDrawManager } from "./managers/compendium-draw-manager.mjs";
 import { invokeClientView } from "./utils/client-view-adapter.mjs";
 import { _socketCounterOperation } from "./managers/counter-manager.mjs";
 
-export let xjzlSocket;
+export { xjzlSocket };
 let contestOutcomeExecutor = null;
 let contestOutcomeCardRefresher = null;
 let chatResolutionActivityChecker = null;
@@ -68,64 +68,58 @@ export function isContestOutcomeRunning(messageUuid) {
     return contestOutcomeQueues.has(messageUuid);
 }
 
+/** 注册系统通信。专属处理器仍在接收端核对活动 GM，防止交接期间两端结算。 */
 export function setupSocket() {
-    xjzlSocket = socketlib.registerSystem("xjzl-system");
+    const activeGMHandlers = new Set();
+    installSocketClient(socketlib.registerSystem("xjzl-system"), activeGMHandlers);
     CompendiumDrawManager.registerSocket(xjzlSocket);
-
-    // 同步脚本写入防护：GM 委托是无权限文档写入（含脚本沙盒代理）的总入口，
-    // 在委托真正发出之前同步阻断 passive/calc 期间的调用。
-    const rawExecuteAsGM = xjzlSocket.executeAsGM.bind(xjzlSocket);
-    xjzlSocket.executeAsGM = (...args) => {
-        assertNoSyncScriptWrite(`socket.executeAsGM(${String(args[0])})`);
-        return rawExecuteAsGM(...args);
-    };
-    const rawExecuteAsUser = xjzlSocket.executeAsUser.bind(xjzlSocket);
-    xjzlSocket.executeAsUser = (handler, userId, ...args) => {
-        assertNoSyncScriptWrite(`socket.executeAsUser(${String(handler)})`);
-        return rawExecuteAsUser(handler, userId, ...args);
+    const registerActiveGM = (name, handler) => {
+        activeGMHandlers.add(name);
+        activeGMHandlers.add(handler);
+        xjzlSocket.register(name, handler);
     };
 
     // 注册所有需要 GM 权限的方法
-    xjzlSocket.register("applyDamage", _socketApplyDamage);
-    xjzlSocket.register("applyHealing", _socketApplyHealing);
-    xjzlSocket.register("changeResources", _socketChangeResources);
-    xjzlSocket.register("addEffect", _socketAddEffect);
-    xjzlSocket.register("removeEffect", _socketRemoveEffect);
-    xjzlSocket.register("cleanseImmuneEffects", _socketCleanseImmuneEffects);
-    xjzlSocket.register("updateDocument", _socketUpdateDocument);
-    xjzlSocket.register("updateDocumentAtomic", _socketUpdateDocumentAtomic);
-    xjzlSocket.register("counterOperation", _socketCounterOperation);
-    xjzlSocket.register("claimContestOutcome", _socketClaimContestOutcome);
-    xjzlSocket.register("reviewContestOutcome", _socketReviewContestOutcome);
+    registerActiveGM("applyDamage", _socketApplyDamage);
+    registerActiveGM("applyHealing", _socketApplyHealing);
+    registerActiveGM("changeResources", _socketChangeResources);
+    registerActiveGM("addEffect", _socketAddEffect);
+    registerActiveGM("removeEffect", _socketRemoveEffect);
+    registerActiveGM("cleanseImmuneEffects", _socketCleanseImmuneEffects);
+    registerActiveGM("updateDocument", _socketUpdateDocument);
+    registerActiveGM("updateDocumentAtomic", _socketUpdateDocumentAtomic);
+    registerActiveGM("counterOperation", _socketCounterOperation);
+    registerActiveGM("claimContestOutcome", _socketClaimContestOutcome);
+    registerActiveGM("reviewContestOutcome", _socketReviewContestOutcome);
     xjzlSocket.register("isChatResolutionActive", _socketIsChatResolutionActive);
-    xjzlSocket.register("createEmbedded", _socketCreateEmbedded);
-    xjzlSocket.register("deleteEmbedded", _socketDeleteEmbedded);
-    xjzlSocket.register("stopStance", _socketStopStance);
+    registerActiveGM("createEmbedded", _socketCreateEmbedded);
+    registerActiveGM("deleteEmbedded", _socketDeleteEmbedded);
+    registerActiveGM("stopStance", _socketStopStance);
     // 非活动 GM 的 Region 事件经此委托活动 GM 结算。
-    xjzlSocket.register("auraLedger", _socketAuraLedger);
+    registerActiveGM("auraLedger", _socketAuraLedger);
     // 光环写入统一由活动 GM 处理，保留唯一性与账目清理。
-    xjzlSocket.register("auraCreate", _socketAuraCreate);
-    xjzlSocket.register("auraDismiss", _socketAuraDismiss);
+    registerActiveGM("auraCreate", _socketAuraCreate);
+    registerActiveGM("auraDismiss", _socketAuraDismiss);
     // 注册战斗动作计数器
-    xjzlSocket.register("recordCombatStat", _socketRecordCombatStat);
+    registerActiveGM("recordCombatStat", _socketRecordCombatStat);
     xjzlSocket.register("broadcastCombatStats", _socketBroadcastCombatStats);
-    xjzlSocket.register("requestCombatStats", _socketRequestCombatStats);
-    xjzlSocket.register("useEncounterSupport", _socketUseEncounterSupport);
-    xjzlSocket.register("executeContainerTransaction", _socketExecuteContainerTransaction);
+    registerActiveGM("requestCombatStats", _socketRequestCombatStats);
+    registerActiveGM("useEncounterSupport", _socketUseEncounterSupport);
+    registerActiveGM("executeContainerTransaction", _socketExecuteContainerTransaction);
     xjzlSocket.register("containerNeedPrompt", _socketContainerNeedPrompt);
     xjzlSocket.register("containerConcedePrompt", _socketContainerConcedePrompt);
     xjzlSocket.register("containerNeedResult", _socketContainerNeedResult);
     // 脚本交互问答的纯 UI 关闭通知：只用于结束已终结请求的本地窗口。
     xjzlSocket.register("scriptInteractionCloseUI", ScriptInteractionManager.handleCloseNotification);
     // 演武擂台串行事务（仅活动 GM 执行，socketlib 自动覆盖发送者 ID）。
-    xjzlSocket.register("arenaAction", _socketArenaAction);
+    registerActiveGM("arenaAction", _socketArenaAction);
     // 江湖万卷阁多人派发抽取事务（仅活动 GM 执行，身份取自 socketlib 上下文）。
-    xjzlSocket.register("compendiumDrawDispatch", _socketCompendiumDrawDispatch);
-    xjzlSocket.register("compendiumDrawOpen", _socketCompendiumDrawOpen);
-    xjzlSocket.register("compendiumDrawClaim", _socketCompendiumDrawClaim);
-    xjzlSocket.register("compendiumDrawRecall", _socketCompendiumDrawRecall);
-    xjzlSocket.register("compendiumDrawDismiss", _socketCompendiumDrawDismiss);
-    xjzlSocket.register("compendiumDrawSync", _socketCompendiumDrawSync);
+    registerActiveGM("compendiumDrawDispatch", _socketCompendiumDrawDispatch);
+    registerActiveGM("compendiumDrawOpen", _socketCompendiumDrawOpen);
+    registerActiveGM("compendiumDrawClaim", _socketCompendiumDrawClaim);
+    registerActiveGM("compendiumDrawRecall", _socketCompendiumDrawRecall);
+    registerActiveGM("compendiumDrawDismiss", _socketCompendiumDrawDismiss);
+    registerActiveGM("compendiumDrawSync", _socketCompendiumDrawSync);
 
     Hooks.on("xjzl.containerNeedTimeout", async request => {
         if (!game.user.isGM || !game.users.activeGM?.isSelf) return;
@@ -641,7 +635,7 @@ async function _socketRequestCombatStats() {
 }
 
 /**
- * 执行指定 Actor 的脚本（用于战斗流转脚本路由）
+ * 保留旧客户端脚本接口。当前战斗流转由活动 GM 在 combat-lifecycle 中执行。
  * 此方法会在玩家端执行，不是 GM 专用，所以不需要 isNotActiveGM 检查
  * @param {string} actorUuid - Actor UUID
  * @param {string} trigger - 触发时机 (combatStart/turnStart/turnEnd)
@@ -661,7 +655,7 @@ async function _socketRunActorScript(actorUuid, trigger, context) {
 }
 
 /**
- * 执行指定 Actor 的回合脚本（包含 processRegen 和 runScripts）
+ * 旧客户端的回合脚本接口，按原顺序回复并运行脚本。
  * 此方法会在玩家端执行，不是 GM 专用，所以不需要 isNotActiveGM 检查
  * @param {string} actorUuid - Actor UUID
  * @param {string} trigger - 触发时机 (turnStart/turnEnd)

@@ -363,7 +363,7 @@ async function loadCounterManagerWithStubs() {
   const linker = async (specifier, referencingModule) => {
     const url = resolveFile(specifier, referencingModule.identifier);
     if (cache.has(url)) return cache.get(url);
-    if (url.endsWith("/module/socket.mjs")) {
+    if (url.endsWith("/module/socket-client.mjs") || url.endsWith("/module/socket.mjs")) {
       const mod = new SyntheticModule(["xjzlSocket"], function () {
         this.setExport("xjzlSocket", {
           executeAsGM: async () => { throw new Error("unexpected socket call"); },

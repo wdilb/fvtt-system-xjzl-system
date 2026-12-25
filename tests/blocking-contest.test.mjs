@@ -291,6 +291,8 @@ const stubs = new Map([
   ["module/data/actor/container.mjs", { DEFAULT_CONTAINER_IMAGES: {} }]
 ].map(([p, ex]) => [resolve(root, p), ex]));
 
+stubs.set(resolve(root, "module/socket-client.mjs"), { xjzlSocket: stubs.get(resolve(root, "module/socket.mjs")).xjzlSocket });
+
 const moduleCache = new Map();
 function loadModule(path) {
   if (moduleCache.has(path)) return moduleCache.get(path);

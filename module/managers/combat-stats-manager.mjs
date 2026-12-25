@@ -1,4 +1,4 @@
-import { xjzlSocket } from "../socket.mjs";
+import { xjzlSocket } from "../socket-client.mjs";
 
 /**
  * 战斗统计数据管理器

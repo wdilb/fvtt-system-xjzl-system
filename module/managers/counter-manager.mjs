@@ -9,7 +9,7 @@
  *   存在活动 GM 时所有非本地 GM 写入经 socket 委托并在 GM 端重读最新值与复核权限；
  *   禁止通过 socket 传递回调函数。
  */
-import { xjzlSocket } from "../socket.mjs";
+import { xjzlSocket } from "../socket-client.mjs";
 import { assertNoSyncScriptWrite } from "../utils/sync-script-guard.mjs";
 import {
   COUNTER_RESETS,

@@ -313,6 +313,7 @@ const socketStub = {
 /* -------------------------------------------- */
 
 const stubs = new Map([
+  ["module/socket-client.mjs", { xjzlSocket: socketStub }],
   ["module/socket.mjs", { xjzlSocket: socketStub }],
   ["module/utils/macros.mjs", { XJZLMacros: {} }],
   ["module/managers/combat-fx-manager.mjs", { queueHitEffect: () => {} }],

@@ -6,7 +6,7 @@
  * 与防重复弹窗，终态记录限量并按 expiresAt 过期回收。
  */
 
-import { xjzlSocket } from "../socket.mjs";
+import { xjzlSocket } from "../socket-client.mjs";
 import { openScriptInteractionDialog } from "../applications/script-interaction-dialog.mjs";
 import { isCombatEventLive } from "../utils/combat-lifecycle.mjs";
 import { createAutomaticDetailAccess, getDetailAccessPolicy } from "../utils/chat-detail-access.mjs";
