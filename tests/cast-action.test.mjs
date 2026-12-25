@@ -2065,3 +2065,39 @@ test("Phase 2 合集包脚本行为回归：A/B/C/D 类核心脚本在真实沙�
     globalThis.foundry.applications.api.DialogV2.confirm = origDialogConfirm;
   }
 });
+
+test("手动和自动攻击汇总保留各自字段，旧卡各阶段共用非枚举快照", async () => {
+  const { attackSummary, attachCardSnapshot } = await import("../module/utils/card-script-context.mjs");
+  const flags = { damageType: "waigong", weapon: { name: "剑" }, costConsumed: { mp: 3 } };
+  const summary = [{ isCrit: true }];
+  for (const manual of [true, false]) {
+    const context = attackSummary({ summary, manual, flags, hasCrit: true });
+    assert.equal("isManual" in context, manual);
+    assert.equal("costConsumed" in context, !manual);
+    assert.equal(context.targets, summary);
+    const keys = Object.keys(context);
+    attachCardSnapshot(context, flags, { id: "card" }, "reaction", { id: "group" });
+    assert.deepEqual(Object.keys(context), keys);
+    assert.equal(context.castId, "msg_card");
+    assert.equal(context.isReaction, true);
+    assert.equal(context.weapon, flags.weapon);
+    assert.equal(context._contestGroup.id, "group");
+  }
+});
+
+test("只有进入或退出反应动作时改变暴击开关", async () => {
+  const { bindReactionCritical } = await import("../module/applications/attack-config.mjs");
+  const action = { value: "major", addEventListener(name, fn) { this.change = fn; } };
+  const critical = { checked: false };
+  bindReactionCritical({ querySelector: key => key.includes("castAction") ? action : critical });
+  action.value = "minor";
+  action.change();
+  assert.equal(critical.checked, false);
+  critical.checked = true;
+  action.value = "reaction";
+  action.change();
+  assert.equal(critical.checked, false);
+  action.value = "major";
+  action.change();
+  assert.equal(critical.checked, true);
+});

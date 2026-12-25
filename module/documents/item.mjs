@@ -1,3 +1,4 @@
+import { bindReactionCritical } from "../applications/attack-config.mjs";
 import { attackDiceFormula } from "../utils/combat-calculation.mjs";
 import { allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
 import { XJZL } from "../config.mjs";
@@ -1650,22 +1651,7 @@ export class XJZLItem extends Item {
         root.querySelector('[name="overrideDamageType"]').addEventListener("change", refreshUI);
 
         // 施展动作切入/切出 reaction 时自动取消/恢复 canCrit，尊重玩家后续手动勾选
-        const castActionSelect = root.querySelector('[name="castAction"]');
-        if (castActionSelect) {
-          let prevAction = castActionSelect.value;
-          castActionSelect.addEventListener("change", () => {
-            const nextAction = castActionSelect.value;
-            const canCritInput = root.querySelector('[name="canCrit"]');
-            if (canCritInput) {
-              if (nextAction === "reaction" && prevAction !== "reaction") {
-                canCritInput.checked = false;
-              } else if (prevAction === "reaction" && nextAction !== "reaction") {
-                canCritInput.checked = true;
-              }
-            }
-            prevAction = nextAction;
-          });
-        }
+        bindReactionCritical(root);
         // -------------------------
         refreshUI();
         // 点击计数器事件委托

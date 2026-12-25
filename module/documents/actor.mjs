@@ -1,3 +1,4 @@
+import { bindReactionCritical } from "../applications/attack-config.mjs";
 import { attackDiceFormula, creatureStaminaLoss, mitigateDamage, planDamageLoss } from "../utils/combat-calculation.mjs";
 import { serializeResourceContext, inheritResourceChain, inheritScriptResourceContext, getDatabaseOperation } from "../utils/resource-context.mjs";
 import {
@@ -5119,22 +5120,7 @@ export class XJZLActor extends Actor {
         root.querySelector('[name="overrideMoveType"]').addEventListener("change", refreshUI);
         root.querySelector('[name="overrideDamageType"]').addEventListener("change", refreshUI);
 
-        const castActionSelect = root.querySelector('[name="castAction"]');
-        if (castActionSelect && !isCreatureAttack) {
-          let prevAction = castActionSelect.value;
-          castActionSelect.addEventListener("change", () => {
-            const nextAction = castActionSelect.value;
-            const canCritInput = root.querySelector('[name="canCrit"]');
-            if (canCritInput) {
-              if (nextAction === "reaction" && prevAction !== "reaction") {
-                canCritInput.checked = false;
-              } else if (prevAction === "reaction" && nextAction !== "reaction") {
-                canCritInput.checked = true;
-              }
-            }
-            prevAction = nextAction;
-          });
-        }
+        if (!isCreatureAttack) bindReactionCritical(root);
 
         // 初始化一次 UI 状态
         refreshUI();
