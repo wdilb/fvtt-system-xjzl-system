@@ -181,7 +181,7 @@ passive / calc（持续被动与面板计算）
 
 治疗和 Buff 招式同样执行 `attack`、`check`、`hit`、`hit_once`，但不进入标准伤害防御链。`creature` 使用独立的体力伤害分支；`container` 不参与脚本、伤害或治疗生命周期。
 
-普通攻击不触发出招回复或 `attack` 脚本，改用反应动作也不例外。趁虚而入触发两者。两者共用 `check`、`hit`、`hit_once` 流程，`args.move` 是 `type` 为 `basic` 的虚拟招式，`move.id` 分别为 `basic-attack`、`opportunity-attack`。在共用阶段编写仅限出招的后效时，需要显式排除普通攻击。是否同时排除治疗或增益按具体规则判断。
+普通攻击和趁虚而入都会触发 `attack` 脚本，也共用 `check`、`hit`、`hit_once` 流程，`args.move` 是 `type` 为 `basic` 的虚拟招式，`move.id` 分别为 `basic-attack`、`opportunity-attack`。在共用阶段编写仅限出招的后效时，需要显式排除普通攻击。是否同时排除治疗或增益按具体规则判断。
 
 ```javascript
 // 是否排除治疗/Buff 卡按规则选用（hit/attack 上下文以动作类型区分）
@@ -322,7 +322,7 @@ args.output.bonusDesc.push(`内息加成 +${bonus}`);
 
 ### `attack`（异步）
 
-普通攻击跳过此阶段。趁虚而入仍执行，动作类型与出招资格分别判断。
+普通攻击和趁虚而入都进入此阶段。凡攻击即可触发的效果无需排除普通攻击。仅限出招的效果由脚本自行判断，例如 `if (args.move?.id === "basic-attack") return;`。即使普通攻击消耗反应动作，它仍是普通攻击。系统的出招回复单独判定，普通攻击不触发，趁虚而入可以触发。
 
 **时机：**资源已扣除、基础面板已计算，但尚未掷骰。攻击、治疗、Buff 和主动开启架招都可进入。
 

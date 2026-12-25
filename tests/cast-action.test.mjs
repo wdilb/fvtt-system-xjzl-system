@@ -608,7 +608,7 @@ test("rollBasicAttack 与 applyDamage 全链路正确消费动作、联动暴击
   basicActor.runScripts = trigger => basicTriggers.push(trigger);
   await basicActor.rollBasicAttack({ mode: "basic", config: { castAction: "reaction" } });
   assert.deepEqual(regenTriggers, ["Attack"]);
-  assert.ok(!basicTriggers.includes(SCRIPT_TRIGGERS.ATTACK));
+  assert.equal(basicTriggers.filter(trigger => trigger === SCRIPT_TRIGGERS.ATTACK).length, 1);
   assert.ok(basicTriggers.includes(SCRIPT_TRIGGERS.CALC));
   const basicFlags = chatMessages.at(-1).flags["xjzl-system"];
   assert.equal(basicFlags.castAction, "reaction");

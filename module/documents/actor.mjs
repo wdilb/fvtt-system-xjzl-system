@@ -4013,7 +4013,7 @@ export class XJZLActor extends Actor {
       }
     };
 
-    // 仅趁虚而入视为出招。普通攻击仍需构造上下文供命中检定与聊天卡使用。
+    // 普通攻击和趁虚而入都派发 attack。仅限出招的效果由脚本按 move.id 排除普通攻击。
     // 普攻不提供 preAttack 声明点：资格恒为 true 且只读，脚本改写不能影响后续阶段或卡片保存值
     Object.defineProperty(attackContext, "allowDamageModifiers", {
       get: () => true,
@@ -4024,7 +4024,7 @@ export class XJZLActor extends Actor {
     injectWeaponArg(attackContext, weaponSnapshot);
     injectCastActionArgs(attackContext, effectiveCastAction);
     injectCastIdArg(attackContext, castId);
-    if (isOpportunity && !isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
+    if (!isCreatureAttack) await this.runScripts(SCRIPT_TRIGGERS.ATTACK, attackContext, virtualMove);
     // 获取全局必中状态
     const isGlobalForceHit = attackContext.flags.forceHit || false;
     // 提取脚本计算出的命中修正

@@ -1268,22 +1268,20 @@ console.log("G. 真实 rollBasicAttack 发卡取消清理");
   const prevCanvasTouched = canvasTouched;
   try {
     const options = { skipDialog: true, skipTargetSelection: true, targets: [] };
-    assert.equal(await attacker.rollBasicAttack(options), null);
-    assert.equal(gameMock.__capturedCastId, undefined, "普通攻击不应执行出招脚本");
-    assert.equal(basicAttackHookCalled, false, "普通攻击发卡取消时不触发后续 Hook");
-
-    // 趁虚而入保留出招脚本，发卡前写入的双方计数器都应清理。
     attacker.system.resources.morale = { value: 0 };
-    const msg = await attacker.rollBasicAttack({ ...options, mode: "opportunity" });
-    capturedCastId = gameMock.__capturedCastId;
-    assert.equal(msg, null, "发卡被取消应返回 null");
-    assert.ok(capturedCastId, "attack 阶段应收到稳定 castId");
-    assert.equal(basicAttackHookCalled, false, "发卡失败不得触发 xjzl.basicAttack Hook");
-    const decodeAll = map => Object.values(map).map(r => typeof r === "string" ? JSON.parse(r) : r);
-    assert.equal(decodeAll(attacker.system.counters).some(r => r.castId === capturedCastId), false, "己方临时记录应被 finally 清理");
-    assert.equal(decodeAll(target.system.counters).some(r => r.castId === capturedCastId), false, "跨目标临时记录应被 finally 清理");
-    assert.equal(attacker.system.counters.a_perm.value, 7, "长期记录不受影响");
-    assert.equal(target.system.counters.h_other.value, true, "其他出招记录不受影响");
+    for (const mode of ["basic", "opportunity"]) {
+      delete gameMock.__capturedCastId;
+      const msg = await attacker.rollBasicAttack({ ...options, mode });
+      capturedCastId = gameMock.__capturedCastId;
+      assert.equal(msg, null, "发卡被取消应返回 null");
+      assert.ok(capturedCastId, "attack 阶段应收到稳定 castId");
+      assert.equal(basicAttackHookCalled, false, "发卡失败不得触发 xjzl.basicAttack Hook");
+      const decodeAll = map => Object.values(map).map(r => typeof r === "string" ? JSON.parse(r) : r);
+      assert.equal(decodeAll(attacker.system.counters).some(r => r.castId === capturedCastId), false, "己方临时记录应被 finally 清理");
+      assert.equal(decodeAll(target.system.counters).some(r => r.castId === capturedCastId), false, "跨目标临时记录应被 finally 清理");
+      assert.equal(attacker.system.counters.a_perm.value, 7, "长期记录不受影响");
+      assert.equal(target.system.counters.h_other.value, true, "其他出招记录不受影响");
+    }
   } finally {
     canvasTouched = prevCanvasTouched;
     globalThis.ChatMessage.create = origCreate;
