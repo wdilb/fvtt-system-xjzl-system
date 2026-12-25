@@ -4,6 +4,7 @@ import { XJZLContainerTransactionManager } from "./managers/container-transactio
 import { ScriptInteractionManager } from "./managers/script-interaction-manager.mjs";
 import { wrapResourceSocketError, wrapResourceSocketResult } from "./utils/resource-commit-error.mjs";
 import { installSocketClient, xjzlSocket } from "./socket-client.mjs";
+import { executeCultivation } from "./utils/cultivation.mjs";
 import { AuraLedger } from "./region/xjzl-aura-ledger.mjs";
 import { renderHitEffect } from "./managers/combat-fx-manager.mjs";
 import { renderActionEffect } from "./managers/action-fx-manager.mjs";
@@ -106,6 +107,15 @@ export function setupSocket() {
     registerActiveGM("requestCombatStats", _socketRequestCombatStats);
     registerActiveGM("useEncounterSupport", _socketUseEncounterSupport);
     registerActiveGM("executeContainerTransaction", _socketExecuteContainerTransaction);
+    registerActiveGM("cultivation", async function (request) {
+        if (isNotActiveGM()) return null;
+        try {
+            return { ok: true, notices: await executeCultivation(request, this.socketdata.userId) };
+        } catch (error) {
+            console.error("XJZL | 修为结算失败", error);
+            return { ok: false, error: error.message };
+        }
+    });
     xjzlSocket.register("containerNeedPrompt", _socketContainerNeedPrompt);
     xjzlSocket.register("containerConcedePrompt", _socketContainerConcedePrompt);
     xjzlSocket.register("containerNeedResult", _socketContainerNeedResult);

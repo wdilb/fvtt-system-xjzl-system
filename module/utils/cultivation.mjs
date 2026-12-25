@@ -1,3 +1,81 @@
+import { xjzlSocket } from "../socket-client.mjs";
+
+const GM_RESPONSE_TIMEOUT_MS = 30_000;
+
+/** 手动分配允许单池为零，不能用负数抵消另一池。 */
+function validAmount(amount) {
+  const integer = value => (typeof value === "number" || typeof value === "string")
+    && Number.isSafeInteger(Number(value)) && Number(value) >= 0
+    && Number(value) === parseInt(value);
+  if (!amount || typeof amount !== "object") return integer(amount) && Number(amount) > 0;
+  const { general = 0, specific = 0 } = amount;
+  if (!integer(general) || !integer(specific)) return false;
+  const total = Number(general) + Number(specific);
+  return Number.isSafeInteger(total) && total > 0;
+}
+
+/** 返回 null 时由本机继续结算。多人共管时仅活动 GM 可提交，不重放失败请求。 */
+export function routeCultivation(item, action, amount, rowId) {
+  if (!validAmount(amount)) {
+    ui.notifications.warn(game.i18n.localize("XJZL.Cultivation.InvalidAmount"));
+    return Promise.resolve();
+  }
+  const users = globalThis.game?.users;
+  if (!users || users.activeGM?.isSelf) return null;
+  if (!users.activeGM) {
+    if (!users.some(user => user.active && !user.isSelf && item.actor.testUserPermission(user, "OWNER"))) return null;
+    ui.notifications.warn(game.i18n.localize("XJZL.Cultivation.NeedGM"));
+    return Promise.resolve();
+  }
+  return delegateCultivation(item.actor, { actorUuid: item.actor.uuid, itemId: item.id, action, amount, rowId });
+}
+
+/** 本机等待 GM 回执期间也防止连点，通信失败时不能改走本地写入。 */
+async function delegateCultivation(actor, request) {
+  if (updating.has(actor)) throw new Error("XJZL | 角色修为正在结算，请稍后重试。");
+  updating.add(actor);
+  let timer;
+  try {
+    // 超时只结束本机等待，GM 端仍可能完成写入，不能据此重试或补偿。
+    const result = await Promise.race([
+      xjzlSocket.executeAsGM("cultivation", request),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(game.i18n.localize("XJZL.Cultivation.Timeout"))), GM_RESPONSE_TIMEOUT_MS);
+      })
+    ]);
+    if (!result?.ok) throw new Error(result?.error || game.i18n.localize("XJZL.Cultivation.CheckState"));
+    for (const { level, message } of result.notices) ui.notifications[level](message);
+  } catch (error) {
+    ui.notifications.error(error.message);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    updating.delete(actor);
+  }
+}
+
+/** GM 只接收操作意图，按真实请求人权限及当前物品类型重新计算余额与进度。 */
+export async function executeCultivation({ actorUuid, itemId, action, amount, rowId }, userId) {
+  const user = game.users.get(userId);
+  const actor = await fromUuid(actorUuid);
+  if (!game.users.activeGM?.isSelf || !user?.active || actor?.documentName !== "Actor" || actor.pack
+    || !actor.testUserPermission(user, "OWNER") || !validAmount(amount)
+    || !["invest", "refund"].includes(action)) throw new Error("XJZL | 无效的修为请求。");
+
+  const item = actor.items.get(itemId);
+  const notices = [];
+  const notify = {
+    info: message => notices.push({ level: "info", message }),
+    warn: message => notices.push({ level: "warn", message }),
+    error: message => notices.push({ level: "error", message })
+  };
+  if (item?.type === "neigong") await item[action + "Neigong"](amount, notify);
+  else if (item?.type === "wuxue" && typeof rowId === "string") await item[action + "Move"](rowId, amount, notify);
+  else if (item?.type === "art_book" && typeof rowId === "string") await item[action + "Art"](rowId, amount, notify);
+  else throw new Error("XJZL | 无效的修炼物品。");
+  return notices;
+}
+
 /** 自动投入先用专属池。手动分配沿用原输入解析规则，余额检查由各物品处理。 */
 export function allocateCultivation(amount, specificBalance) {
   const automatic = typeof amount === "number" || typeof amount === "string";
@@ -57,7 +135,8 @@ export async function commitCultivation(item, balances, progress, collection = n
   const matches = values => Object.entries(values).every(([path, value]) => readBalance(path) === value);
   updating.add(actor);
   try {
-    await actor.update(balances);
+    // Foundry 会向更新参数写入 _id，提交和补偿都传副本，保留原始余额供核验。
+    await actor.update({ ...balances });
     if (!matches(balances)) throw new Error("XJZL | 角色修为余额写入未生效。");
     if (!sameProgress(readProgress(), before)) throw new Error("XJZL | 修炼进度已变化。");
 
@@ -82,7 +161,7 @@ export async function commitCultivation(item, balances, progress, collection = n
     const unchanged = sameProgress(readProgress(), before);
     if (unchanged && matches(balances) && !matches(previous)) {
       try {
-        await actor.update(previous);
+        await actor.update({ ...previous });
         if (!matches(previous)) throw new Error("XJZL | 余额恢复未生效。");
       } catch (restoreError) {
         throw new AggregateError([error, restoreError], "XJZL | 恢复修为失败，请核对角色余额与物品进度。");

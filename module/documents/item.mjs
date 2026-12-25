@@ -1,7 +1,7 @@
 import { playAttackAnimation } from "../utils/attack-animation.mjs";
 import { bindReactionCritical } from "../applications/attack-config.mjs";
 import { attackDiceFormula } from "../utils/combat-calculation.mjs";
-import { allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
+import { routeCultivation, allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
 import { XJZL } from "../config.mjs";
 import { SCRIPT_TRIGGERS } from "../data/common.mjs";
 import { XJZLMacros } from "../utils/macros.mjs";
@@ -745,15 +745,17 @@ export class XJZLItem extends Item {
    * 内功修炼：投入修为
    * @param {Number|Object} amountOrAllocation - 可以是数字(自动分配)，也可以是对象(手动分配)
    */
-  async investNeigong(amountOrAllocation) {
-    if (this.type !== "neigong") return ui.notifications.warn("只能投入于内功。");
-    if (!this.actor) return ui.notifications.warn("物品不在角色身上。");
+  async investNeigong(amountOrAllocation, notify = ui.notifications) {
+    if (this.type !== "neigong") return notify.warn("只能投入于内功。");
+    if (!this.actor) return notify.warn("物品不在角色身上。");
+    const delegated = routeCultivation(this, "invest", amountOrAllocation);
+    if (delegated) return delegated;
 
     const specificKey = this._getSpecificPoolKey();
     const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
     let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
-    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
-    if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
+    if (automatic && !(totalTarget > 0)) return notify.warn("无效数字");
+    if (totalTarget <= 0) return notify.warn("请输入有效的投入数量。");
 
     // === 2. 上限检查与溢出钳制 (Clamping) ===
     const currentInvested = this.system.xpInvested;
@@ -761,7 +763,7 @@ export class XJZLItem extends Item {
 
     // 检查是否已满
     if (currentInvested >= maxXP) {
-      return ui.notifications.warn(`${this.name} 已达圆满境界，无需再投入。`);
+      return notify.warn(`${this.name} 已达圆满境界，无需再投入。`);
     }
 
     // 如果投入总和超过了需求，我们需要“削减”投入量。
@@ -769,7 +771,7 @@ export class XJZLItem extends Item {
     const needed = maxXP - currentInvested;
     if (totalTarget > needed) {
       ({ general, specific } = clampCultivation(general, specific, needed));
-      ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
+      notify.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
     // 重新计算实际投入总额
@@ -779,10 +781,10 @@ export class XJZLItem extends Item {
     const actorGeneral = this.actor.system.cultivation.general;
 
     if (actorGeneral < general) {
-      return ui.notifications.warn(`通用修为不足！需要 ${general}，拥有 ${actorGeneral}。`);
+      return notify.warn(`通用修为不足！需要 ${general}，拥有 ${actorGeneral}。`);
     }
     if (actorSpecific < specific) {
-      return ui.notifications.warn(`专属修为不足！需要 ${specific}，拥有 ${actorSpecific}。`);
+      return notify.warn(`专属修为不足！需要 ${specific}，拥有 ${actorSpecific}。`);
     }
 
     // === 4. 执行更新 ===
@@ -806,24 +808,26 @@ export class XJZLItem extends Item {
       sourceBreakdown: newBreakdown
     });
 
-    ui.notifications.info(`${this.name} 修为增加 ${finalTotal} (通用:${general}, 专属:${specific})。`);
+    notify.info(`${this.name} 修为增加 ${finalTotal} (通用:${general}, 专属:${specific})。`);
   }
 
   /**
    * 内功回退：回收修为
    * 策略：优先退还通用修为 (LIFO)
    */
-  async refundNeigong(amountOrAllocation) {
+  async refundNeigong(amountOrAllocation, notify = ui.notifications) {
     if (this.type !== "neigong") return;
     if (!this.actor) return;
+    const delegated = routeCultivation(this, "refund", amountOrAllocation);
+    if (delegated) return delegated;
 
     // === 1. 参数归一化 ===
     const breakdown = this.system.sourceBreakdown || { general: 0, specific: 0 };
     const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
-    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (invalid) return notify.warn("请输入有效数字。");
     if (manual) {
-      if (refundGeneral > breakdown.general) return ui.notifications.warn("通用存量不足");
-      if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属存量不足");
+      if (refundGeneral > breakdown.general) return notify.warn("通用存量不足");
+      if (refundSpecific > breakdown.specific) return notify.warn("专属存量不足");
     }
 
     // === 2. 执行更新 ===
@@ -847,7 +851,7 @@ export class XJZLItem extends Item {
       sourceBreakdown: newBreakdown
     });
 
-    ui.notifications.info(`${this.name} 回退成功，返还 ${totalRefund} 点修为。(通:${refundGeneral}/专:${refundSpecific})`);
+    notify.info(`${this.name} 回退成功，返还 ${totalRefund} 点修为。(通:${refundGeneral}/专:${refundSpecific})`);
   }
 
   /**
@@ -855,16 +859,18 @@ export class XJZLItem extends Item {
    * @param {String} moveId - 招式 ID
    * @param {Number|Object} amountOrAllocation - 数字(自动) 或 对象(手动 {general, specific})
    */
-  async investMove(moveId, amountOrAllocation) {
+  async investMove(moveId, amountOrAllocation, notify = ui.notifications) {
     if (this.type !== "wuxue") return;
-    if (!this.actor) return ui.notifications.warn("物品不在角色身上。");
+    if (!this.actor) return notify.warn("物品不在角色身上。");
+    const delegated = routeCultivation(this, "invest", amountOrAllocation, moveId);
+    if (delegated) return delegated;
 
     // === 1. 准备数据 ===
     // 必须使用 toObject 获取纯数据副本，因为我们要修改数组内部
     const itemData = this.system.toObject();
     const moveIndex = itemData.moves.findIndex(m => m.id === moveId);
 
-    if (moveIndex === -1) return ui.notifications.error("未找到指定招式。");
+    if (moveIndex === -1) return notify.error("未找到指定招式。");
 
     // moveDerived: 用于读取计算后的数据 (如 absoluteMax)
     // targetMove: 用于写入数据 (Source Data)
@@ -874,22 +880,22 @@ export class XJZLItem extends Item {
     const specificKey = this._getSpecificPoolKey();
     const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
     let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
-    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
-    if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
+    if (automatic && !(totalTarget > 0)) return notify.warn("无效数字");
+    if (totalTarget <= 0) return notify.warn("请输入有效的投入数量。");
 
 
     // === 3. 上限检查与溢出钳制 (Clamping) ===
     const maxXP = moveDerived.progress.absoluteMax;
     const currentInvested = targetMove.xpInvested || 0;
 
-    if (currentInvested >= maxXP) return ui.notifications.warn("该招式已修至化境。");
+    if (currentInvested >= maxXP) return notify.warn("该招式已修至化境。");
 
     const needed = maxXP - currentInvested;
 
     // 溢出策略：优先保留专属，削减通用
     if (totalTarget > needed) {
       ({ general, specific } = clampCultivation(general, specific, needed));
-      ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
+      notify.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
     const finalTotal = general + specific;
@@ -897,8 +903,8 @@ export class XJZLItem extends Item {
     // === 4. 余额检查 ===
     const actorGeneral = this.actor.system.cultivation.general;
 
-    if (actorGeneral < general) return ui.notifications.warn(`通用修为不足！需要 ${general}`);
-    if (actorSpecific < specific) return ui.notifications.warn(`专属修为不足！需要 ${specific}`);
+    if (actorGeneral < general) return notify.warn(`通用修为不足！需要 ${general}`);
+    if (actorSpecific < specific) return notify.warn(`专属修为不足！需要 ${specific}`);
 
     // === 5. 执行更新 ===
     // 更新目标招式的数据
@@ -919,7 +925,7 @@ export class XJZLItem extends Item {
 
     await commitCultivation(this, actorUpdates, targetMove, "moves");
 
-    ui.notifications.info(`${moveDerived.name} 获得 ${finalTotal} 点修为 (通:${general}/专:${specific})。`);
+    notify.info(`${moveDerived.name} 获得 ${finalTotal} 点修为 (通:${general}/专:${specific})。`);
   }
 
   /**
@@ -927,9 +933,11 @@ export class XJZLItem extends Item {
    * @param {String} moveId - 招式 ID
    * @param {Number|Object} amountOrAllocation - 回收数量或分配对象
    */
-  async refundMove(moveId, amountOrAllocation) {
+  async refundMove(moveId, amountOrAllocation, notify = ui.notifications) {
     if (this.type !== "wuxue") return;
     if (!this.actor) return;
+    const delegated = routeCultivation(this, "refund", amountOrAllocation, moveId);
+    if (delegated) return delegated;
 
     // === 1. 获取数据 ===
     const itemData = this.system.toObject();
@@ -942,10 +950,10 @@ export class XJZLItem extends Item {
 
     // === 2. 参数归一化 ===
     const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
-    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (invalid) return notify.warn("请输入有效数字。");
     if (manual) {
-      if (refundGeneral > breakdown.general) return ui.notifications.warn("通用修为存量不足");
-      if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属修为存量不足");
+      if (refundGeneral > breakdown.general) return notify.warn("通用修为存量不足");
+      if (refundSpecific > breakdown.specific) return notify.warn("专属修为存量不足");
     }
 
     if (totalRefund <= 0) return;
@@ -968,7 +976,7 @@ export class XJZLItem extends Item {
 
     await commitCultivation(this, actorUpdates, targetMove, "moves");
 
-    ui.notifications.info(`招式回退成功，返还 ${totalRefund} 点 (通:${refundGeneral}/专:${refundSpecific})。`);
+    notify.info(`招式回退成功，返还 ${totalRefund} 点 (通:${refundGeneral}/专:${refundSpecific})。`);
   }
 
   /**
@@ -995,15 +1003,17 @@ export class XJZLItem extends Item {
    * @param {String} chapterId - 篇章 ID
    * @param {Number|Object} amountOrAllocation - 数字(自动) 或 对象(手动 {general, specific})
    */
-  async investArt(chapterId, amountOrAllocation) {
+  async investArt(chapterId, amountOrAllocation, notify = ui.notifications) {
     if (this.type !== "art_book") return;
-    if (!this.actor) return ui.notifications.warn("物品不在角色身上。");
+    if (!this.actor) return notify.warn("物品不在角色身上。");
+    const delegated = routeCultivation(this, "invest", amountOrAllocation, chapterId);
+    if (delegated) return delegated;
 
     // === 1. 准备数据 ===
     // 修为记录在各章内部，必须使用 toObject 获取纯数据副本修改数组
     const itemData = this.system.toObject();
     const chapterIndex = itemData.chapters.findIndex(c => c.id === chapterId);
-    if (chapterIndex === -1) return ui.notifications.error("未找到指定篇章。");
+    if (chapterIndex === -1) return notify.error("未找到指定篇章。");
 
     // chapterDerived: 用于读取计算后的数据 (如 progress.max 已折算消耗系数)
     // targetChapter: 用于写入数据 (Source Data)
@@ -1013,22 +1023,22 @@ export class XJZLItem extends Item {
     const specificKey = this._getSpecificPoolKey();
     const actorSpecific = this.actor.system.cultivation[specificKey] || 0;
     let { general, specific, totalTarget, automatic } = allocateCultivation(amountOrAllocation, actorSpecific);
-    if (automatic && !(totalTarget > 0)) return ui.notifications.warn("无效数字");
-    if (totalTarget <= 0) return ui.notifications.warn("请输入有效的投入数量。");
+    if (automatic && !(totalTarget > 0)) return notify.warn("无效数字");
+    if (totalTarget <= 0) return notify.warn("请输入有效的投入数量。");
 
     // === 3. 上限检查与溢出钳制 (Clamping) ===
     // 上限直接读 DataModel 折算好的篇章消耗，避免重复 cost*ratio 公式
     const maxXP = chapterDerived.progress.max;
     const currentInvested = targetChapter.xpInvested || 0;
 
-    if (currentInvested >= maxXP) return ui.notifications.warn("该篇章已研读完毕。");
+    if (currentInvested >= maxXP) return notify.warn("该篇章已研读完毕。");
 
     const needed = maxXP - currentInvested;
 
     // 溢出策略：优先保留专属，削减通用
     if (totalTarget > needed) {
       ({ general, specific } = clampCultivation(general, specific, needed));
-      ui.notifications.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
+      notify.info(`投入溢出，已自动调整为：通用 ${general} / 专属 ${specific}。`);
     }
 
     const finalTotal = general + specific;
@@ -1037,8 +1047,8 @@ export class XJZLItem extends Item {
     // === 4. 余额检查 ===
     const actorGeneral = this.actor.system.cultivation.general;
 
-    if (actorGeneral < general) return ui.notifications.warn(`通用修为不足！需要 ${general}`);
-    if (actorSpecific < specific) return ui.notifications.warn(`技艺修为不足！需要 ${specific}`);
+    if (actorGeneral < general) return notify.warn(`通用修为不足！需要 ${general}`);
+    if (actorSpecific < specific) return notify.warn(`技艺修为不足！需要 ${specific}`);
 
     // === 5. 执行更新 ===
     // 更新目标篇章的数据
@@ -1059,7 +1069,7 @@ export class XJZLItem extends Item {
 
     await commitCultivation(this, actorUpdates, targetChapter, "chapters");
 
-    ui.notifications.info(`${this.name} · ${chapterDerived.name} 研读进度 +${finalTotal} (通用:${general}, 专属:${specific})。`);
+    notify.info(`${this.name} · ${chapterDerived.name} 研读进度 +${finalTotal} (通用:${general}, 专属:${specific})。`);
   }
 
   /**
@@ -1068,14 +1078,16 @@ export class XJZLItem extends Item {
    * @param {String} chapterId - 篇章 ID
    * @param {Number|Object} amountOrAllocation - 回收数量或分配对象
    */
-  async refundArt(chapterId, amountOrAllocation) {
+  async refundArt(chapterId, amountOrAllocation, notify = ui.notifications) {
     if (this.type !== "art_book") return;
     if (!this.actor) return;
+    const delegated = routeCultivation(this, "refund", amountOrAllocation, chapterId);
+    if (delegated) return delegated;
 
     // === 1. 获取数据 ===
     const itemData = this.system.toObject();
     const chapterIndex = itemData.chapters.findIndex(c => c.id === chapterId);
-    if (chapterIndex === -1) return ui.notifications.error("未找到指定篇章。");
+    if (chapterIndex === -1) return notify.error("未找到指定篇章。");
 
     const targetChapter = itemData.chapters[chapterIndex];
     // 读取当前存量 (Component Check)
@@ -1083,10 +1095,10 @@ export class XJZLItem extends Item {
 
     // === 2. 参数归一化 ===
     const { refundGeneral, refundSpecific, totalRefund, invalid, manual } = refundAllocation(amountOrAllocation, breakdown);
-    if (invalid) return ui.notifications.warn("请输入有效数字。");
+    if (invalid) return notify.warn("请输入有效数字。");
     if (manual) {
-      if (refundGeneral > breakdown.general) return ui.notifications.warn("通用存量不足");
-      if (refundSpecific > breakdown.specific) return ui.notifications.warn("专属存量不足");
+      if (refundGeneral > breakdown.general) return notify.warn("通用存量不足");
+      if (refundSpecific > breakdown.specific) return notify.warn("专属存量不足");
     }
 
     if (totalRefund <= 0) return;
@@ -1111,7 +1123,7 @@ export class XJZLItem extends Item {
 
     await commitCultivation(this, actorUpdates, targetChapter, "chapters");
 
-    ui.notifications.info(`${this.name} · ${targetChapter.name} 散功成功，返还 ${totalRefund} (通:${refundGeneral}/专:${refundSpecific})。`);
+    notify.info(`${this.name} · ${targetChapter.name} 散功成功，返还 ${totalRefund} (通:${refundGeneral}/专:${refundSpecific})。`);
   }
 
   /* -------------------------------------------- */

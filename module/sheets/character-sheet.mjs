@@ -2061,8 +2061,8 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
                             <div class="invest-pool pool-general"><span><i class="fas fa-circle"></i> 通用修为</span><strong>${poolGeneral}</strong><small>可自由分配</small></div>
                             <div class="invest-pool pool-specific"><span><i class="fas fa-star"></i> 专属修为</span><strong>${poolSpecific}</strong><small>优先投入</small></div>
                         ` : `
-                            <div class="invest-pool pool-general"><span><i class="fas fa-circle"></i> 通用修为</span><strong>${breakdown.general}</strong><small>可返还</small></div>
-                            <div class="invest-pool pool-specific"><span><i class="fas fa-star"></i> 专属修为</span><strong>${breakdown.specific}</strong><small>优先返还</small></div>
+                            <div class="invest-pool pool-general"><span><i class="fas fa-circle"></i> 通用修为</span><strong>${breakdown.general}</strong><small>优先返还</small></div>
+                            <div class="invest-pool pool-specific"><span><i class="fas fa-star"></i> 专属修为</span><strong>${breakdown.specific}</strong><small>可返还</small></div>
                         `}
                     </div>
                 </div>
@@ -2094,11 +2094,11 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
                     <div class="invest-manual-grid">
                         <div class="invest-manual-field">
                             <label class="invest-field-label" for="xjzl-invest-general-${fieldId}">通用部分</label>
-                            <div class="invest-number-field"><input id="xjzl-invest-general-${fieldId}" type="number" name="manualGeneral" value="0" class="xjzl-input"/><span>修为</span></div>
+                            <div class="invest-number-field"><input id="xjzl-invest-general-${fieldId}" type="number" name="manualGeneral" min="0" value="0" class="xjzl-input"/><span>修为</span></div>
                         </div>
                         <div class="invest-manual-field is-specific">
                             <label class="invest-field-label" for="xjzl-invest-specific-${fieldId}">专属部分</label>
-                            <div class="invest-number-field"><input id="xjzl-invest-specific-${fieldId}" type="number" name="manualSpecific" value="0" class="xjzl-input"/><span>修为</span></div>
+                            <div class="invest-number-field"><input id="xjzl-invest-specific-${fieldId}" type="number" name="manualSpecific" min="0" value="0" class="xjzl-input"/><span>修为</span></div>
                         </div>
                     </div>
                 </div>
@@ -2160,11 +2160,11 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
                     const inputMode = formData.get("mode");
 
                     if (inputMode === "auto") {
-                        const val = parseInt(formData.get("totalAmount"));
+                        const val = Number(formData.get("totalAmount"));
                         return isNaN(val) ? null : val;
                     } else {
-                        const g = parseInt(formData.get("manualGeneral")) || 0;
-                        const s = parseInt(formData.get("manualSpecific")) || 0;
+                        const g = Number(formData.get("manualGeneral")) || 0;
+                        const s = Number(formData.get("manualSpecific")) || 0;
                         if (g === 0 && s === 0) return null;
                         return { general: g, specific: s };
                     }
