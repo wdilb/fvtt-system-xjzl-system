@@ -447,7 +447,6 @@ export function allocateMoveStages(item, options = {}) {
   const locked = options.locked || {};
   const conflicts = [];
   const formal = rawMoves.filter(isFormalMove);
-  const maxStages = new Map(formal.map(move => [move.id, maxMoveStage(source, move)]));
   const stageChoices = new Map(formal.map(move => [move.id, moveStageChoices(source, move, target)]));
   const assigned = new Map();
 

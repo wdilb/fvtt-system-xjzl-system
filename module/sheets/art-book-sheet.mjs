@@ -1,4 +1,5 @@
 
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { XJZL } from "../config.mjs";
 import { localizeConfig } from "../utils/utils.mjs";
 import { allocateBookXPToChapters } from "../utils/art-book-xp.mjs";
@@ -75,14 +76,7 @@ export class XJZLArtBookSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
 
     // 图片编辑
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const current = foundry.utils.getProperty(this.document, attr);
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: current,
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 
     async _onAddChapter(event, target) {

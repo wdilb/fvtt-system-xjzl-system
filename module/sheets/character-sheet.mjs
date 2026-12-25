@@ -1,6 +1,7 @@
 /**
  * 角色卡片逻辑
  */
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { XJZL } from "../config.mjs";
 // 引入工具函数
 import { localizeConfig, rollDisabilityTable, promptDisabilityQuery, getModifierChoices } from "../utils/utils.mjs";
@@ -194,71 +195,6 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
     /* -------------------------------------------- */
 
     async _prepareContext(options) {
-        // =====================================================
-        // ✦ 0. 内部辅助函数定义 (Local Helpers)
-        // -----------------------------------------------------
-        // 定义在最前面，供后续所有模块复用，确保风格统一
-
-        /**
-         * 文本清洗器：将富文本转为适合 Tooltip 显示的纯文本
-         * 保留换行，去除标签，转义引号
-         */
-        const cleanRichText = (text) => {
-            if (!text) return "";
-            return text
-                .replace(/<br\s*\/?>/gi, '\n') // 换行转 \n
-                .replace(/<\/(p|div|h[1-6]|li|ul|ol)>/gi, '\n')
-                .replace(/<[^>]+>/g, '')       // 删掉剩余所有标签
-                .replace(/&nbsp;/g, ' ')       // 修复空格
-                .replace(/"/g, '&quot;')       // 修复双引号
-                .replace(/'/g, '&apos;')       // 修复单引号
-                .trim();
-        };
-
-        /**
-         * Tooltip 仍以纯文本为主，但保留系统生成的公式结果标记。
-         */
-        const cleanFormulaDescription = (description) => {
-            const formulaResults = [];
-            const tokenized = description.replace(
-                /<span class="xjzl-level-formula-result">([^<]*)<\/span>/g,
-                (_match, result) => `XJZLFORMULARESULT${formulaResults.push(result) - 1}END`
-            );
-            let text = cleanRichText(tokenized);
-            for (const [index, result] of formulaResults.entries()) {
-                text = text.replace(
-                    `XJZLFORMULARESULT${index}END`,
-                    `<span class='xjzl-level-formula-result'>${result}</span>`
-                );
-            }
-            return text;
-        };
-
-        /**
-         * 构建自动化说明的 HTML 片段 (蓝色框)
-         */
-        const buildAutomationHTML = (note) => {
-            if (!note) return "";
-            // 使用 cleanRichText 处理内容，防止双引号破坏 HTML 结构
-            // 样式：Flex布局，左对齐，强制 normal 换行覆盖外层的 pre-wrap
-            return `<div style='background:rgba(52, 152, 219, 0.2); border-left:3px solid #3498db; padding:4px 6px; margin:6px 0; font-size:11px; color:#aed6f1; display:flex; align-items:center; white-space:normal; line-height:1.2;'>
-                        <i class='fas fa-robot' style='margin-right:4px;'></i><span>${note.replace(/"/g, '&quot;')}</span>
-                    </div>`;
-        };
-
-        /**
-         * 构建普通描述的 HTML 片段 (灰色文字)
-         */
-        const buildDescriptionHTML = (description, maxLength = 0) => {
-            if (!description) return "";
-            let text = cleanFormulaDescription(description);
-            if (maxLength > 0 && text.length > maxLength) {
-                text = text.substring(0, maxLength) + "...";
-            }
-            // 样式：pre-wrap 保留 cleanRichText 生成的换行符
-            return `<div style='font-size:11px; color:#ccc; line-height:1.4; white-space: pre-wrap;'>${text}</div>`;
-        };
-
         // =====================================================
         // ✦ 1. 核心上下文初始化 (Core Initialization)
         // -----------------------------------------------------
@@ -1068,7 +1004,6 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
         /* -------------------------------------------- */
         /*  11. 统一构建通用物品 Tooltip          */
         /* -------------------------------------------- */
-        // 使用局部定义的 cleanRichText 和 buildAutomationHTML
         const buildGeneralTooltip = (item) => {
             let html = `<div style='text-align:left; max-width:250px; font-family:var(--font-serif);'>`;
             html += `<div style='font-weight:bold; margin-bottom:5px; color:#fff; border-bottom:1px solid rgba(255,255,255,0.2);'>${item.name}</div>`;
@@ -1415,14 +1350,7 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
 
     // 图片编辑
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const current = foundry.utils.getProperty(this.document, attr);
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: current,
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 
     async _onAction(event, target) {
@@ -1714,7 +1642,7 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
         // 旧物资载荷不能作为普通物品导入，领取与存取统一从物资工作台发起。
         if (data?.xjzlSource === "container") return false;
 
-        // 如果不是物品，直接甩锅给父类处理 (比如可能是 Actor 或 Folder)
+        // Actor、Folder 等载荷沿用 Foundry 的拖拽处理。
         if (data.type !== "Item") return super._onDrop(event, data);
 
         // =====================================================
@@ -1729,7 +1657,7 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
         // 情况 A：外来物品 (External Item)
         // =====================================================
         // 逻辑：如果是外面的东西，直接调用父类 super._onDrop。
-        // 父类会自动处理异步数据加载，并回调下方的 _onDropItem 方法。
+        // 父类负责加载外部物品并回调 _onDropItem。
         if (!isInternal) {
             return super._onDrop(event, data);
         }
@@ -2767,9 +2695,6 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
         event.preventDefault();
         const query = target.value.toLowerCase();
 
-        // 保存搜索词（可选，如果希望切换 Tab 回来还在的话）
-        // this._lastSearchTerm = query;
-
         const html = this.element;
         // 找到所有物品卡片
         const items = html.querySelectorAll(".item-grid-card");
@@ -3267,3 +3192,63 @@ export class XJZLCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2)
         return promptEffectDuration(this, effect);
     }
 }
+
+/**
+ * 文本清洗器：将富文本转为适合 Tooltip 显示的纯文本
+ * 保留换行，去除标签，转义引号
+ */
+const cleanRichText = (text) => {
+    if (!text) return "";
+    return text
+        .replace(/<br\s*\/?>/gi, '\n') // 换行转 \n
+        .replace(/<\/(p|div|h[1-6]|li|ul|ol)>/gi, '\n')
+        .replace(/<[^>]+>/g, '')       // 删掉剩余所有标签
+        .replace(/&nbsp;/g, ' ')       // 修复空格
+        .replace(/"/g, '&quot;')       // 修复双引号
+        .replace(/'/g, '&apos;')       // 修复单引号
+        .trim();
+};
+
+/**
+ * Tooltip 仍以纯文本为主，但保留系统生成的公式结果标记。
+ */
+const cleanFormulaDescription = (description) => {
+    const formulaResults = [];
+    const tokenized = description.replace(
+        /<span class="xjzl-level-formula-result">([^<]*)<\/span>/g,
+        (_match, result) => `XJZLFORMULARESULT${formulaResults.push(result) - 1}END`
+    );
+    let text = cleanRichText(tokenized);
+    for (const [index, result] of formulaResults.entries()) {
+        text = text.replace(
+            `XJZLFORMULARESULT${index}END`,
+            `<span class='xjzl-level-formula-result'>${result}</span>`
+        );
+    }
+    return text;
+};
+
+/**
+ * 构建自动化说明的 HTML 片段 (蓝色框)
+ */
+const buildAutomationHTML = (note) => {
+    if (!note) return "";
+    // 自动化说明保留富文本，只转义外层属性使用的双引号
+    // 样式：Flex布局，左对齐，强制 normal 换行覆盖外层的 pre-wrap
+    return `<div style='background:rgba(52, 152, 219, 0.2); border-left:3px solid #3498db; padding:4px 6px; margin:6px 0; font-size:11px; color:#aed6f1; display:flex; align-items:center; white-space:normal; line-height:1.2;'>
+                        <i class='fas fa-robot' style='margin-right:4px;'></i><span>${note.replace(/"/g, '&quot;')}</span>
+                    </div>`;
+};
+
+/**
+ * 构建普通描述的 HTML 片段 (灰色文字)
+ */
+const buildDescriptionHTML = (description, maxLength = 0) => {
+    if (!description) return "";
+    let text = cleanFormulaDescription(description);
+    if (maxLength > 0 && text.length > maxLength) {
+        text = text.substring(0, maxLength) + "...";
+    }
+    // 样式：pre-wrap 保留 cleanRichText 生成的换行符
+    return `<div style='font-size:11px; color:#ccc; line-height:1.4; white-space: pre-wrap;'>${text}</div>`;
+};

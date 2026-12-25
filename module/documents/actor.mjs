@@ -1,3 +1,4 @@
+import { playAttackAnimation } from "../utils/attack-animation.mjs";
 import { bindReactionCritical } from "../applications/attack-config.mjs";
 import { attackDiceFormula, creatureStaminaLoss, mitigateDamage, planDamageLoss } from "../utils/combat-calculation.mjs";
 import { serializeResourceContext, inheritResourceChain, inheritScriptResourceContext, getDatabaseOperation } from "../utils/resource-context.mjs";
@@ -857,53 +858,6 @@ export class XJZLActor extends Actor {
     // 将修改应用到当前正在创建的 Actor 上
     this.updateSource({ prototypeToken });
   }
-
-
-  /**
-   * 应用 Active Effects
-   * 我们在这里拦截装备的特效。如果装备没穿上，就在内存里把特效“屏蔽”掉。
-   * 应该不需要这个方法了，已经重写了ActiveEffects，在ActiveEffects里处理了抑制未装备物品的特效
-   */
-  // applyActiveEffects() {
-  //   // ---------------------------------------------------------------
-  //   // 阶段 1: 预处理 - 抑制未装备物品的特效 (Optimization Mode)
-  //   // ---------------------------------------------------------------
-  //   // 我们遍历 Items 而不是 Effects，因为 Item 数量通常更少且结构更清晰。
-  //   // 这样避免了使用了耗时的 fromUuidSync。
-
-  //   for (const item of this.items) {
-  //     // 1. 检查是否是“可装备”的物品，且状态为“未装备”
-  //     // 注意：不仅是 weapon/armor，奇珍也有 equipped 字段
-  //     if ("equipped" in item.system && item.system.equipped === false) {
-  //       // 2. 遍历该物品拥有的所有特效
-  //       for (const effect of item.effects) {
-  //         // 3. 只抑制 "Transfer" (被动) 特效
-  //         // 触发类特效 (Transfer=false) 本来就不会自动挂在 Actor 身上，不用管
-  //         if (effect.transfer) {
-  //           // V13 中 isSuppressed 是只读 Getter，不能直接赋值。
-  //           // 我们使用 defineProperty 强制在内存实例上覆盖它。
-  //           // 这样既不会报错，又能让 super.applyActiveEffects 跳过它。
-  //           try {
-  //             Object.defineProperty(effect, "isSuppressed", {
-  //               value: true,
-  //               writable: true,
-  //               configurable: true
-  //             });
-  //           } catch (err) {
-  //             console.warn("无法抑制特效:", err);
-  //           }
-  //         }
-  //       }
-  //     }
-  //   }
-
-  //   // ---------------------------------------------------------------
-  //   // 阶段 2: 执行核心应用逻辑
-  //   // ---------------------------------------------------------------
-  //   // 调用父类方法。Foundry 核心在遍历 effects 时，
-  //   // 会自动跳过所有 isSuppressed === true 的特效。
-  //   return super.applyActiveEffects();
-  // }
 
   prepareBaseData() {
     super.prepareBaseData();
@@ -2033,22 +1987,7 @@ export class XJZLActor extends Actor {
         const root = document.getElementById(formId);
         if (!root) return;
 
-        root.addEventListener("click", (e) => {
-          const btn = e.target.closest("button[data-action]");
-          if (!btn) return;
-          e.preventDefault();
-
-          const action = btn.dataset.action;
-          const targetName = btn.dataset.target;
-          const input = root.querySelector(`input[name="${targetName}"]`);
-
-          if (input) {
-            let val = parseInt(input.value) || 0;
-            if (action === "increase") val++;
-            else if (action === "decrease") val--;
-            input.value = val;
-          }
-        });
+        bindRollAdjustments(root);
       },
 
       buttons: [{
@@ -3980,10 +3919,9 @@ export class XJZLActor extends Actor {
     }
 
     // =====================================================
-    // 4. 触发 "出招" 回复 (Regen On Attack)
+    // 4. 本流程中仅趁虚而入触发出招回复
     // =====================================================
     if (isOpportunity) await this.processRegen("Attack");
-    // TODO 暂时来说没有普通攻击触发的，以后会有吗？
 
     // 野兽特性不进入人物动作追踪；人物普攻与趁虚而入按实际施展动作消耗 ActionTracker
     if (!isCreatureAttack && effectiveCastAction) ActionTracker.consumeAction(this, effectiveCastAction);
@@ -4077,12 +4015,6 @@ export class XJZLActor extends Actor {
 
     // ATTACK 允许脚本异步施加状态；后续目标计算必须使用更新后的被动状态。
     const postAttackStatuses = this.xjzlStatuses || {};
-
-    // =====================================================
-    // 6. 伤害计算，应该不需要了，我们把伤害计算提前了
-    // =====================================================
-    // 我们需要把 moraleSpent 传给计算函数
-    // const calcResult = this._calculateBasicAttackDamage(virtualMove, baseDamage, config, mode, moraleSpent, virtualItem);
 
     // =====================================================
     // 7. 目标命中检定 (Hit Check)
@@ -4447,34 +4379,7 @@ export class XJZLActor extends Actor {
       game.dice3d.showForRoll(attackRoll, game.user, true);
     }
 
-    // =====================================================
-    // 10. Automated Animations 模组对接
-    // =====================================================
-    if (game.modules.get("autoanimations")?.active) {
-      // 获取场景中的 Token 对象
-      const tokens = this.isToken ? [this.token.object] : this.getActiveTokens();
-      const sourceToken = tokens.length > 0 ? tokens[0] : null;
-
-      if (sourceToken) {
-        // 使用 virtualMove 的名称 (例如 "普通攻击 (徒手)" 或 "趁虚而入 (金蛇剑)")
-        const safeName = virtualMove.name.trim();
-
-        // 构建伪造 Item 对象
-        const pseudoItem = {
-          name: safeName,
-          type: "weapon", // 普攻均视为物理武器攻击
-          img: virtualMove.img,
-          hasAttack: true,
-          hasDamage: true,
-          system: {
-            actionType: "mwak" // mwak = 近战武器攻击
-          }
-        };
-
-        // 播放动画
-        AutomatedAnimations.playAnimation(sourceToken, pseudoItem, { targets: targets });
-      }
-    }
+    playAttackAnimation(this, virtualMove, targets);
 
     // 插入 Hook：允许后续逻辑（如自动播放特效、自动化模组监听）
     Hooks.callAll("xjzl.basicAttack", this, virtualMove, message, calcResult);
@@ -5126,22 +5031,7 @@ export class XJZLActor extends Actor {
         refreshUI();
 
         // 按钮点击监听 (计数器)
-        root.addEventListener("click", (e) => {
-          const btn = e.target.closest("button[data-action]");
-          if (!btn) return;
-          e.preventDefault();
-
-          const action = btn.dataset.action;
-          const targetName = btn.dataset.target;
-          const input = root.querySelector(`input[name="${targetName}"]`);
-
-          if (input) {
-            let val = parseInt(input.value) || 0;
-            if (action === "increase") val++;
-            else if (action === "decrease") val--;
-            input.value = val;
-          }
-        });
+        bindRollAdjustments(root);
       },
 
       buttons: [{
@@ -5659,20 +5549,12 @@ export class XJZLActor extends Actor {
       return { applied: 0, cost: 0 };
     }
 
-    const jingmaiPath = `system.jingmai.standard.${key}`;
     const attemptsPath = `system.jingmai.attempts.${key}`;
 
-    const isOpened = !!foundry.utils.getProperty(this, jingmaiPath);
     const currentAttempts = Number(foundry.utils.getProperty(this, attemptsPath)) || 0;
     const actorGeneral = Number(this.system?.cultivation?.general) || 0;
 
-    // 检查通用修为是否足够或者经脉是否已打通
-    // 仅仅只是记录修为消耗用的，感觉没必要限制
-    // if (isOpened) {
-    //   ui?.notifications?.warn?.("此经脉已打通，不可再突破。");
-    //   return { applied: 0, cost: 0 };
-    // }
-
+    // 尝试次数只记录修为支出，已打通的经脉也允许补记。
     if (actorGeneral < JINGMAI_ATTEMPT_COST) {
       ui?.notifications?.warn?.("通用修为不足。");
       return { applied: 0, cost: 0 };
@@ -5701,10 +5583,8 @@ export class XJZLActor extends Actor {
       return { applied: 0, refund: 0 };
     }
 
-    const jingmaiPath = `system.jingmai.standard.${key}`;
     const attemptsPath = `system.jingmai.attempts.${key}`;
 
-    const isOpened = !!foundry.utils.getProperty(this, jingmaiPath);
     const currentAttempts = Number(foundry.utils.getProperty(this, attemptsPath)) || 0;
     const actorGeneral = Number(this.system?.cultivation?.general) || 0;
 
@@ -5714,14 +5594,7 @@ export class XJZLActor extends Actor {
       return { applied: 0, refund: 0 }
     }
 
-    // 检查经脉是否已打通
-    // 仅仅只是记录修为消耗用的，感觉没必要限制
-    // if (isOpened) {
-    //   ui?.notifications?.warn?.("此经脉已打通，请取消后再修改。");
-    //   return { applied: 0, cost: 0 };
-    // }
-
-    // 执行更新
+    // 退还只核对尝试次数，保留经脉当前的打通状态。
     await this.update({
       [attemptsPath]: currentAttempts - 1,
       "system.cultivation.general": actorGeneral + JINGMAI_ATTEMPT_COST,
@@ -5919,4 +5792,24 @@ export class XJZLActor extends Actor {
       console.warn("XJZL | Socket 未初始化，无法飘字");
     }
   }
+}
+
+/** 检定与攻击弹窗共用加减按钮，只调整当前表单内的同名输入框。 */
+function bindRollAdjustments(root) {
+  root.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    e.preventDefault();
+
+    const action = btn.dataset.action;
+    const targetName = btn.dataset.target;
+    const input = root.querySelector(`input[name="${targetName}"]`);
+
+    if (input) {
+      let val = parseInt(input.value) || 0;
+      if (action === "increase") val++;
+      else if (action === "decrease") val--;
+      input.value = val;
+    }
+  });
 }

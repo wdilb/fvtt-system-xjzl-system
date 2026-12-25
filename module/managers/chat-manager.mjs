@@ -1181,7 +1181,6 @@ export class ChatCardManager {
             // 只要进入这里，说明有新目标
             hasNewTargets = true;
             // B. 现场计算优劣势 (跑 CHECK 脚本)
-            // const checkContext = { target: targetActor, flags: { grantAdvantage: false, grantDisadvantage: false } };
             const move = item.system.moves.find(m => m.id === (flags.moveId || "basic-attack"));
             const checkContext = {
                 target: targetActor,
@@ -1546,7 +1545,6 @@ export class ChatCardManager {
         const feintMove = item?.system?.moves?.find(m => m.id === flags.moveId);
         const isDoubleFeint = feintMove?.doubleFeint === true;
 
-        // const feintVal = flags.feint || 0; //每个人可能有不同的虚招，不读取这里的全局值了
         const alreadyRequested = flags.feintRequestSent || [];
         // 临时存储预筛选出来的有效目标，避免直接循环时无法判断是否需要投骰子
         const validTargetsToRequest = [];
@@ -2826,21 +2824,7 @@ export class ChatCardManager {
             });
         }
 
-        // =====================================================
-        // C. 移除状态 (可以不用，因为已经在回血里处理了，所以删掉了)
-        // =====================================================
-
-
-        // 4. 更新卡片状态
-        // const content = message.content.replace(
-        //     /<button data-action="undoDamage".*?<\/button>/,
-        //     `<div style="text-align:center; color:#888; border:1px solid #ccc; padding:5px; background:#eee;">已撤销</div>`
-        // );
-
-        // await ChatCardManager._safeUpdateMessage(message, {
-        //     content: content,
-        //     "flags.xjzl-system.isUndone": true
-        // });
+        // 保留卡片的其余内容，仅替换撤销入口。
         const div = document.createElement("div");
         div.innerHTML = message.content;
 
@@ -4510,7 +4494,6 @@ export class ChatCardManager {
         const total = roll.total;
         const isCritSuccess = total === 20;
         const isSuccess = total >= 10 && total < 20;
-        const isFail = total < 10;
 
         // 3. 构建结果内容
         let flavor = "";

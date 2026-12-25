@@ -1,3 +1,4 @@
+import { playAttackAnimation } from "../utils/attack-animation.mjs";
 import { bindReactionCritical } from "../applications/attack-config.mjs";
 import { attackDiceFormula } from "../utils/combat-calculation.mjs";
 import { allocateCultivation, clampCultivation, refundAllocation, commitCultivation } from "../utils/cultivation.mjs";
@@ -2824,40 +2825,7 @@ export class XJZLItem extends Item {
         game.dice3d.showForRoll(attackRoll, game.user, true);
       }
 
-      // =====================================================
-      // 9. Automated Animations 模组对接
-      // =====================================================
-      if (game.modules.get("autoanimations")?.active) {
-        // 若直接传入 Actor 可能导致无法计算距离而报错
-        // 这里显式获取场景中的 Token 对象 (Canvas Token)
-        const tokens = actor.isToken ? [actor.token.object] : actor.getActiveTokens();
-        const sourceToken = tokens.length > 0 ? tokens[0] : null;
-
-        if (sourceToken) {
-          // 1. 数据准备
-          const safeName = move.name.trim(); // 去除首尾空格，确保匹配精准
-          // 将 气招/治疗 归类为 Spell，实招 归类为 Weapon
-          // 这决定了 A-A 自动去哪个菜单 (Melee/Spell) 查找匹配项
-          const isSpell = move.type === "qi" || effectiveMode === "heal";
-
-          // 2. 构建伪造 Item 对象
-          const pseudoItem = {
-            name: safeName,             // 设置里的匹配名称
-            type: isSpell ? "spell" : "weapon",
-            img: move.img || this.img,  // 优先使用招式图标
-            hasAttack: effectiveMode === "attack",
-            hasDamage: true,
-            system: {
-              // 显式指定动作类型，帮助 A-A 识别近战/远程 (mwak=近战武器, msak=近战法术)
-              actionType: isSpell ? "msak" : "mwak"
-            }
-          };
-
-          // 3. 播放动画
-          // 传入 sourceToken 确保距离计算正常，传入 targets 确保能播放对敌特效
-          AutomatedAnimations.playAnimation(sourceToken, pseudoItem, { targets: targets });
-        }
-      }
+      playAttackAnimation(actor, move, targets, this, effectiveMode);
 
       // 插入 Hook：允许后续逻辑（如自动播放特效、自动化模组监听）
       Hooks.callAll("xjzl.rollMove", this, move, message, calcResult);
@@ -2925,7 +2893,6 @@ export class XJZLItem extends Item {
     // 2. 通用属性处理
     // A. 价格与数量 (所有实体物品)
     if ("price" in system) addProp(game.i18n.localize("XJZL.Equipment.Price"), system.price);
-    // if ("quantity" in system && system.quantity > 1) addProp(game.i18n.localize("XJZL.Equipment.Quantity"), system.quantity);
 
     // B. 品质 (Quality 0-4) vs 品阶 (Tier 1-3)
     if (["weapon", "armor", "qizhen", "consumable"].includes(this.type)) {

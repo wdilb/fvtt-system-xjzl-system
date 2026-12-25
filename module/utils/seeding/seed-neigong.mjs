@@ -38,8 +38,7 @@ export async function seedNeigong() {
                 const response = await fetch(filePath);
 
                 if (!response.ok) {
-                    // 很多门派可能还没录入数据，静默跳过或仅输出 Debug
-                    // console.debug(`XJZL Seeder | 跳过内功文件 ${filePath}`);
+                    // 未提供数据文件的门派跳过，继续处理其余门派。
                     continue;
                 }
 

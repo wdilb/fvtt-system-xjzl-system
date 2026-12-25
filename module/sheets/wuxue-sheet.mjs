@@ -1,3 +1,4 @@
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { confirmDeleteEffect, confirmDiscardRichText, isRichTextDirty } from "./martial-editor.mjs";
 import { XJZL } from "../config.mjs";
 import { localizeConfig, getWeaponSubtypeChoices, normalizeWeaponSubtype } from "../utils/utils.mjs";
@@ -772,13 +773,6 @@ export class XJZLWuxueSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
 
     // 图片编辑
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const current = foundry.utils.getProperty(this.document, attr);
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: current,
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 }

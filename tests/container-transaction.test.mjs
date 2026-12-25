@@ -160,3 +160,35 @@ test("工作台连续点击只发送一次，通信失败和渲染结束后均�
     action: "lootAll", containerUuid: "Actor.storage", actorUuid: "Actor.hero", operationId
   })));
 });
+
+test("商铺拒绝直接存取银两，提示不否定正常买卖", async () => {
+  const { submit, node, broadcasts } = setup("shopCurrency");
+  node.system.mode = "shop";
+  await assert.rejects(submit({}, "player1"), {
+    code: "ACTION_NOT_ALLOWED", message: "此节点不支持直接存取银两。"
+  });
+  assert.equal(broadcasts(), 0);
+  assert.equal(node.system.currency, 100);
+});
+
+test("角色卡图片选择器按默认头像或指定路径回写，保留浏览结果", async t => {
+  const sheet = new XJZLCharacterSheet();
+  const updates = [];
+  sheet.document = { img: "a", icon: "b", update: patch => updates.push(patch) };
+  t.after(() => {
+    delete foundry.applications.apps;
+    delete foundry.utils.getProperty;
+  });
+  foundry.utils.getProperty = (doc, key) => doc[key];
+  foundry.applications.apps = { FilePicker: class {
+    constructor(options) { this.options = options; }
+    browse() {
+      assert.equal(this.options.type, "image");
+      this.options.callback("chosen");
+      return this.options.current;
+    }
+  } };
+  assert.equal(await sheet._onEditImage(null, { dataset: {} }), "a");
+  assert.equal(await sheet._onEditImage(null, { dataset: { edit: "icon" } }), "b");
+  assert.deepEqual(updates, [{ img: "chosen" }, { icon: "chosen" }]);
+});

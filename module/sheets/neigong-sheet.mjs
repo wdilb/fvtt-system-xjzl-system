@@ -1,3 +1,4 @@
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { confirmDeleteEffect, confirmDiscardRichText, isRichTextDirty } from "./martial-editor.mjs";
 const { ItemSheetV2 } = foundry.applications.sheets;
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -390,12 +391,6 @@ export class XJZLNeigongSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
      * 打开文件选择器更改图片
      */
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: foundry.utils.getProperty(this.document, attr),
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 }

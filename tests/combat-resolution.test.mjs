@@ -1,3 +1,4 @@
+import { playAttackAnimation } from "../module/utils/attack-animation.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { attackDiceFormula, creatureStaminaLoss, mitigateDamage, planDamageLoss } from "../module/utils/combat-calculation.mjs";
@@ -42,4 +43,36 @@ test("野兽仅在穿透防护时损失体力，严格模式与倍率模式保�
   assert.equal(creatureStaminaLoss(30, 10, "strict", 5), 1);
   assert.equal(creatureStaminaLoss(30, 10, "scaled", 5), 3);
   assert.equal(creatureStaminaLoss(11, 10, "scaled", 20), 1);
+});
+
+test("动画适配保留普攻、气招与治疗的类型和目标，不等待动画结束", t => {
+  const calls = [];
+  const gameBefore = globalThis.game;
+  const animationsBefore = globalThis.AutomatedAnimations;
+  t.after(() => {
+    globalThis.game = gameBefore;
+    globalThis.AutomatedAnimations = animationsBefore;
+  });
+  globalThis.game = { modules: new Map() };
+  globalThis.AutomatedAnimations = { playAnimation: (...args) => calls.push(args) };
+  const move = { name: " 气 ", type: "qi" };
+  const item = { img: "book" };
+  const token = {};
+  const targets = [{}];
+  playAttackAnimation(null, move, targets);
+  game.modules.set("autoanimations", { active: true });
+  playAttackAnimation({ getActiveTokens: () => [] }, move, targets);
+  playAttackAnimation({ getActiveTokens: () => [token] }, move, targets);
+  const actor = { isToken: true, token: { object: token } };
+  playAttackAnimation(actor, move, targets, item, "attack");
+  playAttackAnimation(actor, { name: "治疗", img: "move" }, targets, item, "heal");
+  assert.deepEqual(calls.map(([, m]) => [m.name, m.img, m.type, m.system.actionType, m.hasAttack]), [
+    ["气", undefined, "weapon", "mwak", true],
+    ["气", "book", "spell", "msak", true],
+    ["治疗", "move", "spell", "msak", false]
+  ]);
+  for (const [source, , options] of calls) {
+    assert.equal(source, token);
+    assert.equal(options.targets, targets);
+  }
 });

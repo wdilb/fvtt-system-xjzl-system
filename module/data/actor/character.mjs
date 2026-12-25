@@ -502,7 +502,6 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
     this._applyCustomModifiers(); //应用手动修正 (最优先)
     this._prepareJingmaiState(); // 自动开启奇经八脉，放到这里，因为后续的 Stats 和 Combat 计算都严重依赖奇经八脉是否开启
     this._prepareStatsAndCultivation(); // 步骤A: 静态累加 (Pass 1 独有)
-    // this._resetDynamicBonuses();        // 步骤A2: 重置动态加成（因为技艺改为只计算一次，所以不需要了）
     this._prepareArts();                // 步骤B: 技艺(改为只计算一次，但是会导致“通过宏/脚本临时增加技艺等级”的情况，无法触发新的身份头衔，但技艺是个不重要的功能，我们简单处理)
     this._resolveWeaponRankBases();     // 步骤B2: 结算武器等级(Pass 1 独有)
     this._calculateStatsTotals();       // 步骤C: 计算总值
@@ -854,23 +853,6 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
   }
 
   /**
-   * [内部步骤 A2] 重置动态加成
-   * 应该不需要了，因为我们只运行一次技艺的运算
-   */
-  // _resetDynamicBonuses() {
-  //   // 1. 重置属性上的身份加成
-  //   for (const stat of Object.values(this.stats)) {
-  //     if (typeof stat === 'object' && 'value' in stat) {
-  //       stat.identityBonus = 0;
-  //     }
-  //   }
-  //   // 2. 重置武器等级上的身份加成 (这是最重要的)
-  //   for (const rankData of Object.values(this.combat.weaponRanks)) {
-  //     rankData.r2Bonus = 0;
-  //   }
-  // }
-
-  /**
    * [内部步骤B] 计算技艺最终等级 & 应用身份数值加成
    * 纯逻辑层：不包含任何 UI/文本/翻译处理
    */
@@ -1041,8 +1023,6 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
 
       // Total = 基础值 + 已分配 + mod(AE/脚本修正) + 内功加成 + 身份加成 + 任督全属性加成
       stat.total = (stat.value || 0) + (stat.assigned || 0) + (stat.mod || 0) + (stat.neigongBonus || 0) + (stat.identityBonus || 0) + meridianAllStatBonus;
-
-      // TODO 属性小于0 死亡
     }
   }
 
@@ -1408,10 +1388,6 @@ export class XJZLCharacterData extends foundry.abstract.TypeDataModel {
 
     // 先攻 (身法 + 修正)
     combat.initiativeTotal = Math.floor((S.shenfa / 10) + (combat.initiative || 0) + bonuses.initiative);
-
-    // 士气影响暴击
-    // const moraleCritMod = Math.floor((resources.morale.value || 0) / 10);
-    // 士气不影响全局暴击，不在这里计算了
 
     // 攻防面板
     combat.defWaigongTotal = Math.floor(S.tipo / 5 + (combat.def_waigong || 0) + bonuses.defWaigong);

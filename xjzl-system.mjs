@@ -131,6 +131,21 @@ Hooks.once("init", async function () {
   ArenaManager.registerSettings();
   registerArenaFxSetting();
 
+  configureDistanceRule();
+
+  configureDocuments();
+  registerDocumentSheets();
+
+  registerHandlebarsHelpers();
+
+  // 预加载 Handlebars 模板,必须等待预加载完成
+  await preloadHandlebarsTemplates();
+
+  registerGameplaySettings();
+});
+
+/** 注册并读取世界距离规则。仅在初始化时安装网格计算覆盖。 */
+function configureDistanceRule() {
   // 是否启用侠界自定义距离
   game.settings.register("xjzl-system", "customDistanceRule", {
     name: "启用侠界自定义距离规则 (1-2-2-2)",
@@ -309,7 +324,10 @@ Hooks.once("init", async function () {
 
     console.log("XJZL | 已成功应用自定义距离移动计算。");
   }
+}
 
+/** 先注册效果配置表，再安装状态、时钟、文档类与数据模型。 */
+function configureDocuments() {
   // unregisterSheet 须传表单类才能注销核心 AE 表；已保存的失效默认表设置在 ready 阶段修正。
   foundry.applications.apps.DocumentSheetConfig.unregisterSheet(ActiveEffect, "core", foundry.applications.sheets.ActiveEffectConfig);
 
@@ -370,7 +388,10 @@ Hooks.once("init", async function () {
     trait: XJZLTraitData,
     encounter: XJZLEncounterData
   };
+}
 
+/** 在文档类和数据模型就绪后替换核心角色卡、物品卡。 */
+function registerDocumentSheets() {
   // 4. 注册 Sheets (表现层)
   // 使用命名空间访问 Actors 集合
   const Actors = foundry.documents.collections.Actors;
@@ -466,19 +487,10 @@ Hooks.once("init", async function () {
     makeDefault: true,
     label: "XJZL.Sheet.Encounter"
   });
+}
 
-  // ==========================================
-  //  5.注册 常用Handlebars 辅助函数
-  // ==========================================
-
-  registerHandlebarsHelpers();
-
-  // 预加载 Handlebars 模板,必须等待预加载完成
-  await preloadHandlebarsTemplates();
-
-  // ==========================================
-  //  6.注册 配置菜单
-  // ==========================================
+/** 模板预加载完成后注册玩法和客户端设置，保留旧世界迁移所需的键。 */
+function registerGameplaySettings() {
   // 敌对阵营自动聊天卡片的信息隐藏程度（保留旧布尔设置做启动迁移）
   registerHostileChatHideSettings();
 
@@ -664,7 +676,7 @@ Hooks.once("init", async function () {
     type: Object,       // 允许保存对象类型
     default: { active: null, history: [] }
   });
-});
+}
 
 Hooks.once("setup", () => {
   // 读取系统设置，判断是否需要移除默认的盲目视野关联
@@ -1252,7 +1264,6 @@ function registerHandlebarsHelpers() {
  * 使用 foundry.applications.handlebars.loadTemplates
  */
 async function preloadHandlebarsTemplates() {
-  const SYSTEM_ID = "xjzl-system";
   const templatePaths = [
     // 角色卡
     "systems/xjzl-system/templates/actor/character/header.hbs",

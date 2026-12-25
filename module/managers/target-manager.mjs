@@ -511,13 +511,7 @@ export class TargetManager {
     }
 
     static _onSelectionDoubleClick(event) {
-        if (this._activeSelection?.editing) return;
-        if (!this._activeSelection && Date.now() >= (this._suppressClickUntil ?? 0)) return;
-        if (this._activeSelection && this._isSelectionHudEvent(event, this._activeSelection)) return;
-        if (event.target?.closest?.(".xjzl-target-selection")) return;
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
+        return this._onSelectionClick(event);
     }
 
     /** 右键单击退出；右键拖拽只吃掉后续 contextmenu，避免打开 Token HUD 或浏览器菜单。 */

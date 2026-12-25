@@ -569,9 +569,13 @@ test("行内冲突保护与弹窗就地提示：重聚焦不换基线，弹窗�
   );
 
   const editorSrc = await readFile(path.join(ROOT, "module/applications/counter-editor-dialog.mjs"), "utf8");
-  const conflictBlocks = editorSrc.match(/this\._hasRemoteConflict\s*=\s*true;[\s\S]{0,120}?this\._showConflictBannerInPlace\(\);/g) || [];
-  assert.equal(conflictBlocks.length, 2, "配置弹窗与复杂值弹窗的远端冲突都应就地显示提示条而非强制重绘");
-  assert.equal(editorSrc.includes("if (this._hasRemoteConflict)"), true, "两个弹窗保存前应拦截已知冲突");
+  for (const name of ["XJZLCounterConfigDialog", "XJZLCounterValueDialog"]) {
+    const body = editorSrc.split("export class " + name)[1].split("export class ")[0];
+    assert.match(body, /this\._updateHookId = watchCounterRecord\(this\)/);
+    assert.match(body, /if \(this\._hasRemoteConflict\)/);
+  }
+  assert.match(editorSrc, /dialog\._hasRemoteConflict\s*=\s*true;[\s\S]{0,120}?dialog\._showConflictBannerInPlace\(\);/);
+  assert.doesNotMatch(editorSrc.slice(editorSrc.indexOf("function watchCounterRecord")), /dialog\.render\(/);
 });
 
 test("行为回归：重复 Enter、A→B→A 在途切回、保存中继续输入、Esc 后迟到冲突回包、冲突态搜索保护", async () => {

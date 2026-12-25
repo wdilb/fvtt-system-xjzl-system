@@ -65,7 +65,7 @@ export class XJZLCompendiumBrowser extends HandlebarsApplicationMixin(Applicatio
         // 读取客户端持久化的排序/视图偏好（设置未注册时保持默认）
         for (const [key, setting] of [["sortBy", "compendiumBrowserSort"], ["viewMode", "compendiumBrowserView"]]) {
             try { this.browserState[key] = game.settings.get("xjzl-system", setting); }
-            catch { /* 设置未就绪时使用默认值 */ }
+            catch (error) { console.warn("XJZL | 读取合集偏好失败，使用默认值", setting, error); }
         }
         // 防御：旧版本残留的非法值（如已移除的 tier-desc/price-desc/none）回退默认，避免 UI 与状态错位
         if (!["name", "quality-desc", "quality-asc"].includes(this.browserState.sortBy)) {

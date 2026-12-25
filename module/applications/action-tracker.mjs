@@ -226,12 +226,9 @@ export class ActionTracker extends HandlebarsApplicationMixin(ApplicationV2) {
                 return; // 匹配不上就不做处理
         }
 
-        // 判断是否有权更新（玩家只能更新自己的，NPC需要GM权限）
+        // 自动消耗只写入当前用户拥有的角色。
         if (actor.isOwner) {
             await actor.setFlag("xjzl-system", "actions", updates);
-        } else {
-            // 如果你使用了 xjzlSocket 代理：
-            // await xjzlSocket.executeAsGM("updateDocument", actor.uuid, { "flags.xjzl-system.actions": updates });
         }
     }
 }

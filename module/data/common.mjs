@@ -12,7 +12,7 @@ export const SCRIPT_TRIGGERS = {
   PRE_ATTACK: "preAttack",  // [异步] 出招资源检查前 (用于动态减免/修改消耗)
   ATTACK: "attack",         // [异步] 出招/掷骰前 (决定优势、资源、是否允许出招)
   CHECK: "check",           // [异步] 检定修正（仅用于那些需要目标又在命中前生效的特效）
-  HIT: "hit",               // [异步] 命中/结算后 (应用BUFF、扣血、副作用)
+  HIT: "hit",               // [异步] 逐目标结算后，攻击未命中也触发，命中后效须检查 isHit
   HIT_ONCE: "hit_once",     // [异步] 所有目标结算后执行一次，读取 targets 和 hitCount 汇总
   PRE_DAMAGE: "preDamage",  // [异步] 攻击侧命中与暴击确定后、目标防御计算前
   AVOIDED: "avoided",       // [异步] （被攻击者）未命中时触发

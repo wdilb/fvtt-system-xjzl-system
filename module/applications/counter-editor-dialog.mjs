@@ -660,16 +660,7 @@ export class XJZLCounterConfigDialog extends HandlebarsApplicationMixin(Applicat
   _onFirstRender(context, options) {
     super._onFirstRender(context, options);
     if (this.mode === "configure" && this.actor?.uuid) {
-      this._updateHookId = Hooks.on("updateActor", (doc, changes) => {
-        if (!this._matchesActorOrBase(doc)) return;
-        if (!foundry.utils.hasProperty(changes, "system.counters")) return;
-        const latest = game.xjzl.api.counters.forActor(this.actor).getRecord(null, { id: this.recordId });
-        if (!latest || !deepEqualJson(latest, this._baseRecord)) {
-          this._hasRemoteConflict = true;
-          // 就地显示冲突条，避免重绘丢弃尚未失焦的嵌套输入草稿
-          this._showConflictBannerInPlace();
-        }
-      });
+      this._updateHookId = watchCounterRecord(this);
     }
   }
 
@@ -1210,16 +1201,7 @@ export class XJZLCounterValueDialog extends HandlebarsApplicationMixin(Applicati
   _onFirstRender(context, options) {
     super._onFirstRender(context, options);
     if (this.actor?.uuid) {
-      this._updateHookId = Hooks.on("updateActor", (doc, changes) => {
-        if (!this._matchesActorOrBase(doc)) return;
-        if (!foundry.utils.hasProperty(changes, "system.counters")) return;
-        const latest = game.xjzl.api.counters.forActor(this.actor).getRecord(null, { id: this.recordId });
-        if (!latest || !deepEqualJson(latest, this._baseRecord)) {
-          this._hasRemoteConflict = true;
-          // 就地显示冲突条，避免重绘丢弃尚未失焦的嵌套输入草稿
-          this._showConflictBannerInPlace();
-        }
-      });
+      this._updateHookId = watchCounterRecord(this);
     }
   }
 
@@ -1362,4 +1344,18 @@ export class XJZLCounterValueDialog extends HandlebarsApplicationMixin(Applicati
       this.render({ force: true });
     }
   }
+}
+
+/** 配置与数值窗口共用冲突检测。调用方关闭时用返回的 ID 取消监听。 */
+function watchCounterRecord(dialog) {
+  return Hooks.on("updateActor", (doc, changes) => {
+    if (!dialog._matchesActorOrBase(doc)) return;
+    if (!foundry.utils.hasProperty(changes, "system.counters")) return;
+    const latest = game.xjzl.api.counters.forActor(dialog.actor).getRecord(null, { id: dialog.recordId });
+    if (!latest || !deepEqualJson(latest, dialog._baseRecord)) {
+      dialog._hasRemoteConflict = true;
+      // 就地显示冲突条，避免重绘丢弃尚未失焦的嵌套输入草稿
+      dialog._showConflictBannerInPlace();
+    }
+  });
 }

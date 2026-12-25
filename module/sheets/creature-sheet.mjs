@@ -1,6 +1,7 @@
 /**
  * 野兽/怪物 专用角色卡
  */
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { localizeConfig } from "../utils/utils.mjs";
 import { prepareEffects, openImmunityDetails, onEffectAction, promptEffectDuration, onDeleteEffect } from "./behaviors/effect-interactions.mjs";
 import { ActiveEffectManager } from "../managers/active-effect-manager.mjs";
@@ -215,14 +216,7 @@ export class XJZLCreatureSheet extends HandlebarsApplicationMixin(ActorSheetV2) 
     /*  通用图片编辑器处理                            */
     /* -------------------------------------------- */
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const current = foundry.utils.getProperty(this.document, attr);
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: current,
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 
     async _onAddAbility(event, target) {

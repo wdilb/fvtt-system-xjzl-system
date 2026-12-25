@@ -302,7 +302,7 @@ export class XJZLContainerTransactionManager {
                 }
                 return;
             }
-            throw new XJZLContainerTransactionError("ACTION_NOT_ALLOWED", "商铺交易功能尚未开放。");
+            throw new XJZLContainerTransactionError("ACTION_NOT_ALLOWED", "此节点不支持直接存取银两。");
         }
 
         throw new XJZLContainerTransactionError("ACTION_NOT_ALLOWED", "这个物资节点不允许当前操作。");

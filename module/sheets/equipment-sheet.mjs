@@ -1,3 +1,4 @@
+import { browseSheetImage } from "./behaviors/image-picker.mjs";
 import { XJZL } from "../config.mjs";
 import { localizeConfig, getWeaponSubtypeChoices, normalizeWeaponSubtype } from "../utils/utils.mjs";
 import { TRIGGER_CHOICES } from "../data/common.mjs";
@@ -144,14 +145,7 @@ export class XJZLEquipmentSheet extends HandlebarsApplicationMixin(ItemSheetV2) 
     }
 
     async _onEditImage(event, target) {
-        const attr = target.dataset.edit || "img";
-        const current = foundry.utils.getProperty(this.document, attr);
-        const fp = new foundry.applications.apps.FilePicker({
-            type: "image",
-            current: current,
-            callback: path => this.document.update({ [attr]: path })
-        });
-        return fp.browse();
+        return browseSheetImage(this, target);
     }
 
     /* -------------------------------------------- */

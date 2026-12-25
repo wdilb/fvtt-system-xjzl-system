@@ -320,8 +320,8 @@ export class ArenaManager {
         if (doc?.documentName === "Actor" && typeof doc.testUserPermission === "function") {
           return doc.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER);
         }
-      } catch (_err) {
-        // 原卡解析失败时回退快照
+      } catch (error) {
+        console.warn("XJZL | 参赛角色解析失败，沿用所有者快照", contestant.actorUuid, error);
       }
     }
     return Array.isArray(contestant.ownerUserIds) && contestant.ownerUserIds.includes(user.id);
