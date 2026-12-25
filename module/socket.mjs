@@ -730,10 +730,10 @@ async function _socketExecuteContainerTransaction(request) {
             ok: true,
             data: await XJZLContainerTransactionManager.executeAsGM(
                 request,
-                this.socketdata.userId
+                this.socketdata.userId,
+                broadcastContainerTransactionData
             )
         };
-        broadcastContainerTransactionData(response.data);
         return response;
     } catch (err) {
         if (err?.name !== "XJZLContainerTransactionError") {

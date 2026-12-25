@@ -4,6 +4,7 @@
  */
 
 const locks = new Map();
+const pendingOperations = new Map();
 const completedOperations = new Map();
 const pendingNeedRolls = new Map();
 const MAX_COMPLETED_OPERATIONS = 256;
@@ -34,20 +35,38 @@ export class XJZLContainerTransactionManager {
      * 在活动 GM 端执行一个容器业务请求。
      * @param {Object} request - action、containerUuid、actorUuid、amount、operationId 等请求字段
      * @param {string} userId - socketlib 注入的真实请求用户 ID
-     * @returns {Promise<Object>} 结构化成功结果
+     * @param {Function} [onCommitted] - 首次成功提交后通知，仅用于广播需求结果
+     * @returns {Promise<Object|null>} 独立的结果副本
      */
-    static async executeAsGM(request = {}, userId) {
+    static async executeAsGM(request = {}, userId, onCommitted) {
         const normalized = this.#normalizeRequest(request, userId);
-        if (completedOperations.has(normalized.operationId)) {
-            const cached = completedOperations.get(normalized.operationId);
-            return cached == null ? null : foundry.utils.deepClone(cached);
+        const key = JSON.stringify([userId, normalized.operationId]);
+        // 只比较归一化后的业务字段。相同请求可以重放，ID 不得挪作其他交易。
+        const signature = JSON.stringify(normalized);
+        const existing = pendingOperations.get(key) ?? completedOperations.get(key);
+        if (existing) {
+            if (existing.signature !== signature) {
+                throw new XJZLContainerTransactionError("OPERATION_CONFLICT", "交易操作 ID 已用于其他请求。");
+            }
+            return foundry.utils.deepClone(await existing.result);
         }
 
-        if (normalized.action === "needTimeout") {
-            const result = await this.#executeNeedTimeout(normalized);
-            this.#cacheCompletedOperation(normalized.operationId, result);
-            return result == null ? null : foundry.utils.deepClone(result);
+        // 在第一次异步读取之前占位。文档锁只负责不同交易之间的库存互斥。
+        const pending = Promise.resolve().then(() => this.#execute(normalized));
+        pendingOperations.set(key, { signature, result: pending });
+        try {
+            const result = await pending;
+            this.#cacheCompletedOperation(key, { signature, result });
+            onCommitted?.(result);
+            return foundry.utils.deepClone(result);
+        } finally {
+            pendingOperations.delete(key);
         }
+    }
+
+    /** 仅首次请求进入文档锁，锁内重新读取库存和权限。 */
+    static async #execute(normalized) {
+        if (normalized.action === "needTimeout") return this.#executeNeedTimeout(normalized);
 
         const node = await this.#loadContainer(normalized.containerUuid);
         const participant = normalized.actorUuid
@@ -58,7 +77,7 @@ export class XJZLContainerTransactionManager {
         if (participant) this.#assertParticipantAccess(participant, normalized.userId);
 
         const lockKeys = [node.uuid, participant?.uuid].filter(Boolean);
-        const result = await this.#withLocks(lockKeys, async () => {
+        return this.#withLocks(lockKeys, async () => {
             // 锁等待期间重新解析文档，避免使用等待前已经过期的库存快照。
             const lockedNode = await this.#loadContainer(normalized.containerUuid);
             const lockedParticipant = normalized.actorUuid
@@ -117,9 +136,6 @@ export class XJZLContainerTransactionManager {
                     );
             }
         });
-
-        this.#cacheCompletedOperation(normalized.operationId, result);
-        return foundry.utils.deepClone(result);
     }
 
     /** 缓存幂等操作结果；空结果也需要缓存，避免重复超时请求反复进入结算。 */
@@ -176,8 +192,8 @@ export class XJZLContainerTransactionManager {
         }
 
         return {
-            ...request,
             operationId,
+            concedeSeq: request.concedeSeq == null ? null : Number(request.concedeSeq),
             action,
             userId,
             containerUuid: String(request.containerUuid || ""),

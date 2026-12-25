@@ -1082,14 +1082,24 @@ export class XJZLLootWorkbenchSheet extends HandlebarsApplicationMixin(ActorShee
         return picker.browse();
     }
 
+    #pendingTransactions = new Set();
+
+    /** 同一窗口只提交一次尚未完成的相同操作，渲染完成后允许再次购买或领取。 */
     async #executeTransaction(request) {
-        const result = await xjzlSocket.executeAsGM("executeContainerTransaction", { ...request, operationId: foundry.utils.randomID() });
-        if (!result?.ok) {
-            ui.notifications.error(result?.error?.message || game.i18n.localize("XJZL.Container.TransactionFailed"));
-            return null;
+        const key = JSON.stringify(request);
+        if (this.#pendingTransactions.has(key)) return null;
+        this.#pendingTransactions.add(key);
+        try {
+            const result = await xjzlSocket.executeAsGM("executeContainerTransaction", { ...request, operationId: foundry.utils.randomID() });
+            if (!result?.ok) {
+                ui.notifications.error(result?.error?.message || game.i18n.localize("XJZL.Container.TransactionFailed"));
+                return null;
+            }
+            await this.render({ force: true });
+            return result.data;
+        } finally {
+            this.#pendingTransactions.delete(key);
         }
-        await this.render({ force: true });
-        return result.data;
     }
 
     #getParticipants(isGM) {
