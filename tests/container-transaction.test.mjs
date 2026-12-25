@@ -4,7 +4,23 @@ import { XJZLContainerTransactionManager as Transactions } from "../module/manag
 
 globalThis.Actor = class {};
 globalThis.game = { users: { get: id => ({ id, isGM: !id.startsWith("player") }) } };
-globalThis.foundry = { utils: { deepClone: structuredClone } };
+globalThis.Hooks = { on() {} };
+globalThis.ActiveEffect = class {};
+class ActorSheetV2 {
+  _onDrop(_event, data) { return data; }
+}
+globalThis.foundry = {
+  data: { fields: {} },
+  abstract: { TypeDataModel: class {} },
+  applications: {
+    handlebars: {},
+    sheets: { ActorSheetV2 },
+    api: { ApplicationV2: class {}, HandlebarsApplicationMixin: Base => Base }
+  },
+  utils: { deepClone: structuredClone }
+};
+const { XJZLCharacterSheet } = await import("../module/sheets/character-sheet.mjs");
+const { XJZLLootWorkbenchSheet } = await import("../module/sheets/loot-workbench-sheet.mjs");
 
 function setup(operationId) {
   const node = Object.assign(new Actor(), {
@@ -94,4 +110,53 @@ test("入锁后重新核验仓库所有权，已撤权的请求不得写入或�
   assert.equal(node.system.currency, 100);
   assert.equal(actor.system.resources.silver, 0);
   assert.equal(broadcasts(), 0);
+});
+
+
+test("角色卡两个入口都拒绝旧物资载荷，普通外部物品仍交给父类", async () => {
+  const sheet = new XJZLCharacterSheet();
+  sheet.actor = { uuid: "Actor.hero", isOwner: true };
+  const item = { type: "Item", uuid: "Actor.storage.Item.herb" };
+  const legacy = { ...item, xjzlSource: "container" };
+  const drag = data => ({ preventDefault() {}, dataTransfer: { getData: () => JSON.stringify(data) } });
+  assert.equal(await sheet._onDrop(drag(legacy)), false);
+  assert.equal(await sheet._onDropItem(drag(legacy), legacy), false);
+  assert.deepEqual(await sheet._onDrop(drag(item)), item);
+});
+
+test("工作台连续点击只发送一次，通信失败和渲染结束后均允许重新提交", async () => {
+  const { installSocketClient } = await import("../module/socket-client.mjs");
+  const sheet = new XJZLLootWorkbenchSheet();
+  sheet.document = { uuid: "Actor.storage" };
+  sheet._selectedActorUuid = "Actor.hero";
+  game.actors = [{ type: "character", uuid: sheet._selectedActorUuid, isOwner: true }];
+  globalThis.canvas = { tokens: { controlled: [] } };
+  let sequence = 0;
+  foundry.utils.randomID = () => String(++sequence);
+  const requests = [];
+  installSocketClient({
+    executeAsUser: assert.fail,
+    async executeAsGM(handler, request) {
+      assert.equal(handler, "executeContainerTransaction");
+      requests.push(request);
+      if (requests.length === 1) throw Error("通信失败");
+      return { ok: true };
+    }
+  }, new Set());
+  const click = () => sheet._onLootAll({ preventDefault() {} });
+  const rendering = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  sheet.render = () => { rendering.resolve(); return finish.promise; };
+  await assert.rejects(click(), { message: "通信失败" });
+  const first = click();
+  await click();
+  await rendering.promise;
+  await click();
+  assert.equal(requests.length, 2);
+  finish.resolve();
+  await first;
+  await click();
+  assert.deepEqual(requests, ["1", "2", "3"].map(operationId => ({
+    action: "lootAll", containerUuid: "Actor.storage", actorUuid: "Actor.hero", operationId
+  })));
 });
